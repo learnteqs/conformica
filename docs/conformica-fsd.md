@@ -198,11 +198,11 @@ Extracted package files are served to the webview through a Tauri custom-scheme 
 - Only files under the active package's temp dir are servable; path-escape requests return 404-equivalent.
 - HTML, JS, CSS, JSON, XML, images, audio, video, and fonts load with correct `Content-Type`; SCO content with relative asset paths renders.
 
-**FR-LCH-02 — Sandboxed content iframe** (Phase 1, Must)
-Content runs in a sandboxed `<iframe>` inside the inspector UI: scripts enabled, top-navigation and Tauri IPC access denied. SCORM API access is provided across the boundary by the `scorm-again` cross-frame proxy, not by handing the SCO the parent origin.
+**FR-LCH-02 — Isolated content iframe** (Phase 1, Must)
+Content runs in an `<iframe>` inside the inspector UI with scripts enabled and both top-navigation and Tauri IPC access denied. To preserve synchronous SCORM-API fidelity — the API contract is synchronous, and `scorm-again`'s cross-frame proxy returns *optimistic* values synchronously (validating only later, over async `postMessage`), which would make the LMS-side error-code checks lie (see `docs/decisions.md`) — the iframe is **same-origin**, and the SCO discovers and calls the real `Scorm12API`/`API_1484_11` object directly in the parent frame. The isolation boundary is therefore enforced by **Tauri v2 capabilities + a strict Content-Security-Policy** (denying the content window the `invoke` bridge and top-level navigation), not by the iframe `sandbox` attribute.
 *Acceptance:*
-- Content cannot call Tauri `invoke`, navigate the top window, or read inspector DOM (verified by a hostile test fixture).
-- A SCO locating its API via the standard parent/opener walk finds it and completes a full Initialize→Terminate session.
+- Content cannot call Tauri `invoke`, navigate the top window, or read inspector DOM (verified by a hostile test fixture, on all three OSes).
+- A SCO locating its API via the standard parent/opener walk finds it and completes a full Initialize→Terminate session, with each call answered synchronously and carrying the spec-correct return value and error code.
 
 **FR-LCH-03 — Launchable-unit selection** (Phase 1, Must)
 The user launches any launchable unit (SCO/Asset, AU) from the manifest tree; default launch is the first launchable item of the default organization (SCORM), the first AU (cmi5/AICC), or the declared launch activity (xAPI).
@@ -237,9 +237,9 @@ New events are pushed to the inspector within 150 ms of capture, over Tauri even
 - A SCO issuing 100 `SetValue` calls in a burst renders all 100 in order without UI freeze (batching permitted, ordering preserved).
 
 **FR-SES-03 — Session metadata and integrity** (Phase 1, Must)
-A session records: package identity (name, SHA-256 of the zip; for directory ingestion per FR-ING-06, SHA-256 of a canonical digest of sorted relative paths + file contents), format/version, launched unit, learner identity, app version, start/end, termination kind (normal / abnormal / never-terminated).
+A session records: package identity (name, SHA-256 of the zip; for directory ingestion per FR-ING-06 — Phase 3 — the SHA-256 of a canonical digest of sorted relative paths + file contents), format/version, launched unit, learner identity, app version, start/end, termination kind (normal / abnormal / never-terminated).
 *Acceptance:*
-- The exported report reproduces all session metadata; for zip packages the hash matches an independent `sha256sum` of the source zip; directory hashing is deterministic across platforms.
+- The exported report reproduces all session metadata; for zip packages the hash matches an independent `sha256sum` of the source zip. *(The Phase-1 Must covers zip hashing; deterministic cross-platform directory hashing ships with FR-ING-06 in Phase 3.)*
 
 **FR-SES-04 — Multi-session history per package** (Phase 1, Should)
 Sessions accumulate while a package is open; the user can browse previous sessions' logs and findings and include any subset in the export.
@@ -299,15 +299,15 @@ As FR-S12-02, with 2004 error-code semantics (e.g., 122 retrieve-before-init, 13
 **FR-S20-03 — CMI data model implementation** (Phase 1, Must)
 The full 2004 data model: `cmi.completion_status`, `cmi.success_status`, `cmi.score.scaled` (validated −1..1), `cmi.progress_measure`, `cmi.location`, `cmi.exit`, ISO-8601 `cmi.session_time`/`total_time`, `cmi.suspend_data` (SPM 64,000 chars), read/write `cmi.interactions.n.*` (typed, with `learner_response` format per interaction type), `cmi.objectives.n.*` (incl. unique ids), `cmi.comments_from_learner/_lms`, `cmi.learner_preference.*`, plus `adl.nav.request` and `adl.nav.request_valid.*`.
 *Acceptance:*
-- Read/write/type/vocabulary/range violations return the spec-defined 2004 error codes (351/391 diagnostics populated, 401 undefined element, 402–408 family for argument/type/range errors).
-- `cmi.score.scaled = "2"` is rejected with the range error and a finding.
+- Violations return the spec-defined **2004** error codes — which differ from 1.2's and must *not* be reused from FR-S12-03: `404` = set on a read-only element, `405` = get on a write-only element, `406` = type/format mismatch, `407` = value out of range, `408` = dependency not established; `403` = *value not initialized* (not 1.2's "read-only"), `402` = unimplemented element (2004 has no keyword-write `402`), `401` = undefined element; `301`/`351`/`391` = general get/set/commit failure with `GetDiagnostic` populated.
+- `cmi.score.scaled = "2"` is rejected with `407` (out of range) and a finding; a set on a read-only element (e.g. `cmi.completion_threshold`) returns `false` with `404` — a fixture asserts this 1.2→2004 shift.
 
 **FR-S20-04 — SCORM 2004 runtime conformance rules** (Phase 1, Must)
 Rule set including at minimum: lifecycle legality (single Initialize, Terminate exactly once, no calls after Terminate); `credit`/`mode` consistency; completion vs success status reasoning (informational); `suspend_data` SPM; interactions correctness (type vs `learner_response` pattern, `result` vocabulary); objective id uniqueness; navigation requests only from legal states.
 *Acceptance:* as FR-S12-04 (fixtures per rule; clean reference SCO ⇒ zero error findings).
 
 **FR-S20-05 — LMS-side behaviour fidelity** (Phase 1, Must)
-2004 mirror of FR-S12-05: spec-correct defaults, error strings, manifest-fed initialization (`adlcp:dataFromLMS` → `cmi.launch_data`, mastery via `imsss:minNormalizedMeasure` where present, `completionThreshold`).
+2004 mirror of FR-S12-05: spec-correct defaults, error strings, manifest-fed initialization: `adlcp:dataFromLMS` → `cmi.launch_data`; `adlcp:completionThreshold` → `cmi.completion_threshold`; and `imsss:minNormalizedMeasure` → `cmi.scaled_passing_score` *only when* `imsss:satisfiedByMeasure="true"`. Reading these manifest values to initialize the data model is in scope even though *executing* the Simple Sequencing around them is not (FR-S20-08).
 *Acceptance:* LMS-side self-test SCO passes 100%.
 
 **FR-S20-06 — Navigation request capture** (Phase 1, Must)
@@ -337,7 +337,7 @@ Phase 2 stands up a minimal but conformant LRS inside the axum server, used by b
 - Filtered `GET` results match an independent reference implementation's results on a shared fixture set.
 
 **FR-LRS-02 — Statement validation and immutability** (Phase 2, Must)
-Incoming statements are validated structurally before acceptance: required `actor`/`verb`/`object`; exactly one inverse functional identifier per agent; verb/activity ids are IRIs; `timestamp`/`stored` ISO 8601; `result.score.scaled` −1..1; context rules (e.g., `revision`/`platform` only for activity objects); SubStatement constraints. Accepted statements are immutable; rejected ones return 400 with a reason — and the rejection itself is captured as a session event and finding.
+Incoming statements are validated structurally before acceptance: required `actor`/`verb`/`object`; the full Actor model — every Agent and every Identified Group carries exactly one inverse functional identifier (IFI), while an Anonymous Group carries no IFI and a non-empty `member` list of Agents (each with one IFI); verb/activity ids are IRIs; `timestamp`/`stored` ISO 8601; `result.score.scaled` −1..1; context rules (e.g., `revision`/`platform` only for activity objects); SubStatement constraints. Accepted statements are immutable; rejected ones return 400 with a reason — and the rejection itself is captured as a session event and finding.
 *Acceptance:*
 - The ADL/LRS-test malformed-statement corpus (or equivalent fixture set) is rejected item-for-item; valid corpus accepted item-for-item.
 
@@ -346,7 +346,7 @@ Incoming statements are validated structurally before acceptance: required `acto
 *Acceptance:* spec-derived fixture sequence passes.
 
 **FR-LRS-04 — Document resources** (Phase 2, Must)
-State API (`/activities/state`), Activity Profile (`/activities/profile`), Agent Profile (`/agents/profile`): `PUT`/`POST`/`GET`/`DELETE` with multi-document listing (`since`), JSON merge semantics for `POST`, and concurrency control (`ETag`, `If-Match`/`If-None-Match`) on profile resources per spec.
+State API (`/activities/state`), Activity Profile (`/activities/profile`), Agent Profile (`/agents/profile`): `PUT`/`POST`/`GET`/`DELETE` with multi-document listing (`since`), JSON merge semantics for `POST`, and concurrency control per spec — every document `GET` (State, Activity Profile, Agent Profile) returns an `ETag`, and the LRS honours `If-Match`/`If-None-Match` on all three; the *client* obligation to send those preconditions is required on Profile writes (State writes may omit them).
 *Acceptance:*
 - Conditional-request matrix (matching/stale/absent ETags) behaves per spec, verified by fixtures; State documents are partitioned by activity, agent, and registration.
 
@@ -399,9 +399,9 @@ The user can start a new registration or continue an existing one per learner+co
 *Acceptance:* two registrations of the same AU keep separate `LMS.LaunchData` and statement streams.
 
 **FR-CM5-03 — cmi5 defined-statement rules** (Phase 2, Must)
-The rule engine validates the AU's cmi5-defined statements: correct verbs and cardinalities (`launched` is LMS-side and emitted by Conformica; the AU emits `initialized` first and `terminated` last, exactly one of each per session; at most one `completed` and at most one `passed` per registration; no `failed` after a `passed` within a registration); required context (session id extension, cmi5 category activity `https://w3id.org/xapi/cmi5/context/categories/cmi5` on defined statements, registration present); `masteryScore` vs `score.scaled` consistency for passed/failed; `moveOn` satisfaction evaluation (Conformica emits the LMS-side `satisfied` statements where the spec assigns them to the LMS).
+The rule engine validates the AU's nine cmi5-defined statements. Verbs and cardinalities: `launched`, `satisfied`, `abandoned`, and `waived` are LMS-side and emitted by Conformica (`abandoned` on abnormal session termination — see force-kill, FR-LCH-04; `waived` carries a waived reason and counts toward `moveOn`); the AU emits `initialized` first and `terminated` last, exactly one of each per session, at most one `completed` and at most one `passed` per registration, and no `failed` after a `passed` within a registration. Required context: session id extension, the cmi5 category activity `https://w3id.org/xapi/cmi5/context/categories/cmi5` on defined statements, registration present. `masteryScore` vs `score.scaled` consistency is guarded and bidirectional: when `masteryScore` is present in `LMS.LaunchData` *and* `score.scaled` is present, a `passed` requires `scaled ≥ masteryScore` and a `failed` requires `scaled < masteryScore` — otherwise no finding. `moveOn` satisfaction is evaluated across the registration (`completed`/`passed`/`waived` as the spec assigns), and Conformica emits the LMS-side `satisfied` statements where the spec assigns them to the LMS.
 *Acceptance:*
-- Per-rule fixtures: e.g., an AU emitting `passed` with `score.scaled` below `masteryScore` produces the corresponding error finding; a compliant AU produces none.
+- Per-rule fixtures: e.g., an AU emitting `passed` with `score.scaled` below `masteryScore` (and, symmetrically, `failed` with `score.scaled` at or above it) produces the corresponding error finding; a score-less `passed`/`failed` does not; a compliant AU produces none.
 - cmi5-*allowed* (non-defined) statements are accepted, displayed, and exempted from defined-statement rules.
 
 **FR-CM5-04 — Launch modes** (Phase 2, Should)
@@ -417,7 +417,7 @@ The inspector shows block/AU `moveOn` satisfaction across the registration (whic
 Phase 3 adds an HACP listener to the axum server. Rules cite [AICC] (HACP binding; version per content, typically 2.2–4.0).
 
 **FR-AIC-01 — HACP endpoint** (Phase 3, Must)
-A loopback HACP endpoint accepts `application/x-www-form-urlencoded` POSTs with `command`, `session_id`, `version`, `aicc_data`; supported commands: `GetParam`, `PutParam`, `PutComments`, `PutInteractions`, `PutObjectives`, `ExitAU`. Responses use the spec's INI-style body (`error=`, `error_text=`, `version=`, `aicc_data=`).
+A loopback HACP endpoint accepts `application/x-www-form-urlencoded` POSTs with `command`, `session_id`, `version`, `aicc_data`; supported commands: `GetParam`, `PutParam`, and `ExitAU` (required), plus the optional `PutComments`, `PutInteractions`, `PutObjectives` (and `GetComments`) where the AU uses them — noting that interactions, objectives, and comments may instead be delivered inside the `aicc_data` block of an ordinary `PutParam`, and both forms are conformant. Responses use the spec's INI-style body (`error=`, `error_text=`, `version=`, `aicc_data=`).
 *Acceptance:*
 - A reference HACP AU completes GetParam→PutParam→ExitAU; unknown commands return the spec error code and raise a finding.
 
@@ -426,7 +426,7 @@ AUs launch with `AICC_URL` (the listener) and `AICC_SID` (session id) appended p
 *Acceptance:* the launched AU's first `GetParam` returns core data initialized from the course structure files and configured learner.
 
 **FR-AIC-03 — CMI core data over HACP** (Phase 3, Must)
-`GetParam`/`PutParam` carry the AICC CMI groups ([Core], [Core_Lesson], [Core_Vendor], [Student_Data], [Student_Preferences], [Comments], plus interactions/objectives via their Put commands) with spec formats (status vocabulary, CMI timespan — fractional seconds and extended hour fields permitted, score forms) and persistence across suspend/resume per FR-SES-05.
+`GetParam`/`PutParam` carry the AICC CMI groups ([Core], [Core_Lesson], [Core_Vendor], [Student_Data], [Student_Preferences], [Comments], plus interactions/objectives via their Put commands or inside `PutParam`) with spec formats (status vocabulary, CMI timespan and score forms validated against the *targeted* CMI001 revision — the permitted hour-field width and fractional-second handling vary by revision) and persistence across suspend/resume per FR-SES-05.
 *Acceptance:* round-trip fixtures for each group; validation patterns are encoded from the targeted CMI001 revision (not assumed), so conformant timespans are never flagged; malformed `aicc_data` blocks produce parse findings naming the offending line.
 
 **FR-AIC-04 — AICC conformance rules** (Phase 3, Must)
@@ -511,11 +511,11 @@ xAPI/cmi5/AICC reports use the same schema and HTML template — spec-specific c
 
 **FR-APP-01 — Single-window desktop app** (Phase 1, Must)
 One main window (Tauri), native menus with standard items (open, export, quit, about incl. licenses), OS file-association/drag-drop integration. Windows, macOS, Linux.
-*Acceptance:* CI builds and smoke-tests all three platforms.
+*Acceptance:* CI builds on all three platforms; webview-driven UI smoke (WebDriver) runs on Windows and Linux, while macOS coverage is build + headless unit/integration suites plus the manual multi-OS smoke checkpoints (Apple ships no official WebDriver for WKWebView).
 
 **FR-APP-02 — Loopback-only HTTP server** (Phases 1–3, Must)
-The axum server binds `127.0.0.1` on an ephemeral port, chosen at startup and handed to the webview [ARCH]; it never binds non-loopback interfaces; CORS is configured for the custom-scheme origin (incl. preflight) from Phase 2.
-*Acceptance:* an external-interface connection attempt fails (test); `/health` responds in Phase 1; xAPI preflight (OPTIONS with auth/version headers) succeeds in Phase 2.
+The axum server binds `127.0.0.1` on an ephemeral port, chosen at startup and handed to the webview [ARCH]; it never binds non-loopback interfaces; CORS is configured for the per-platform custom-scheme origin(s) (incl. preflight) from Phase 2 — the custom-scheme origin differs by OS (`scheme://localhost` on macOS/Linux, `https://scheme.localhost` on Windows), so the allow-list must cover each build target's form.
+*Acceptance:* the server binds a loopback address only — asserted structurally (the configured bind address is `127.0.0.1`, and the listener is not reachable on the host's LAN address from within the same process), since a true cross-host connection test is environment-dependent in CI; `/health` responds in Phase 1; xAPI preflight (OPTIONS with auth/version headers) succeeds in Phase 2.
 
 **FR-APP-03 — Zero network egress** (Phase 1, Must)
 The application makes no outbound network requests: no telemetry, no update phone-home, no CDN assets at runtime. (If an update checker is ever added it must be opt-in and this requirement revised explicitly.)
@@ -539,9 +539,9 @@ Internal errors (parser panics, server failure) surface as in-app diagnostics wi
 
 **NFR-05 — Footprint** (Should): Installer ≤ 30 MB excluding webview runtime (Tauri norm); idle RAM ≤ 300 MB.
 
-**NFR-06 — Security** (Must): Untrusted content is the threat model: sandboxed iframe (FR-LCH-02), zip-slip defense (FR-ING-02), loopback-only server with per-load credentials (FR-LRS-07), no content access to IPC. Content is executed deliberately — users are warned that packages run code, as in any LMS.
+**NFR-06 — Security** (Must): Untrusted content is the threat model: isolated content iframe with capability/CSP-enforced IPC and navigation denial (FR-LCH-02), zip-slip defense (FR-ING-02), loopback-only server with per-load credentials (FR-LRS-07), no content access to IPC. Content is executed deliberately — users are warned that packages run code, as in any LMS.
 
-**NFR-07 — Testability** (Must): Every conformance rule ships with passing+failing fixture packages; the fixture corpus is in-repo and CI-run. Spec-behaviour code paths target full fixture coverage before release (per the project's goal-driven working style).
+**NFR-07 — Testability** (Must): Every conformance *rule* ships with passing+failing fixture packages; the fixture corpus is in-repo and CI-run. (The LMS-side fidelity self-tests — FR-S12-05/S20-05 — are 100%-pass harnesses, not rules, so the passing/failing-pair convention does not apply to them.) Spec-behaviour code paths target full fixture coverage before release (per the project's goal-driven working style).
 
 **NFR-08 — Licensing** (Must): MIT; all runtime dependencies MIT/Apache-2.0/BSD-compatible; license inventory in the About dialog.
 
@@ -574,9 +574,9 @@ Phase exit criterion (all phases): every Must requirement of the phase has its a
 
 ## 7. Open questions
 
-1. **xAPI 2.0** — baseline is 1.0.3 (what content emits today). Decide during Phase 2 whether the LRS also advertises/accepts 2.0, and what that means for `/about` and conneg.
+1. **xAPI 2.0** (IEEE 9274.1.1-2023) — baseline is 1.0.3 (what deployed content emits today). *Current disposition: out of Phase 2; keep 1.0.3 as the accepted version.* If admitted later, `/about` must advertise `2.0.0` and FR-LRS-06's accept/reject set changes (it currently accepts `1.0.x`).
 2. **SCORM 2004 sequencing engine** — FR-S20-08 keeps it out of Phase 1 honestly. Decide post-Phase-1 whether full SN execution (or adoption of an existing engine) is worth its considerable cost.
-3. **SCORM 2004 edition split** — 3rd vs 4th Ed. differences (e.g., shared buckets `adl.data`) need a per-rule edition tag; confirm whether `adl.data` support is Must or Should for Phase 1.
+3. **SCORM 2004 edition split** — 3rd vs 4th Ed. differences need a per-rule edition tag. `adl.data` (shared buckets) is a *4th-Edition-only* feature. *Current disposition: `adl.data` support is **Should** for Phase 1, edition-tagged; a 3rd-Ed package reading `adl.data` must get `401` (undefined element), not a false content finding.*
 4. **xAPI attachments & statement signing** — FR-LRS-08 marks signing validation as Could; revisit with real-world demand.
 5. **Saved sessions** — persisting sessions across app restarts (project files) is currently out of scope; revisit if users ask to reopen old runs rather than re-export reports.
 6. **Report signing** — tamper-evident (signed) conformance reports could matter for vendor acceptance workflows; unscheduled.
