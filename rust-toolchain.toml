@@ -1,0 +1,6 @@
+# Pin the Rust toolchain so `clippy -D warnings` is deterministic across the
+# Windows/macOS/Linux CI matrix (clippy lints drift between releases).
+# MSRV = this pinned stable. Bump deliberately, in its own PR.
+[toolchain]
+channel = "1.96.0"
+components = ["rustfmt", "clippy"]

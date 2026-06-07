@@ -13,13 +13,14 @@ By participating you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## Development setup
 
-> Provisional until the project scaffold lands; expect refinements.
-
 Prerequisites:
 
-- A [Rust toolchain](https://rustup.rs) (stable).
-- Node.js (current LTS).
-- The [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your operating system (webview and build dependencies).
+- **Rust** via [rustup](https://rustup.rs). You don't pick a version — `rust-toolchain.toml` pins it, and rustup installs the matching toolchain (with `clippy` and `rustfmt`) automatically on your first `cargo` command.
+- **Node.js 22** (see `.nvmrc`) and npm.
+- The [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS:
+  - **macOS** — Xcode Command Line Tools (`xcode-select --install`).
+  - **Linux** — WebKitGTK and related build dependencies; the authoritative, CI-tested list is the `apt-get` step in [`.github/workflows/verify.yml`](.github/workflows/verify.yml).
+  - **Windows** — WebView2 (preinstalled on Windows 10/11).
 
 Then:
 
@@ -27,14 +28,17 @@ Then:
 git clone https://github.com/learnteqs/conformica.git
 cd conformica
 npm install
-npm run tauri dev
+
+npm run tauri dev   # run the app in development
+npm run verify      # run the full check suite (identical to CI — see "Pull requests")
 ```
 
 ## Project layout
 
-- **Rust backend** — the Tauri shell (kept thin), the in-process axum server, package ingestion, manifest validation, the conformance rule engine, and the canonical session store.
-- **Frontend** — React + TypeScript inspector UI in the webview.
-- **`docs/`** — the pitch and the Phase 1 architecture, including how IPC and HTTP each get used.
+- **`src-tauri/`** — the Rust backend: a thin Tauri shell (`src/lib.rs`) plus well-typed modules — `ingest`, `manifest`, `session`, `rules`, `report`, and `server` (the in-process axum loopback server). Rust owns all canonical session state and conformance verdicts.
+- **`src/`** — the React + TypeScript inspector UI (the webview).
+- **`fixtures/`** — hand-rolled, MIT-licensed conformance fixtures, zipped at test time; see `fixtures/README.md`. Real-world packages are never committed.
+- **`docs/`** — the pitch, the Phase 1 architecture, the FSD, the sprint plan, and `decisions.md` (the ADR log).
 
 Read `CLAUDE.md` and `docs/conformica-architecture-phase1.md` before larger changes; they explain the decisions a new contributor would otherwise have to reverse-engineer.
 
@@ -56,7 +60,7 @@ Please also respect the scope guardrails: Conformica is a tester/inspector, **no
 - Keep PRs small and focused on one change. Several small PRs are easier to review and merge than one large one.
 - Reference the issue your PR addresses.
 - Write clear commit messages ([Conventional Commits](https://www.conventionalcommits.org) style is encouraged but not required).
-- Make sure the build, tests, and linters pass before requesting review (`cargo test`, `cargo clippy`, and the frontend test/lint scripts).
+- Make sure `npm run verify` passes before requesting review — it runs exactly what CI runs: `tsc`, ESLint, Vitest, the frontend build, then `cargo fmt --check`, `cargo clippy -D warnings`, and `cargo test`.
 - Add or update tests for behaviour you change — especially conformance behaviour, with fixtures where relevant.
 
 Reviews are done by maintainers as time allows; please be patient and responsive to feedback. Maintainers may ask for changes to keep things consistent with the architecture and the principles above.

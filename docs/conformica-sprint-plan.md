@@ -39,12 +39,12 @@
 **Goal:** a building, CI-verified Tauri skeleton on all three OSes — the walking skeleton everything else lands in.
 **FRs:** APP-01 (shell), APP-02 (Phase-1 part: health endpoint).
 
-- [ ] Scaffold Tauri (single window) + React/TS (Vite). `npm run tauri dev` boots a placeholder three-pane inspector layout (tree | stage | log).
-- [ ] Module layout: `src-tauri/` stays a thin shell; logic in well-typed Rust modules — `ingest`, `manifest`, `session`, `rules`, `report`, `server`. Frontend in `src/`.
-- [ ] axum scaffold as async task on Tauri's Tokio runtime: bind `127.0.0.1:<ephemeral>`, `/health`, port handed to webview at startup. Tests: webview fetches `/health` → 200; an external-interface connection attempt fails (APP-02 acceptance — loopback only).
-- [ ] `npm run verify`: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `eslint`, `tsc --noEmit`, `vitest`. One command, used by every later task.
-- [ ] GitHub Actions: verify matrix on ubuntu/macos/windows (document Linux webkit prerequisites).
-- [ ] `fixtures/` layout + a fixture-builder helper that assembles hand-rolled packages into zips at test time.
+- [x] Scaffold Tauri (single window) + React/TS (Vite). `npm run tauri dev` boots a placeholder three-pane inspector layout (tree | stage | log).
+- [x] Module layout: `src-tauri/` stays a thin shell; logic in well-typed Rust modules — `ingest`, `manifest`, `session`, `rules`, `report`, `server`. Frontend in `src/`.
+- [x] axum scaffold as async task on Tauri's Tokio runtime: bind `127.0.0.1:<ephemeral>`, `/health`, port handed to webview at startup. Tests: webview fetches `/health` → 200; an external-interface connection attempt fails (APP-02 acceptance — loopback only).
+- [x] `npm run verify`: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `eslint`, `tsc --noEmit`, `vitest`. One command, used by every later task.
+- [x] GitHub Actions: verify matrix on ubuntu/macos/windows (document Linux webkit prerequisites).
+- [x] `fixtures/` layout + a fixture-builder helper that assembles hand-rolled packages into zips at test time.
 - [x] Seed `docs/decisions.md` (one-line ADRs: date, decision, why).
 - [x] Repo chore: README/CLAUDE.md link to `docs/*.md` but the files live at repo root — reconcile (move the md docs into `docs/` and fix links, or fix the links; pick one, apply consistently).
 
