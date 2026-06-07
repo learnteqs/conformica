@@ -153,6 +153,32 @@ fn write_finding(name: &str, err: &io::Error) -> Finding {
     .with_location(Location::file(name))
 }
 
+// ---- Package identity (FR-SES-03) -------------------------------------------
+
+/// Compute the lowercase-hex SHA-256 of a file, read in a streaming fashion so
+/// large packages needn't fit in memory. For a `.zip` package this is the
+/// package identity recorded at load (FR-SES-03); it matches an independent
+/// `sha256sum` of the same file.
+pub fn file_sha256(path: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 // ---- Format detection (FR-ING-03) -------------------------------------------
 
 /// No descriptor at the package root matched a known format.
@@ -407,6 +433,18 @@ mod tests {
         ]);
         let (format, _) = detect_format(dir.path());
         assert!(matches!(format, Some(Format::Scorm { .. })));
+    }
+
+    #[test]
+    fn file_sha256_matches_known_vector() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        fs::write(&path, b"abc").unwrap();
+        // The well-known SHA-256 of "abc" — an independent check (FR-SES-03).
+        assert_eq!(
+            file_sha256(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     /// Build an in-memory zip from `(name, bytes)` entries, writing names
