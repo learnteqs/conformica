@@ -5,6 +5,7 @@
 //! only jobs are to stand up the window, bind the embedded loopback server, and
 //! expose IPC commands.
 
+pub mod findings;
 mod ingest;
 mod manifest;
 mod report;
