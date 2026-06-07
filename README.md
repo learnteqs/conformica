@@ -53,15 +53,14 @@ Tauri (Rust) for the desktop shell and an in-process [axum](https://github.com/t
 
 ## Building from source
 
-> Provisional — these finalize once the scaffold lands.
-
-Prerequisites: a [Rust toolchain](https://rustup.rs), Node.js (LTS), and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS.
+Prerequisites: [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed automatically on first build), Node.js 22 (see `.nvmrc`), and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS. See [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) for OS-specific details.
 
 ```bash
 git clone https://github.com/learnteqs/conformica.git
 cd conformica
 npm install
-npm run tauri dev      # run in development
+npm run tauri dev      # run the app in development
+npm run verify         # the full check suite (lint, tests, build) — same as CI
 npm run tauri build    # produce a release binary
 ```
 
