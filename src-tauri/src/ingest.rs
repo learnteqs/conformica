@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use tempfile::{Builder, TempDir};
 use zip::ZipArchive;
 
@@ -152,12 +153,261 @@ fn write_finding(name: &str, err: &io::Error) -> Finding {
     .with_location(Location::file(name))
 }
 
+// ---- Format detection (FR-ING-03) -------------------------------------------
+
+/// No descriptor at the package root matched a known format.
+pub const RULE_FORMAT_UNRECOGNIZED: &str = "ING-FORMAT-UNRECOGNIZED";
+/// A known format was recognized but is not implemented in the current phase.
+pub const RULE_FORMAT_UNSUPPORTED: &str = "ING-FORMAT-UNSUPPORTED";
+
+/// The e-learning spec a package targets, detected from its descriptor files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "spec")]
+pub enum Format {
+    /// SCORM / IMS Content Packaging (`imsmanifest.xml`).
+    Scorm { version: ScormVersion },
+    /// cmi5 (`cmi5.xml`).
+    Cmi5,
+    /// xAPI Tin Can bundle (`tincan.xml`).
+    Xapi,
+    /// AICC (`.crs`/`.des`/`.au`/`.cst` structure files).
+    Aicc,
+}
+
+/// SCORM version, derived from `schemaversion` / namespaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScormVersion {
+    V12,
+    V2004 {
+        edition: Option<String>,
+    },
+    /// `imsmanifest.xml` is present but the version could not be determined.
+    Unknown,
+}
+
+impl Format {
+    /// Whether this format is implemented in the current phase (Phase 1: SCORM).
+    pub fn supported(&self) -> bool {
+        matches!(self, Format::Scorm { .. })
+    }
+
+    /// Human label for the inspector header / report.
+    pub fn label(&self) -> String {
+        match self {
+            Format::Scorm { version } => match version {
+                ScormVersion::V12 => "SCORM 1.2".to_string(),
+                ScormVersion::V2004 { edition: Some(ed) } => format!("SCORM 2004 {ed}"),
+                ScormVersion::V2004 { edition: None } => "SCORM 2004".to_string(),
+                ScormVersion::Unknown => "SCORM (unknown version)".to_string(),
+            },
+            Format::Cmi5 => "cmi5".to_string(),
+            Format::Xapi => "xAPI (Tin Can)".to_string(),
+            Format::Aicc => "AICC".to_string(),
+        }
+    }
+}
+
+/// Detect the package format from descriptor files at the extracted root.
+/// Returns the detected format (if any) plus findings: a "not recognized" error
+/// when nothing matches, or a "recognized, not yet supported" warning for a
+/// format outside the current phase.
+///
+/// Phase 1 gives SCORM precedence when several descriptors are co-present;
+/// prompting the user to choose between them is FR-ING-04 (Phase 2).
+pub fn detect_format(root: &Path) -> (Option<Format>, Vec<Finding>) {
+    let mut findings = Vec::new();
+
+    let format = if root.join("imsmanifest.xml").is_file() {
+        let manifest = fs::read_to_string(root.join("imsmanifest.xml")).unwrap_or_default();
+        Some(Format::Scorm {
+            version: detect_scorm_version(&manifest),
+        })
+    } else if root.join("cmi5.xml").is_file() {
+        Some(Format::Cmi5)
+    } else if root.join("tincan.xml").is_file() {
+        Some(Format::Xapi)
+    } else if has_aicc_files(root) {
+        Some(Format::Aicc)
+    } else {
+        None
+    };
+
+    match &format {
+        None => findings.push(Finding::new(
+            RULE_FORMAT_UNRECOGNIZED,
+            Severity::Error,
+            "no recognized descriptor at the package root — looked for \
+             imsmanifest.xml (SCORM), cmi5.xml (cmi5), tincan.xml (xAPI), \
+             and .crs/.des/.au/.cst (AICC)",
+        )),
+        Some(format) if !format.supported() => findings.push(Finding::new(
+            RULE_FORMAT_UNSUPPORTED,
+            Severity::Warning,
+            format!(
+                "recognized {} package, but it is not yet supported (Phase 1 supports SCORM 1.2 and 2004)",
+                format.label()
+            ),
+        )),
+        Some(_) => {}
+    }
+
+    (format, findings)
+}
+
+fn has_aicc_files(root: &Path) -> bool {
+    // AICC ships a set of structure files sharing a course base name; the
+    // presence of any core extension at the root is the detection signal.
+    let exts = ["crs", "des", "au", "cst"];
+    let Ok(entries) = fs::read_dir(root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if let Some(ext) = entry.path().extension().and_then(|e| e.to_str()) {
+            let ext = ext.to_ascii_lowercase();
+            if exts.contains(&ext.as_str()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn detect_scorm_version(manifest: &str) -> ScormVersion {
+    if let Some(value) = extract_schemaversion(manifest) {
+        let value = value.trim();
+        if value == "1.2" {
+            return ScormVersion::V12;
+        }
+        if value.contains("2004") {
+            return ScormVersion::V2004 {
+                edition: extract_edition(value),
+            };
+        }
+        if value.eq_ignore_ascii_case("CAM 1.3") {
+            return ScormVersion::V2004 { edition: None };
+        }
+    }
+    // Fall back to namespace signals when `schemaversion` is absent/unexpected.
+    if manifest.contains("adlcp_rootv1p2") {
+        return ScormVersion::V12;
+    }
+    if manifest.contains("adlcp_v1p3") || manifest.contains("imsss") || manifest.contains("2004") {
+        return ScormVersion::V2004 {
+            edition: extract_edition(manifest),
+        };
+    }
+    ScormVersion::Unknown
+}
+
+/// Extract the text of the first `<schemaversion>…</schemaversion>` element.
+/// A light scan only — full manifest parsing is Sprint 2 (FR-VAL-01).
+fn extract_schemaversion(manifest: &str) -> Option<String> {
+    let lower = manifest.to_ascii_lowercase();
+    let open = lower.find("<schemaversion")?;
+    let value_start = lower[open..].find('>')? + open + 1;
+    let value_end = lower[value_start..].find("</schemaversion")? + value_start;
+    Some(manifest[value_start..value_end].trim().to_string())
+}
+
+fn extract_edition(text: &str) -> Option<String> {
+    ["1st Edition", "2nd Edition", "3rd Edition", "4th Edition"]
+        .into_iter()
+        .find(|edition| text.contains(*edition))
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
+
+    // ---- format detection (FR-ING-03) ----
+
+    fn dir_with(files: &[(&str, &str)]) -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in files {
+            fs::write(dir.path().join(name), body).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn detects_scorm_12_from_schemaversion() {
+        let dir = dir_with(&[(
+            "imsmanifest.xml",
+            "<manifest><metadata><schemaversion>1.2</schemaversion></metadata></manifest>",
+        )]);
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(
+            format,
+            Some(Format::Scorm {
+                version: ScormVersion::V12
+            })
+        );
+        assert!(format.as_ref().unwrap().supported());
+        assert!(findings.is_empty());
+        assert_eq!(format.unwrap().label(), "SCORM 1.2");
+    }
+
+    #[test]
+    fn detects_scorm_2004_edition() {
+        let dir = dir_with(&[(
+            "imsmanifest.xml",
+            "<manifest><schemaversion>2004 4th Edition</schemaversion></manifest>",
+        )]);
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(
+            format,
+            Some(Format::Scorm {
+                version: ScormVersion::V2004 {
+                    edition: Some("4th Edition".into())
+                }
+            })
+        );
+        assert_eq!(format.unwrap().label(), "SCORM 2004 4th Edition");
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn unknown_format_lists_what_was_looked_for() {
+        let dir = dir_with(&[("notes.txt", "nothing useful")]);
+        let (format, findings) = detect_format(dir.path());
+        assert!(format.is_none());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_FORMAT_UNRECOGNIZED);
+        assert_eq!(findings[0].severity, Severity::Error);
+        for needle in ["imsmanifest.xml", "cmi5.xml", "tincan.xml", ".crs"] {
+            assert!(findings[0].message.contains(needle), "lists {needle}");
+        }
+    }
+
+    #[test]
+    fn cmi5_is_recognized_but_not_yet_supported() {
+        let dir = dir_with(&[("cmi5.xml", "<courseStructure/>")]);
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(format, Some(Format::Cmi5));
+        assert!(!format.unwrap().supported());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_FORMAT_UNSUPPORTED);
+        assert_eq!(findings[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn scorm_takes_precedence_over_co_present_descriptors() {
+        // Phase 1 prefers SCORM; multi-descriptor prompting is FR-ING-04 (Phase 2).
+        let dir = dir_with(&[
+            (
+                "imsmanifest.xml",
+                "<manifest><schemaversion>1.2</schemaversion></manifest>",
+            ),
+            ("cmi5.xml", "<courseStructure/>"),
+        ]);
+        let (format, _) = detect_format(dir.path());
+        assert!(matches!(format, Some(Format::Scorm { .. })));
+    }
 
     /// Build an in-memory zip from `(name, bytes)` entries, writing names
     /// verbatim — so a malicious `../` name can be crafted for the zip-slip test.
