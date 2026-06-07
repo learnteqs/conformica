@@ -6,7 +6,7 @@
 //! expose IPC commands.
 
 pub mod findings;
-mod ingest;
+pub mod ingest;
 mod manifest;
 mod report;
 mod rules;
