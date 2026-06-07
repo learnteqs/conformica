@@ -1,0 +1,15 @@
+# OS / editor cruft
+.DS_Store
+*.swp
+
+# Local-only fixtures — real packages stay out of the repo (CONTRIBUTING; sprint-plan checkpoint 3)
+fixtures-local/
+
+# The canonical FSD is docs/conformica-fsd.md; the .docx is a generated export, not tracked
+conformica-fsd.docx
+
+# Rust / Node / Tauri build output (the scaffold extends this in a later PR)
+/target/
+**/target/
+node_modules/
+dist/
