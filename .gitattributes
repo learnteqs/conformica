@@ -1,0 +1,7 @@
+# The content-frame runtime is embedded into the binary and served byte-for-byte,
+# and the vendored scorm-again bundle is compared against the npm copy by
+# `npm run verify:runtime`. Never EOL-convert these, so a Windows (autocrlf)
+# checkout stays identical to the LF npm bundle and to mac/Linux.
+src-tauri/runtime/scorm-again.min.js   -text
+src-tauri/runtime/host.html            -text
+src-tauri/runtime/scorm-again.LICENSE  -text
