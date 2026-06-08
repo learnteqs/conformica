@@ -16,13 +16,28 @@ mod session;
 #[cfg(test)]
 mod testsupport;
 
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::Serialize;
 use tauri::Manager;
+
+use findings::Finding;
+use ingest::Format;
 
 /// State shared with the webview: the ephemeral port the embedded loopback HTTP
 /// server is listening on. SCORM (Phase 1) reaches Rust over IPC, not HTTP, so
 /// this is exercised lightly until the HTTP-based specs land in Phase 2.
 struct ServerState {
     port: u16,
+}
+
+/// The currently-open package's extracted workspace, if any. Replacing it drops
+/// the previous workspace, which removes its temp files (FR-ING-02). The
+/// content-serving layer reads it from Sprint 3.
+#[derive(Default)]
+struct AppState {
+    current: Mutex<Option<ingest::Workspace>>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -40,10 +55,84 @@ async fn server_health(port: u16) -> bool {
     server::check_health(port).await
 }
 
+/// What `load_package` returns to the inspector: package identity plus the
+/// ingestion findings.
+#[derive(Serialize)]
+struct LoadResult {
+    name: String,
+    sha256: String,
+    format: Option<Format>,
+    label: Option<String>,
+    findings: Vec<Finding>,
+}
+
+struct IngestOutcome {
+    workspace: Option<ingest::Workspace>,
+    result: LoadResult,
+}
+
+/// Ingest a package file: hash it, extract it safely, detect its format, and
+/// collect findings. Blocking — the command below runs it off the UI thread.
+fn ingest_package(path: PathBuf) -> IngestOutcome {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let sha256 = ingest::file_sha256(&path).unwrap_or_default();
+
+    match ingest::extract_zip(&path) {
+        Ok((workspace, mut findings)) => {
+            let (format, mut detect_findings) = ingest::detect_format(workspace.path());
+            findings.append(&mut detect_findings);
+            let label = format.as_ref().map(Format::label);
+            IngestOutcome {
+                workspace: Some(workspace),
+                result: LoadResult {
+                    name,
+                    sha256,
+                    format,
+                    label,
+                    findings,
+                },
+            }
+        }
+        Err(finding) => IngestOutcome {
+            workspace: None,
+            result: LoadResult {
+                name,
+                sha256,
+                format: None,
+                label: None,
+                findings: vec![finding],
+            },
+        },
+    }
+}
+
+/// Load a package from a filesystem path: extract, detect, hash, and return the
+/// findings. Replaces any currently-open package (FR-ING-01). The heavy work
+/// runs off the UI thread so the inspector stays responsive.
+#[tauri::command]
+async fn load_package(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<LoadResult, String> {
+    let outcome = tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
+        .await
+        .map_err(|err| format!("ingestion task failed: {err}"))?;
+    *state.current.lock().unwrap() = outcome.workspace;
+    Ok(outcome.result)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // Clear any temp workspaces left by a crashed run (FR-ING-02).
+            let _ = ingest::sweep_orphan_workspaces();
+            app.manage(AppState::default());
+
             // Bind the loopback server up front so its port is known before the
             // webview loads, then serve it on Tauri's async runtime. It never
             // binds a non-loopback interface (FR-APP-02).
@@ -57,7 +146,37 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![server_port, server_health])
+        .invoke_handler(tauri::generate_handler![
+            server_port,
+            server_health,
+            load_package
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ingest_package_loads_a_clean_scorm_fixture() {
+        let zip = crate::testsupport::build_fixture_zip("scorm12/minimal");
+        let outcome = ingest_package(zip.path().to_path_buf());
+
+        assert!(
+            outcome.workspace.is_some(),
+            "workspace kept for the session"
+        );
+        assert_eq!(outcome.result.label.as_deref(), Some("SCORM 1.2"));
+        assert!(!outcome.result.sha256.is_empty());
+        assert!(
+            !outcome
+                .result
+                .findings
+                .iter()
+                .any(|f| matches!(f.severity, findings::Severity::Error)),
+            "a clean minimal package has no error findings"
+        );
+    }
 }
