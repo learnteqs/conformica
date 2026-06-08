@@ -98,12 +98,12 @@
 **FRs:** S12-01, S12-02, S20-01, S20-02, SES-01, SES-02, SES-03 (zip packages), UI-02 (basic).
 
 - [x] SPIKE: `scorm-again` cross-frame proxy with the sandboxed iframe + custom scheme (riskiest integration in Phase 1). If sandbox flags must change, **stop and escalate** before relaxing LCH-02. → Conclusion: use the in-frame `Scorm12API`/`Scorm2004API` on the wrapper (NOT the cross-frame proxy); capture wraps the 8 methods; bridge via `postMessage` → IPC; sandbox unchanged. See `docs/decisions.md`.
-- [ ] Instantiate `Scorm12API` / `API_1484_11` in the parent frame, **no commit URL** (S12-01, S20-01).
-- [ ] JS bridge: every scorm-again event → IPC → Rust (batching allowed, ordering preserved).
-- [ ] Session store: ordered events with seq, timestamp, transport, session id, payload (SES-01); webview-reload reconstruction test.
-- [ ] Live stream Rust → UI ≤ 150 ms; 100-call burst ordering test (SES-02); basic call log panel (UI-02).
-- [ ] Invalid-state calls answered with spec-correct errors *and* captured as findings: 1.2 GetValue-before-init → `""`+301; 2004 → 122; Terminate-before-Initialize → 112 (S12-02, S20-02).
-- [ ] Self-test SCO harness: a scripted SCO fixture that drives arbitrary API call sequences so Rust-side assertions can verify capture and responses. This harness is the test vehicle for Sprints 5–6.
+- [x] Instantiate `Scorm12API` / `API_1484_11` in the parent frame, **no commit URL** (S12-01, S20-01).
+- [x] JS bridge: every scorm-again event → IPC → Rust (batching allowed, ordering preserved).
+- [x] Session store: ordered events with seq, timestamp, transport, session id, payload (SES-01); webview-reload reconstruction test.
+- [x] Live stream Rust → UI ≤ 150 ms; 100-call burst ordering test (SES-02); basic call log panel (UI-02).
+- [x] Invalid-state calls answered with spec-correct errors *and* captured as findings: 1.2 GetValue-before-init → `""`+301; 2004 → 122; Terminate-before-Initialize → 112 (S12-02, S20-02).
+- [x] Self-test SCO harness: a scripted SCO fixture that drives arbitrary API call sequences so Rust-side assertions can verify capture and responses. This harness is the test vehicle for Sprints 5–6.
 
 **Exit:** a reference SCO (1.2 and 2004) completes Initialize→Terminate with every call visible live and in the store; self-test harness operative in CI.
 
