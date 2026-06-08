@@ -15,8 +15,14 @@ use crate::findings::{Finding, Location, Severity};
 
 /// A path-traversal ("zip-slip") entry escaping the package root — fatal.
 pub const RULE_ZIP_SLIP: &str = "ING-ZIP-SLIP";
-/// The archive could not be opened, read, or extracted.
+/// The archive could not be opened or read (an I/O / environment error).
 pub const RULE_ARCHIVE_UNREADABLE: &str = "ING-ARCHIVE-UNREADABLE";
+/// The archive is corrupt or truncated.
+pub const RULE_ARCHIVE_CORRUPT: &str = "ING-ARCHIVE-CORRUPT";
+/// The archive is password-protected / encrypted and cannot be inspected.
+pub const RULE_ARCHIVE_ENCRYPTED: &str = "ING-ARCHIVE-ENCRYPTED";
+/// A specific entry's data could not be read (corrupt entry).
+pub const RULE_ENTRY_UNREADABLE: &str = "ING-ENTRY-UNREADABLE";
 
 /// Base directory under the system temp dir that holds all Conformica
 /// workspaces, so orphans are easy to find and sweep.
@@ -26,6 +32,7 @@ fn workspaces_base() -> PathBuf {
 
 /// A Conformica-owned temporary workspace holding one package's extracted
 /// files. Removed when dropped (package close / app exit).
+#[derive(Debug)]
 pub struct Workspace {
     dir: TempDir,
 }
@@ -83,8 +90,7 @@ pub fn extract_zip(zip_path: &Path) -> Result<(Workspace, Vec<Finding>), Finding
             .with_location(Location::file(zip_path.to_string_lossy()))
     })?;
     let mut archive = ZipArchive::new(file).map_err(|err| {
-        archive_finding(format!("not a readable zip archive: {err}"))
-            .with_location(Location::file(zip_path.to_string_lossy()))
+        classify_archive_error(&err).with_location(Location::file(zip_path.to_string_lossy()))
     })?;
     let workspace = Workspace::create()
         .map_err(|err| archive_finding(format!("could not create extraction workspace: {err}")))?;
@@ -101,9 +107,27 @@ fn extract_entries<R: Read + Seek>(
 ) -> Result<Vec<Finding>, Finding> {
     let findings = Vec::new();
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|err| {
-            archive_finding(format!("could not read archive entry #{index}: {err}"))
-        })?;
+        // Detect encryption without attempting decryption (we hold no password).
+        {
+            let raw = archive
+                .by_index_raw(index)
+                .map_err(|err| classify_archive_error(&err))?;
+            if raw.encrypted() {
+                let name = raw.name().to_owned();
+                return Err(Finding::new(
+                    RULE_ARCHIVE_ENCRYPTED,
+                    Severity::Error,
+                    format!(
+                        "archive entry '{name}' is encrypted/password-protected and cannot be inspected"
+                    ),
+                )
+                .with_location(Location::file(name)));
+            }
+        }
+
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|err| classify_archive_error(&err))?;
 
         let raw_name = entry.name().to_owned();
         let is_dir = entry.is_dir();
@@ -134,7 +158,8 @@ fn extract_entries<R: Read + Seek>(
             }
             let mut out =
                 fs::File::create(&target).map_err(|err| write_finding(&raw_name, &err))?;
-            io::copy(&mut entry, &mut out).map_err(|err| write_finding(&raw_name, &err))?;
+            io::copy(&mut entry, &mut out)
+                .map_err(|err| entry_unreadable_finding(&raw_name, &err))?;
         }
     }
     Ok(findings)
@@ -148,7 +173,36 @@ fn write_finding(name: &str, err: &io::Error) -> Finding {
     Finding::new(
         RULE_ARCHIVE_UNREADABLE,
         Severity::Error,
-        format!("could not extract entry '{name}': {err}"),
+        format!("could not write entry '{name}' to the workspace: {err}"),
+    )
+    .with_location(Location::file(name))
+}
+
+/// Classify an error from opening or reading a zip into a distinct finding:
+/// password-protected, corrupt/truncated, or a plain I/O failure.
+fn classify_archive_error(err: &zip::result::ZipError) -> Finding {
+    use zip::result::ZipError;
+
+    let lower = err.to_string().to_ascii_lowercase();
+    let (rule, summary) = if lower.contains("password") || lower.contains("encrypt") {
+        (
+            RULE_ARCHIVE_ENCRYPTED,
+            "archive is password-protected and cannot be inspected",
+        )
+    } else if matches!(err, ZipError::Io(io_err) if io_err.kind() != io::ErrorKind::UnexpectedEof) {
+        (RULE_ARCHIVE_UNREADABLE, "archive could not be read")
+    } else {
+        // InvalidArchive, unsupported, or a truncating EOF.
+        (RULE_ARCHIVE_CORRUPT, "archive is corrupt or truncated")
+    };
+    Finding::new(rule, Severity::Error, format!("{summary}: {err}"))
+}
+
+fn entry_unreadable_finding(name: &str, err: &io::Error) -> Finding {
+    Finding::new(
+        RULE_ENTRY_UNREADABLE,
+        Severity::Error,
+        format!("archive entry '{name}' could not be read (corrupt data): {err}"),
     )
     .with_location(Location::file(name))
 }
@@ -445,6 +499,51 @@ mod tests {
             file_sha256(&path).unwrap(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    // ---- ingestion errors (FR-ING-05) ----
+
+    fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file(name, options).unwrap();
+        writer.write_all(data).unwrap();
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn truncated_zip_is_a_corrupt_finding() {
+        let mut bytes = zip_bytes(&[("a.txt", b"hello world, some content here")]);
+        bytes.truncate(bytes.len() / 2); // chop off the central directory
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("truncated.zip");
+        fs::write(&path, &bytes).unwrap();
+
+        let err = extract_zip(&path).expect_err("truncated zip must fail");
+        assert_eq!(err.rule_id, RULE_ARCHIVE_CORRUPT);
+    }
+
+    #[test]
+    fn encrypted_zip_is_an_encrypted_finding() {
+        let fixture = crate::testsupport::fixtures_root().join("malformed/encrypted.zip");
+        let err = extract_zip(&fixture).expect_err("encrypted zip must fail");
+        assert_eq!(err.rule_id, RULE_ARCHIVE_ENCRYPTED);
+    }
+
+    #[test]
+    fn corrupt_entry_data_is_an_entry_unreadable_finding() {
+        // A stored entry whose first data byte is flipped → CRC mismatch on read.
+        let name = "note.txt";
+        let mut bytes = stored_zip(name, b"GOODDATA");
+        let data_offset = 30 + name.len(); // local header (30) + file name
+        bytes[data_offset] ^= 0xFF;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corrupt-entry.zip");
+        fs::write(&path, &bytes).unwrap();
+
+        let err = extract_zip(&path).expect_err("corrupt entry must fail");
+        assert_eq!(err.rule_id, RULE_ENTRY_UNREADABLE);
     }
 
     /// Build an in-memory zip from `(name, bytes)` entries, writing names
