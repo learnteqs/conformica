@@ -4,11 +4,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { describeFindings, type Finding, type LoadResult } from "./lib/findings";
+import { contentUrl } from "./lib/launch";
+import { ManifestTree } from "./components/ManifestTree";
+import type { Manifest } from "./lib/manifest";
 import "./App.css";
 
 interface ManifestResult {
-  manifest: { organizations: unknown[]; resources: unknown[] } | null;
+  manifest: Manifest | null;
   findings: Finding[];
+  default_launch_url: string | null;
 }
 
 function App() {
@@ -19,6 +23,9 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [manifestFindings, setManifestFindings] = useState<Finding[]>([]);
   const [manifestSummary, setManifestSummary] = useState<string | null>(null);
+  const [contentOrigin, setContentOrigin] = useState<string | null>(null);
+  const [stageLaunchPath, setStageLaunchPath] = useState<string | null>(null);
+  const [manifest, setManifest] = useState<Manifest | null>(null);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -46,6 +53,13 @@ function App() {
     };
   }, []);
 
+  // The origin the `content` scheme resolves to, for building stage iframe URLs.
+  useEffect(() => {
+    void invoke<string>("content_origin")
+      .then(setContentOrigin)
+      .catch(() => {});
+  }, []);
+
   async function loadPath(path: string) {
     // Loading a new package while one is open prompts to close it (FR-ING-01).
     if (pkgRef.current) {
@@ -59,6 +73,8 @@ function App() {
     setError(null);
     setManifestFindings([]);
     setManifestSummary(null);
+    setStageLaunchPath(null);
+    setManifest(null);
     try {
       const result = await invoke<LoadResult>("load_package", { path });
       setPkg(result);
@@ -67,6 +83,9 @@ function App() {
         try {
           const mr = await invoke<ManifestResult>("get_manifest");
           setManifestFindings(mr.findings);
+          setManifest(mr.manifest);
+          // Auto-launch the default unit into the stage (FR-LCH-03).
+          setStageLaunchPath(mr.default_launch_url);
           if (mr.manifest) {
             setManifestSummary(
               `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
@@ -110,6 +129,8 @@ function App() {
   }, []);
 
   const allFindings = pkg ? [...pkg.findings, ...manifestFindings] : [];
+  const stageSrc =
+    contentOrigin && stageLaunchPath ? contentUrl(contentOrigin, stageLaunchPath) : null;
 
   return (
     <div className="app">
@@ -126,22 +147,34 @@ function App() {
         <section className="pane pane--tree" aria-label="Package">
           <h2 className="pane__title">Package</h2>
           {pkg ? (
-            <dl className="pkg">
-              <dt>Name</dt>
-              <dd>{pkg.name}</dd>
-              <dt>Format</dt>
-              <dd>{pkg.label ?? "not recognized"}</dd>
-              <dt>SHA-256</dt>
-              <dd className="pkg__hash" title={pkg.sha256}>
-                {pkg.sha256 ? `${pkg.sha256.slice(0, 16)}…` : "—"}
-              </dd>
-              {manifestSummary && (
-                <>
-                  <dt>Manifest</dt>
-                  <dd>{manifestSummary}</dd>
-                </>
+            <>
+              <dl className="pkg">
+                <dt>Name</dt>
+                <dd>{pkg.name}</dd>
+                <dt>Format</dt>
+                <dd>{pkg.label ?? "not recognized"}</dd>
+                <dt>SHA-256</dt>
+                <dd className="pkg__hash" title={pkg.sha256}>
+                  {pkg.sha256 ? `${pkg.sha256.slice(0, 16)}…` : "—"}
+                </dd>
+                {manifestSummary && (
+                  <>
+                    <dt>Manifest</dt>
+                    <dd>{manifestSummary}</dd>
+                  </>
+                )}
+              </dl>
+              {manifest && (
+                // Key by package identity so the tree (and its node selection)
+                // resets when a new package loads, rather than showing stale detail.
+                <ManifestTree
+                  key={pkg.sha256}
+                  manifest={manifest}
+                  findings={manifestFindings}
+                  onLaunch={(launchPath) => setStageLaunchPath(launchPath)}
+                />
               )}
-            </dl>
+            </>
           ) : (
             <p className="pane__placeholder">
               Drop a <code>.zip</code> onto the window, or use “Load package…”.
@@ -150,7 +183,13 @@ function App() {
         </section>
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
-          <p className="pane__placeholder">The launched content renders here.</p>
+          {stageSrc ? (
+            // Served from the cross-origin `content` scheme; isolation is by that
+            // origin boundary + CSP, not the sandbox attribute (FR-LCH-02).
+            <iframe className="stage__frame" src={stageSrc} title="Launched content" />
+          ) : (
+            <p className="pane__placeholder">The launched content renders here.</p>
+          )}
         </section>
         <section className="pane pane--log" aria-label="Findings">
           <h2 className="pane__title">

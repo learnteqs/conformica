@@ -3,6 +3,11 @@
 //! problems as findings (FR-ING-02). The workspace is removed when dropped
 //! (package close / app exit); orphans from a crashed run are swept at startup.
 
+// The fatal-error paths here return a single rich `Finding` by value. That is
+// fine on these cold paths; heap-boxing it (clippy::result_large_err) would only
+// add noise.
+#![allow(clippy::result_large_err)]
+
 use std::fs;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};

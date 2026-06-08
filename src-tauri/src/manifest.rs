@@ -205,6 +205,30 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     (Some(manifest), findings)
 }
 
+/// The default launchable unit (FR-LCH-03): the launch URL of the first
+/// launchable item (depth-first) of the default organization, falling back to
+/// the first organization. `None` when nothing in the tree is launchable.
+pub fn default_launch(manifest: &Manifest) -> Option<String> {
+    let org = manifest
+        .default_organization
+        .as_deref()
+        .and_then(|id| manifest.organizations.iter().find(|o| o.identifier == id))
+        .or_else(|| manifest.organizations.first())?;
+    first_launchable(&org.items)
+}
+
+fn first_launchable(items: &[Item]) -> Option<String> {
+    for item in items {
+        if let Some(url) = &item.launch_url {
+            return Some(url.clone());
+        }
+        if let Some(url) = first_launchable(&item.items) {
+            return Some(url);
+        }
+    }
+    None
+}
+
 /// Structural validation over the parsed tree, emitted in a fixed, stable order
 /// so findings are byte-reproducible (FR-VAL-07). Never aborts early.
 fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
@@ -278,10 +302,13 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
     }
     for (id, count) in counts {
         if count > 1 {
-            findings.push(structural(
-                RULE_DUPLICATE_IDENTIFIER,
-                format!("identifier '{id}' is used {count} times; identifiers must be unique"),
-            ));
+            findings.push(
+                structural(
+                    RULE_DUPLICATE_IDENTIFIER,
+                    format!("identifier '{id}' is used {count} times; identifiers must be unique"),
+                )
+                .with_node(id),
+            );
         }
     }
 
@@ -327,20 +354,26 @@ fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Fin
     for item in items {
         if let Some(ref_id) = &item.identifierref {
             match resources.iter().find(|r| &r.identifier == ref_id) {
-                None => findings.push(structural(
-                    RULE_DANGLING_IDENTIFIERREF,
-                    format!(
-                        "item '{}' references resource '{ref_id}', which does not exist",
-                        item.identifier
-                    ),
-                )),
-                Some(res) if res.href.is_none() => findings.push(structural(
-                    RULE_MISSING_HREF,
-                    format!(
-                        "item '{}' is launchable but resource '{ref_id}' has no href",
-                        item.identifier
-                    ),
-                )),
+                None => findings.push(
+                    structural(
+                        RULE_DANGLING_IDENTIFIERREF,
+                        format!(
+                            "item '{}' references resource '{ref_id}', which does not exist",
+                            item.identifier
+                        ),
+                    )
+                    .with_node(item.identifier.as_str()),
+                ),
+                Some(res) if res.href.is_none() => findings.push(
+                    structural(
+                        RULE_MISSING_HREF,
+                        format!(
+                            "item '{}' is launchable but resource '{ref_id}' has no href",
+                            item.identifier
+                        ),
+                    )
+                    .with_node(item.identifier.as_str()),
+                ),
                 _ => {}
             }
         }
@@ -418,6 +451,7 @@ fn missing_file(resource_id: &str, shown: &str) -> Finding {
     )
     .with_location(Location::file(shown.to_string()))
     .with_citation(CAM)
+    .with_node(resource_id)
 }
 
 /// How a resource/`<file>` reference resolves relative to the package root.
@@ -1337,6 +1371,75 @@ mod tests {
             item.launch_url.as_deref(),
             Some("content/player.html?src=http://cdn/x.mp4")
         );
+    }
+
+    #[test]
+    fn structural_findings_are_anchored_to_their_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = r#"<manifest>
+          <organizations><organization identifier="o">
+            <item identifier="dup" identifierref="ghost"><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="dup" href="missing.html"/></resources>
+        </manifest>"#;
+        let (manifest, mut findings) = parse(xml);
+        findings.extend(check_file_inventory(&manifest.unwrap(), dir.path()));
+        let node_of = |rule: &str| {
+            findings
+                .iter()
+                .find(|f| f.rule_id == rule)
+                .and_then(|f| f.node.clone())
+        };
+        assert_eq!(node_of(RULE_DANGLING_IDENTIFIERREF).as_deref(), Some("dup"));
+        assert_eq!(node_of(RULE_DUPLICATE_IDENTIFIER).as_deref(), Some("dup"));
+        assert_eq!(node_of(RULE_MISSING_FILE).as_deref(), Some("dup"));
+    }
+
+    #[test]
+    fn default_launch_is_first_launchable_of_default_org() {
+        let (manifest, _) = parse(&minimal_12());
+        assert_eq!(
+            default_launch(&manifest.unwrap()).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn id_less_node_findings_are_not_cross_anchored() {
+        // Two items both missing their identifier must not both anchor to "" —
+        // that would light every id-less node's status in the tree (FR-UI-01).
+        let xml = r#"<manifest><organizations><organization identifier="o">
+          <item identifierref="ghostA"><title>A</title></item>
+          <item identifierref="ghostB"><title>B</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(findings
+            .iter()
+            .filter(|f| f.rule_id == RULE_DANGLING_IDENTIFIERREF)
+            .all(|f| f.node.is_none()));
+    }
+
+    #[test]
+    fn relative_assets_fixture_is_clean_and_launchable() {
+        let root = crate::testsupport::fixtures_root().join("scorm12/relative-assets");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "clean SCO with relative assets: {findings:?}"
+        );
+        assert_eq!(default_launch(&manifest).as_deref(), Some("index.html"));
+    }
+
+    #[test]
+    fn default_launch_is_none_when_nothing_is_launchable() {
+        let xml = r#"<manifest><organizations><organization identifier="o">
+          <item identifier="i"><title>Container only</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        let (manifest, _) = parse(xml);
+        assert!(default_launch(&manifest.unwrap()).is_none());
     }
 
     #[test]

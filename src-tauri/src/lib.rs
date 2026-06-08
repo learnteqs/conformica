@@ -5,6 +5,7 @@
 //! only jobs are to stand up the window, bind the embedded loopback server, and
 //! expose IPC commands.
 
+mod content;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
@@ -153,6 +154,8 @@ async fn load_package(
 struct ManifestResult {
     manifest: Option<manifest::Manifest>,
     findings: Vec<Finding>,
+    /// Launch URL of the default launchable unit (FR-LCH-03), if any.
+    default_launch_url: Option<String>,
 }
 
 /// Parse and validate the currently-open package's `imsmanifest.xml`. Runs off
@@ -178,22 +181,39 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
             return ManifestResult {
                 manifest: None,
                 findings: vec![finding],
+                default_launch_url: None,
             };
         }
     };
     let (parsed, mut findings) = manifest::parse(&xml);
+    let default_launch_url = parsed.as_ref().and_then(manifest::default_launch);
     if let Some(parsed_manifest) = &parsed {
         findings.extend(manifest::check_file_inventory(parsed_manifest, root));
     }
     ManifestResult {
         manifest: parsed,
         findings,
+        default_launch_url,
+    }
+}
+
+/// The origin the `content` scheme resolves to in this platform's webview, so the
+/// inspector can build content-iframe URLs (FR-LCH-01/-02). Windows/Android serve
+/// custom schemes from `http://<scheme>.localhost`; elsewhere `<scheme>://localhost`.
+#[tauri::command]
+fn content_origin() -> String {
+    if cfg!(any(windows, target_os = "android")) {
+        "http://content.localhost".to_string()
+    } else {
+        "content://localhost".to_string()
     }
 }
 
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
 /// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
 /// never a panic (Prime Directive 2).
+// A single Finding by value is fine on this cold error path (cf. ingest.rs).
+#[allow(clippy::result_large_err)]
 fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
     use std::io::Read;
     // Generous vs. any real manifest (KBs–low MBs); bounds memory on bad input.
@@ -223,6 +243,27 @@ fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Serve the active package's extracted files on the `content` scheme — a
+        // distinct origin from the inspector's `tauri://` (FR-LCH-01; see the
+        // 2026-06-08 SPIKE in docs/decisions.md). Reads happen off the UI thread.
+        .register_asynchronous_uri_scheme_protocol("content", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let root = {
+                    let state = app.state::<AppState>();
+                    let current = state.current.lock().unwrap();
+                    current.as_ref().map(|ws| ws.path().to_path_buf())
+                };
+                let response = match root {
+                    Some(root) => content::serve(&root, &request),
+                    None => tauri::http::Response::builder()
+                        .status(tauri::http::StatusCode::NOT_FOUND)
+                        .body(Vec::new())
+                        .unwrap(),
+                };
+                responder.respond(response);
+            });
+        })
         .setup(|app| {
             // Clear any temp workspaces left by a crashed run (FR-ING-02).
             let _ = ingest::sweep_orphan_workspaces();
@@ -245,7 +286,8 @@ pub fn run() {
             server_port,
             server_health,
             load_package,
-            get_manifest
+            get_manifest,
+            content_origin
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
