@@ -104,11 +104,60 @@ body {
 }
 
 .stage__frame {
-  flex: 1;
+  flex: 2;
   width: 100%;
   border: 0;
   background: #fff;
   border-radius: 4px;
+}
+
+.calls {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.8rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.call {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.12rem 0.25rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.call--error {
+  color: #e5534b;
+}
+
+.call__fn {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.call__args {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.call__ret {
+  color: #6fd49a;
+  flex-shrink: 0;
+}
+
+.call--error .call__ret {
+  color: inherit;
+}
+
+.call__err {
+  color: #e5534b;
+  flex-shrink: 0;
 }
 
 .tree {

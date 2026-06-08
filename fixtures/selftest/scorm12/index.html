@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica self-test SCO (1.2)</title>
+    <style>
+      body {
+        font: 14px/1.6 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.ok {
+        color: #137333;
+      }
+      li.bad {
+        color: #c5221f;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica self-test SCO (SCORM 1.2)</h1>
+    <p>Drives a scripted Initialize → Terminate sequence so the capture spine
+      can be verified. Every line should be green.</p>
+    <ul id="log"></ul>
+    <script>
+      // The SCORM spec parent/opener walk for the API object.
+      function findAPI(win) {
+        var n = 0;
+        while (win.API == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        li.className = ok ? "ok" : "bad";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 1.2 API not found via the parent walk", false);
+      } else {
+        var init = API.LMSInitialize("");
+        line("LMSInitialize → " + init, init === "true");
+        var set = API.LMSSetValue("cmi.core.lesson_status", "completed");
+        line("LMSSetValue(lesson_status, completed) → " + set, set === "true");
+        var got = API.LMSGetValue("cmi.core.lesson_status");
+        line("LMSGetValue(lesson_status) → " + got, got === "completed");
+        var commit = API.LMSCommit("");
+        line("LMSCommit → " + commit, commit === "true");
+        var finish = API.LMSFinish("");
+        line("LMSFinish → " + finish, finish === "true");
+      }
+    </script>
+  </body>
+</html>

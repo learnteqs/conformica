@@ -3,10 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
+import { listen } from "@tauri-apps/api/event";
 import { describeFindings, type Finding, type LoadResult } from "./lib/findings";
-import { contentUrl } from "./lib/launch";
+import { hostUrl } from "./lib/launch";
 import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
+import type { SessionEvent } from "./lib/session";
+import type { CapturedCall } from "./lib/capture";
 import "./App.css";
 
 interface ManifestResult {
@@ -26,6 +29,7 @@ function App() {
   const [contentOrigin, setContentOrigin] = useState<string | null>(null);
   const [stageLaunchPath, setStageLaunchPath] = useState<string | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
+  const [events, setEvents] = useState<SessionEvent[]>([]);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -53,11 +57,38 @@ function App() {
     };
   }, []);
 
-  // The origin the `content` scheme resolves to, for building stage iframe URLs.
+  // The origin the `content` scheme resolves to, for building stage iframe URLs
+  // and validating the wrapper's postMessage origin.
+  const contentOriginRef = useRef<string | null>(null);
   useEffect(() => {
     void invoke<string>("content_origin")
-      .then(setContentOrigin)
+      .then((origin) => {
+        contentOriginRef.current = origin;
+        setContentOrigin(origin);
+      })
       .catch(() => {});
+  }, []);
+
+  // The capture spine: reconstruct the log after a reload, stream new events
+  // live, and relay the wrapper's captured calls (validated by origin) into the
+  // canonical Rust store, which re-emits them on "session:events".
+  useEffect(() => {
+    void invoke<SessionEvent[]>("get_session_events").then(setEvents).catch(() => {});
+    const unlisten = listen<SessionEvent[]>("session:events", (event) => {
+      setEvents((prev) => [...prev, ...event.payload]);
+    });
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== contentOriginRef.current) return;
+      const data = event.data as { conformicaScorm?: CapturedCall[] };
+      if (Array.isArray(data?.conformicaScorm)) {
+        void invoke("record_scorm_events", { calls: data.conformicaScorm }).catch(() => {});
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => {
+      void unlisten.then((stop) => stop());
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   async function loadPath(path: string) {
@@ -85,7 +116,7 @@ function App() {
           setManifestFindings(mr.findings);
           setManifest(mr.manifest);
           // Auto-launch the default unit into the stage (FR-LCH-03).
-          setStageLaunchPath(mr.default_launch_url);
+          launchUnit(mr.default_launch_url);
           if (mr.manifest) {
             setManifestSummary(
               `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
@@ -102,6 +133,12 @@ function App() {
     } finally {
       setLoading(false);
     }
+  }
+
+  // Launch a unit: start a new session, then point the stage at the wrapper.
+  function launchUnit(path: string | null) {
+    if (path) void invoke("start_scorm_session").catch(() => {});
+    setStageLaunchPath(path);
   }
 
   async function pickPackage() {
@@ -129,8 +166,11 @@ function App() {
   }, []);
 
   const allFindings = pkg ? [...pkg.findings, ...manifestFindings] : [];
+  const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
-    contentOrigin && stageLaunchPath ? contentUrl(contentOrigin, stageLaunchPath) : null;
+    contentOrigin && stageLaunchPath
+      ? hostUrl(contentOrigin, stageLaunchPath, scormVersion)
+      : null;
 
   return (
     <div className="app">
@@ -171,7 +211,7 @@ function App() {
                   key={pkg.sha256}
                   manifest={manifest}
                   findings={manifestFindings}
-                  onLaunch={(launchPath) => setStageLaunchPath(launchPath)}
+                  onLaunch={launchUnit}
                 />
               )}
             </>
@@ -184,12 +224,32 @@ function App() {
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
           {stageSrc ? (
-            // Served from the cross-origin `content` scheme; isolation is by that
-            // origin boundary + CSP, not the sandbox attribute (FR-LCH-02).
+            // The wrapper (cross-origin `content` scheme) hosts scorm-again and
+            // nests the SCO; isolation is the origin boundary + CSP (FR-LCH-02).
             <iframe className="stage__frame" src={stageSrc} title="Launched content" />
           ) : (
             <p className="pane__placeholder">The launched content renders here.</p>
           )}
+          <h2 className="pane__title">
+            API calls{events.length ? ` — ${events.length}` : ""}
+          </h2>
+          <ul className="calls">
+            {events.map((event) => {
+              const isError = event.error_code != null && event.error_code !== "0";
+              return (
+                <li key={event.seq} className={`call${isError ? " call--error" : ""}`}>
+                  <span className="call__fn">{event.function}</span>
+                  {event.args.length > 0 && (
+                    <span className="call__args">{event.args.join(", ")}</span>
+                  )}
+                  {event.return_value != null && (
+                    <span className="call__ret">→ {event.return_value}</span>
+                  )}
+                  {isError && <span className="call__err">err {event.error_code}</span>}
+                </li>
+              );
+            })}
+          </ul>
         </section>
         <section className="pane pane--log" aria-label="Findings">
           <h2 className="pane__title">
