@@ -69,12 +69,18 @@ fn check_one(events: &[&SessionEvent], findings: &mut Vec<Finding>) {
     for event in events {
         match role(&event.function) {
             Role::Init => match state {
+                // We treat any Initialize as a transition; scorm-again's first
+                // Initialize always returns "true" and Phase 1 has no replay path,
+                // so a failed Initialize isn't reachable here (revisit if it is).
                 State::NotInitialized => state = State::Initialized,
-                _ => findings.push(rt(
+                State::Initialized => findings.push(rt(
                     RULE_ALREADY_INITIALIZED,
                     event,
                     "when already initialized",
                 )),
+                State::Terminated => {
+                    findings.push(rt(RULE_CALL_AFTER_TERMINATE, event, "after termination"))
+                }
             },
             Role::Terminate => match state {
                 State::Initialized => state = State::Terminated,
@@ -182,6 +188,14 @@ mod tests {
         let findings = check_session(&events);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_ALREADY_INITIALIZED);
+    }
+
+    #[test]
+    fn initialize_after_terminate_is_after_termination_not_already_init() {
+        let events = session(&["LMSInitialize", "LMSFinish", "LMSInitialize"]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_CALL_AFTER_TERMINATE);
     }
 
     #[test]

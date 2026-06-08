@@ -8,7 +8,7 @@ import { describeFindings, type Finding, type LoadResult } from "./lib/findings"
 import { hostUrl } from "./lib/launch";
 import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
-import type { SessionEvent } from "./lib/session";
+import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import type { CapturedCall } from "./lib/capture";
 import "./App.css";
 
@@ -30,6 +30,10 @@ function App() {
   const [stageLaunchPath, setStageLaunchPath] = useState<string | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
+  const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
+  // The stage iframe (the wrapper). Used to pin the postMessage source so a
+  // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
+  const stageIframeRef = useRef<HTMLIFrameElement>(null);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -73,11 +77,23 @@ function App() {
   // live, and relay the wrapper's captured calls (validated by origin) into the
   // canonical Rust store, which re-emits them on "session:events".
   useEffect(() => {
-    void invoke<SessionEvent[]>("get_session_events").then(setEvents).catch(() => {});
+    const refreshFindings = () => {
+      void invoke<Finding[]>("get_session_findings").then(setSessionFindings).catch(() => {});
+    };
+    // Reconstruct after a reload, then stream live — merged by seq so the
+    // snapshot and the stream can't drop or double-render entries.
+    void invoke<SessionEvent[]>("get_session_events")
+      .then((evs) => setEvents((prev) => mergeEventsBySeq(prev, evs)))
+      .catch(() => {});
+    refreshFindings();
     const unlisten = listen<SessionEvent[]>("session:events", (event) => {
-      setEvents((prev) => [...prev, ...event.payload]);
+      setEvents((prev) => mergeEventsBySeq(prev, event.payload));
+      refreshFindings();
     });
     const onMessage = (event: MessageEvent) => {
+      // Accept only the wrapper frame (the stage iframe), not the nested SCO —
+      // both share the content origin, so the origin check alone is forgeable.
+      if (event.source !== stageIframeRef.current?.contentWindow) return;
       if (event.origin !== contentOriginRef.current) return;
       const data = event.data as { conformicaScorm?: CapturedCall[] };
       if (Array.isArray(data?.conformicaScorm)) {
@@ -165,7 +181,10 @@ function App() {
     // loadPath reads refs/stable setters; register the listener once.
   }, []);
 
-  const allFindings = pkg ? [...pkg.findings, ...manifestFindings] : [];
+  const allFindings = [
+    ...(pkg ? [...pkg.findings, ...manifestFindings] : []),
+    ...sessionFindings,
+  ];
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageLaunchPath
@@ -226,7 +245,12 @@ function App() {
           {stageSrc ? (
             // The wrapper (cross-origin `content` scheme) hosts scorm-again and
             // nests the SCO; isolation is the origin boundary + CSP (FR-LCH-02).
-            <iframe className="stage__frame" src={stageSrc} title="Launched content" />
+            <iframe
+              ref={stageIframeRef}
+              className="stage__frame"
+              src={stageSrc}
+              title="Launched content"
+            />
           ) : (
             <p className="pane__placeholder">The launched content renders here.</p>
           )}
