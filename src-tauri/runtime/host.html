@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica SCORM host</title>
+    <style>
+      html,
+      body,
+      iframe {
+        margin: 0;
+        height: 100%;
+        width: 100%;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="sco" title="SCO"></iframe>
+    <script type="module">
+      // The wrapper frame (content origin, same-origin to the SCO, cross-origin
+      // to the inspector). It hosts the real scorm-again LMS API so the SCO's
+      // synchronous findAPI walk resolves in-frame, then relays captured calls to
+      // the inspector by postMessage. Capture mirrors src/lib/capture.ts.
+      import { Scorm12API, Scorm2004API } from "./scorm-again.min.js";
+
+      const params = new URLSearchParams(location.search);
+      const sco = params.get("sco") || "";
+      const version = params.get("version") || "12";
+
+      const METHODS_12 = [
+        "LMSInitialize", "LMSFinish", "LMSGetValue", "LMSSetValue",
+        "LMSCommit", "LMSGetLastError", "LMSGetErrorString", "LMSGetDiagnostic",
+      ];
+      const METHODS_2004 = [
+        "Initialize", "Terminate", "GetValue", "SetValue",
+        "Commit", "GetLastError", "GetErrorString", "GetDiagnostic",
+      ];
+
+      let queue = [];
+      function emit(call) {
+        queue.push(call);
+        if (queue.length === 1) queueMicrotask(flush);
+      }
+      function flush() {
+        const batch = queue;
+        queue = [];
+        // The inspector validates event.origin; only our same-tree inspector listens.
+        parent.postMessage({ conformicaScorm: batch }, "*");
+      }
+      function capture(api, methods, getLastError) {
+        const originalGetLastError = api[getLastError].bind(api);
+        for (const name of methods) {
+          const original = api[name].bind(api);
+          api[name] = (...args) => {
+            const returnValue = original(...args);
+            emit({
+              function: name,
+              args: args.map((a) => String(a)),
+              return_value: returnValue == null ? null : String(returnValue),
+              error_code: String(originalGetLastError()),
+              timestamp_ms: Date.now(),
+            });
+            return returnValue;
+          };
+        }
+      }
+
+      if (version === "2004") {
+        const api = new Scorm2004API({ autocommit: false });
+        window.API_1484_11 = api;
+        capture(api, METHODS_2004, "GetLastError");
+      } else {
+        const api = new Scorm12API({ autocommit: false });
+        window.API = api;
+        capture(api, METHODS_12, "LMSGetLastError");
+      }
+
+      // The API must exist before the SCO loads and runs findAPI.
+      document.getElementById("sco").src = sco;
+    </script>
+  </body>
+</html>

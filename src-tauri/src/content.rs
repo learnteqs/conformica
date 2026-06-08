@@ -31,11 +31,23 @@ media-src 'self' content: http://content.localhost https://content.localhost dat
 font-src 'self' content: http://content.localhost https://content.localhost data:; \
 connect-src 'none'; form-action 'self'; object-src 'none'; base-uri 'self'";
 
+/// The Conformica content-frame runtime, embedded so a package can never reach
+/// or replace it: the wrapper host document and the vendored scorm-again bundle
+/// (see src-tauri/runtime/README.md).
+const HOST_HTML: &str = include_str!("../runtime/host.html");
+const SCORM_AGAIN: &[u8] = include_bytes!("../runtime/scorm-again.min.js");
+
 /// Build the HTTP response for a content request against `root` (the active
 /// package's extracted directory). Pure and synchronous so it is unit-testable
 /// without a webview; the Tauri handler calls it on a blocking thread.
 pub fn serve(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let Some(path) = resolve_under_root(root, request.uri().path()) else {
+    let uri_path = request.uri().path();
+    // Conformica's own content-frame runtime (the wrapper + scorm-again), served
+    // from a reserved prefix that no package file can shadow.
+    if let Some(asset) = uri_path.strip_prefix("/__conformica__/") {
+        return serve_runtime(asset);
+    }
+    let Some(path) = resolve_under_root(root, uri_path) else {
         return not_found();
     };
     let mime = content_type(&path);
@@ -147,6 +159,22 @@ fn not_found() -> Response<Vec<u8>> {
     Response::builder()
         .status(StatusCode::NOT_FOUND)
         .body(Vec::new())
+        .unwrap()
+}
+
+/// Serve an embedded runtime asset by name (the wrapper host + scorm-again).
+fn serve_runtime(asset: &str) -> Response<Vec<u8>> {
+    let (bytes, mime): (Vec<u8>, &str) = match asset {
+        "host.html" => (HOST_HTML.as_bytes().to_vec(), "text/html; charset=utf-8"),
+        "scorm-again.min.js" => (SCORM_AGAIN.to_vec(), "text/javascript; charset=utf-8"),
+        _ => return not_found(),
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
+        .body(bytes)
         .unwrap()
 }
 
@@ -443,5 +471,36 @@ mod tests {
             header_str(&svg, header::CONTENT_TYPE).as_deref(),
             Some("image/svg+xml")
         );
+    }
+
+    #[test]
+    fn serves_the_runtime_wrapper_from_the_reserved_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = serve(dir.path(), &req("/__conformica__/host.html"));
+        assert_eq!(host.status(), StatusCode::OK);
+        assert_eq!(
+            header_str(&host, header::CONTENT_TYPE).as_deref(),
+            Some("text/html; charset=utf-8")
+        );
+        assert!(String::from_utf8_lossy(host.body()).contains("API_1484_11"));
+        let lib = serve(dir.path(), &req("/__conformica__/scorm-again.min.js"));
+        assert_eq!(lib.status(), StatusCode::OK);
+        assert!(header_str(&lib, header::CONTENT_TYPE)
+            .unwrap_or_default()
+            .starts_with("text/javascript"));
+        assert_eq!(
+            serve(dir.path(), &req("/__conformica__/nope.js")).status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn reserved_runtime_path_is_not_shadowed_by_package_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("__conformica__")).unwrap();
+        std::fs::write(dir.path().join("__conformica__/host.html"), "PACKAGE OWNED").unwrap();
+        let host = serve(dir.path(), &req("/__conformica__/host.html"));
+        assert_eq!(host.status(), StatusCode::OK);
+        assert_ne!(host.body(), b"PACKAGE OWNED");
     }
 }
