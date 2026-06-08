@@ -70,12 +70,12 @@
 **Goal:** any `imsmanifest.xml` becomes a validated tree with a deterministic findings list.
 **FRs:** VAL-01, VAL-02, VAL-03, VAL-07 (acceptance).
 
-- [ ] Parse to organizations → items → resources (roxmltree or quick-xml): SCO/Asset typing, launch URL = resource `href` + `xml:base` + item `parameters` (VAL-01).
-- [ ] Version detection from `schemaversion`/namespaces (1.2 vs 2004 editions).
-- [ ] Structural validators, all-findings-in-one-pass (no first-error abort): malformed XML, missing `<organizations>`, dangling `identifierref`, missing `href`, duplicate identifiers. One passing + one failing fixture per rule.
-- [ ] File inventory: missing referenced file = error; present-but-unreferenced = info (VAL-02).
-- [ ] Parse `imsss:sequencing` for display only — no execution (VAL-03; execution boundary is FSD FR-S20-08).
-- [ ] `get_manifest` IPC; determinism test: same package twice → byte-identical findings (VAL-07 acceptance).
+- [x] Parse to organizations → items → resources (roxmltree or quick-xml): SCO/Asset typing, launch URL = resource `href` + `xml:base` + item `parameters` (VAL-01).
+- [x] Version detection from `schemaversion`/namespaces (1.2 vs 2004 editions).
+- [x] Structural validators, all-findings-in-one-pass (no first-error abort): malformed XML, missing `<organizations>`, dangling `identifierref`, missing `href`, duplicate identifiers. One passing + one failing fixture per rule.
+- [x] File inventory: missing referenced file = error; present-but-unreferenced = info (VAL-02).
+- [x] Parse `imsss:sequencing` for display only — no execution (VAL-03; execution boundary is FSD FR-S20-08).
+- [x] `get_manifest` IPC; determinism test: same package twice → byte-identical findings (VAL-07 acceptance).
 
 **Exit:** malformed-manifest corpus produces the expected findings snapshot; clean 1.2 and 2004 manifests produce zero error findings.
 

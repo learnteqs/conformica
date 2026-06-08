@@ -7,7 +7,7 @@
 
 pub mod findings;
 pub mod ingest;
-mod manifest;
+pub mod manifest;
 mod report;
 mod rules;
 mod server;
@@ -16,7 +16,7 @@ mod session;
 #[cfg(test)]
 mod testsupport;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -148,6 +148,77 @@ async fn load_package(
     Ok(outcome.result)
 }
 
+/// The parsed manifest tree plus its validation findings (FR-VAL-*).
+#[derive(Serialize)]
+struct ManifestResult {
+    manifest: Option<manifest::Manifest>,
+    findings: Vec<Finding>,
+}
+
+/// Parse and validate the currently-open package's `imsmanifest.xml`. Runs off
+/// the UI thread; errors only if no package is open.
+#[tauri::command]
+async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResult, String> {
+    let root = {
+        let current = state.current.lock().unwrap();
+        current.as_ref().map(|ws| ws.path().to_path_buf())
+    };
+    let Some(root) = root else {
+        return Err("no package is loaded".to_string());
+    };
+    tauri::async_runtime::spawn_blocking(move || parse_manifest_at(&root))
+        .await
+        .map_err(|err| format!("manifest task failed: {err}"))
+}
+
+fn parse_manifest_at(root: &Path) -> ManifestResult {
+    let xml = match read_manifest_capped(&root.join("imsmanifest.xml")) {
+        Ok(xml) => xml,
+        Err(finding) => {
+            return ManifestResult {
+                manifest: None,
+                findings: vec![finding],
+            };
+        }
+    };
+    let (parsed, mut findings) = manifest::parse(&xml);
+    if let Some(parsed_manifest) = &parsed {
+        findings.extend(manifest::check_file_inventory(parsed_manifest, root));
+    }
+    ManifestResult {
+        manifest: parsed,
+        findings,
+    }
+}
+
+/// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
+/// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
+/// never a panic (Prime Directive 2).
+fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
+    use std::io::Read;
+    // Generous vs. any real manifest (KBs–low MBs); bounds memory on bad input.
+    const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+    let unreadable = |detail: String| {
+        Finding::new(manifest::RULE_MANIFEST_UNREADABLE, Severity::Error, detail)
+            .with_location(Location::file("imsmanifest.xml"))
+    };
+    let file = std::fs::File::open(path)
+        .map_err(|err| unreadable(format!("could not read imsmanifest.xml: {err}")))?;
+    let mut buf = Vec::new();
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|err| unreadable(format!("could not read imsmanifest.xml: {err}")))?;
+    if buf.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(Finding::new(
+            manifest::RULE_MANIFEST_TOO_LARGE,
+            Severity::Error,
+            format!("imsmanifest.xml exceeds the {MAX_MANIFEST_BYTES}-byte parse limit"),
+        )
+        .with_location(Location::file("imsmanifest.xml")));
+    }
+    String::from_utf8(buf).map_err(|_| unreadable("imsmanifest.xml is not valid UTF-8".to_string()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -173,7 +244,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             server_port,
             server_health,
-            load_package
+            load_package,
+            get_manifest
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

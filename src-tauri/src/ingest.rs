@@ -428,7 +428,7 @@ fn has_aicc_files(root: &Path) -> bool {
     false
 }
 
-fn detect_scorm_version(manifest: &str) -> ScormVersion {
+pub fn detect_scorm_version(manifest: &str) -> ScormVersion {
     if let Some(value) = extract_schemaversion(manifest) {
         let value = value.trim();
         if value == "1.2" {
