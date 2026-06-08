@@ -169,12 +169,12 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         return (None, findings);
     }
 
-    let manifest_base = attr(manifest_el, "base");
+    let manifest_base = xml_base(manifest_el);
 
     // Resources first so items can resolve their launch URLs against them.
     let mut resources = Vec::new();
     if let Some(resources_el) = first_child(manifest_el, "resources") {
-        let resources_base = attr(resources_el, "base");
+        let resources_base = xml_base(resources_el);
         for res_el in children(resources_el, "resource") {
             resources.push(parse_resource(
                 res_el,
@@ -188,14 +188,14 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     let mut organizations = Vec::new();
     let mut default_organization = None;
     if let Some(orgs_el) = first_child(manifest_el, "organizations") {
-        default_organization = attr_no_ns(orgs_el, "default");
+        default_organization = id_attr(orgs_el, "default");
         for org_el in children(orgs_el, "organization") {
             organizations.push(parse_organization(org_el, &resources));
         }
     }
 
     let manifest = Manifest {
-        identifier: attr_no_ns(manifest_el, "identifier"),
+        identifier: id_attr(manifest_el, "identifier"),
         version: crate::ingest::detect_scorm_version(xml),
         default_organization,
         organizations,
@@ -422,42 +422,88 @@ fn missing_file(resource_id: &str, shown: &str) -> Finding {
 
 /// How a resource/`<file>` reference resolves relative to the package root.
 enum RefKind {
-    /// Empty after stripping query/fragment.
+    /// Empty after stripping query/fragment and canonicalization.
     Empty,
-    /// A remote/external URL (`http(s)://…`, protocol-relative `//…`) — legal
+    /// A web URL (`http(s)://…` or protocol-relative `//…`) — legal external
     /// content that lives outside the package, so it is not inventoried.
     External,
-    /// Absolute, drive-qualified, or `..`-escaping — points outside the package.
+    /// Absolute, drive/UNC-rooted, carrying a non-web scheme (`file:`…), or
+    /// `..`-escaping above the root — points outside the package.
     Outside(String),
-    /// A safe, package-relative, forward-slash path.
+    /// A safe, canonical, package-relative, forward-slash path.
     Local(String),
 }
 
 /// Classify a reference for the file inventory without ever touching the
-/// filesystem. An absolute or remote href ignores `xml:base` (RFC 3986).
+/// filesystem. An absolute/remote/scheme href ignores `xml:base` (RFC 3986); a
+/// relative reference is resolved against the base and canonicalized so it
+/// matches the on-disk inventory byte-for-byte.
 fn classify_ref(base: Option<&str>, href: &str) -> RefKind {
     let href = href.split(['?', '#']).next().unwrap_or(href).trim();
     if href.is_empty() {
         return RefKind::Empty;
     }
-    let combined = if is_remote(href) || is_rooted(href) {
-        href.to_string()
-    } else {
-        join_base(base, href)
-    };
-    let norm = combined.replace('\\', "/");
-    if is_remote(&norm) {
+    // Web URLs are legal external content; anything else that is absolute,
+    // drive/UNC-rooted, or carries a URI scheme points outside the package.
+    if is_web_url(href) {
         return RefKind::External;
     }
-    if is_rooted(&norm) || norm.split('/').any(|seg| seg == "..") {
+    if is_rooted(href) || has_scheme(href) {
+        return RefKind::Outside(href.replace('\\', "/"));
+    }
+    let norm = join_base(base, href).replace('\\', "/");
+    if is_web_url(&norm) {
+        return RefKind::External; // the base itself was a web URL
+    }
+    if is_rooted(&norm) || has_scheme(&norm) {
         return RefKind::Outside(norm);
     }
-    RefKind::Local(norm)
+    match normalize_relative(&norm) {
+        None => RefKind::Outside(norm), // a `..` escaped above the package root
+        Some(rel) if rel.is_empty() => RefKind::Empty,
+        Some(rel) => RefKind::Local(rel),
+    }
 }
 
-/// A remote URL: protocol-relative (`//host/…`) or with a scheme (`https://…`).
-fn is_remote(s: &str) -> bool {
-    s.starts_with("//") || s.contains("://")
+/// Collapse `.` and empty (`//`) segments and resolve in-package `..` in a
+/// forward-slash relative path. Returns `None` if a `..` escapes above the root.
+fn normalize_relative(path: &str) -> Option<String> {
+    let mut out: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                out.pop()?;
+            }
+            other => out.push(other),
+        }
+    }
+    Some(out.join("/"))
+}
+
+/// A web URL: `http(s)://…` (any case) or protocol-relative `//host/…`.
+fn is_web_url(s: &str) -> bool {
+    if s.starts_with("//") {
+        return true;
+    }
+    let lower = s.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// Whether `s` begins with an RFC 3986 URI scheme (`scheme:`) — e.g. `file:`,
+/// `data:`, or a Windows drive letter (`C:`). A normal relative path never does
+/// (its first segment cannot contain `:` before a `/`).
+fn has_scheme(s: &str) -> bool {
+    match s.bytes().position(|b| b == b':' || b == b'/') {
+        Some(i) if i > 0 && s.as_bytes()[i] == b':' => {
+            let scheme = &s.as_bytes()[..i];
+            scheme[0].is_ascii_alphabetic()
+                && scheme
+                    .iter()
+                    .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        }
+        _ => false,
+    }
 }
 
 /// An absolute path or Windows drive/UNC root (`/x`, `\x`, `C:\…`).
@@ -501,10 +547,10 @@ fn parse_resource(
     manifest_base: Option<&str>,
     resources_base: Option<&str>,
 ) -> Resource {
-    let resource_base = attr(el, "base");
+    let resource_base = xml_base(el);
     let xml_base = join_bases(&[manifest_base, resources_base, resource_base.as_deref()]);
     Resource {
-        identifier: attr_no_ns(el, "identifier").unwrap_or_default(),
+        identifier: id_attr(el, "identifier").unwrap_or_default(),
         kind: attr_no_ns(el, "type"),
         scorm_type: attr(el, "scormtype").as_deref().map(parse_scorm_type),
         href: attr_no_ns(el, "href"),
@@ -518,7 +564,7 @@ fn parse_resource(
 
 fn parse_organization(el: Node<'_, '_>, resources: &[Resource]) -> Organization {
     Organization {
-        identifier: attr_no_ns(el, "identifier").unwrap_or_default(),
+        identifier: id_attr(el, "identifier").unwrap_or_default(),
         title: child_text(el, "title"),
         items: children(el, "item")
             .into_iter()
@@ -528,7 +574,7 @@ fn parse_organization(el: Node<'_, '_>, resources: &[Resource]) -> Organization 
 }
 
 fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
-    let identifierref = attr_no_ns(el, "identifierref");
+    let identifierref = id_attr(el, "identifierref");
     let parameters = attr_no_ns(el, "parameters");
     let launch_url = identifierref.as_deref().and_then(|ref_id| {
         resources
@@ -541,7 +587,7 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
             })
     });
     Item {
-        identifier: attr_no_ns(el, "identifier").unwrap_or_default(),
+        identifier: id_attr(el, "identifier").unwrap_or_default(),
         title: child_text(el, "title"),
         identifierref,
         parameters,
@@ -587,8 +633,10 @@ fn parse_bool_attr(node: Node<'_, '_>, local: &str) -> Option<bool> {
 
 fn build_launch_url(base: Option<&str>, href: &str, parameters: Option<&str>) -> String {
     let mut url = String::new();
-    // An absolute or remote href ignores xml:base (RFC 3986 resolution).
-    if !is_remote(href) && !is_rooted(href) {
+    // An absolute/remote/scheme href ignores xml:base (RFC 3986); test the href
+    // without its query/fragment, the same way the file inventory classifies it.
+    let probe = href.split(['?', '#']).next().unwrap_or(href);
+    if !is_web_url(probe) && !is_rooted(probe) && !has_scheme(probe) {
         if let Some(base) = base.filter(|b| !b.is_empty()) {
             url.push_str(base);
             if !url.ends_with('/') {
@@ -712,6 +760,26 @@ fn attr(node: Node<'_, '_>, local: &str) -> Option<String> {
 fn attr_no_ns(node: Node<'_, '_>, local: &str) -> Option<String> {
     node.attributes()
         .find(|a| a.namespace().is_none() && local_eq(a.name(), local))
+        .map(|a| a.value().to_string())
+}
+
+/// Like [`attr_no_ns`] but trims surrounding whitespace and treats an
+/// all-whitespace value as absent. For ID/IDREF-typed attributes (`identifier`,
+/// `identifierref`, `default`), which carry no edge/internal whitespace in the
+/// CP schema — so `" o "` and `"o"` compare equal (Prime Directive 1 / FR-VAL-07).
+fn id_attr(node: Node<'_, '_>, local: &str) -> Option<String> {
+    attr_no_ns(node, local)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+
+/// Value of `xml:base`, matched only in the XML namespace so a no-namespace or
+/// foreign-prefixed `base` homonym can't shadow it (Prime Directive 1).
+fn xml_base(node: Node<'_, '_>) -> Option<String> {
+    node.attributes()
+        .find(|a| a.namespace() == Some(XML_NS) && local_eq(a.name(), "base"))
         .map(|a| a.value().to_string())
 }
 
@@ -1125,5 +1193,127 @@ mod tests {
         </resources></manifest>"#;
         let (manifest, _) = parse(xml);
         assert_eq!(manifest.unwrap().resources[0].identifier, "good");
+    }
+
+    #[test]
+    fn dot_and_double_slash_segments_resolve_to_the_real_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("index.html"), "x").unwrap();
+        std::fs::write(dir.path().join("sub/page.html"), "x").unwrap();
+        let xml = r#"<manifest><organizations/><resources>
+          <resource identifier="r" href="./index.html">
+            <file href="./index.html"/><file href="sub/./page.html"/><file href="sub//page.html"/>
+          </resource></resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+        // `./`, `//`, and `sub/./` all canonicalize to the present file — so no
+        // false missing-file and no false unreferenced-file (the regression).
+        assert!(
+            !findings.iter().any(|f| f.rule_id == RULE_MISSING_FILE),
+            "no false missing: {findings:?}"
+        );
+        assert!(
+            !findings.iter().any(|f| f.rule_id == RULE_UNREFERENCED_FILE),
+            "no false unreferenced: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn in_bounds_parent_segments_resolve_inside_the_package() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "x").unwrap();
+        let xml = r#"<manifest><organizations/><resources>
+          <resource identifier="r" href="sub/../index.html"><file href="sub/../index.html"/></resource>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+        assert!(
+            !findings.iter().any(|f| f.rule_id == RULE_MISSING_FILE),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn file_scheme_and_unc_references_are_reported_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = r#"<manifest><organizations/><resources>
+          <resource identifier="f" href="file:///etc/passwd"/>
+          <resource identifier="u" href="\\host\share\secret"/>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+        // Neither is legitimate external web content; both are surfaced, unstatted.
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|f| f.rule_id == RULE_MISSING_FILE)
+                .count(),
+            2,
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn whitespace_padded_ids_are_normalized() {
+        // default=" o " resolves to organization "o" and identifierref=" r " to
+        // resource "r" — no false dangling on a conformant manifest.
+        let xml = r#"<manifest><organizations default=" o ">
+          <organization identifier="o"><title>T</title>
+            <item identifier="i" identifierref=" r "><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="r" href="a.html"/></resources></manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.rule_id == RULE_DANGLING_DEFAULT_ORG),
+            "{findings:?}"
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.rule_id == RULE_DANGLING_IDENTIFIERREF),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn whitespace_only_difference_is_a_duplicate_identifier() {
+        let xml = r#"<manifest><organizations><organization identifier="o">
+          <item identifier="o "><title>I</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_DUPLICATE_IDENTIFIER));
+    }
+
+    #[test]
+    fn launch_url_keeps_base_when_query_contains_a_url() {
+        let xml = r#"<manifest xmlns:adlcp="x"><organizations><organization identifier="o">
+          <item identifier="i" identifierref="r"><title>I</title></item>
+        </organization></organizations>
+        <resources xml:base="content/">
+          <resource identifier="r" adlcp:scormtype="sco" href="player.html?src=http://cdn/x.mp4"/>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        let item = &manifest.unwrap().organizations[0].items[0];
+        assert_eq!(
+            item.launch_url.as_deref(),
+            Some("content/player.html?src=http://cdn/x.mp4")
+        );
+    }
+
+    #[test]
+    fn bare_base_attribute_does_not_shadow_xml_base() {
+        let xml = r#"<manifest xmlns:adlcp="x"><organizations/><resources>
+          <resource identifier="r" base="../../etc/" xml:base="content/" adlcp:scormtype="sco" href="a.html"/>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        assert_eq!(
+            manifest.unwrap().resources[0].xml_base.as_deref(),
+            Some("content/")
+        );
     }
 }
