@@ -4,7 +4,8 @@
 //! roxmltree gives a read-only DOM; elements/attributes are matched by *local*
 //! name so the namespace prefixes (imscp/adlcp/imsss) don't matter.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use roxmltree::{Document, Node};
 use serde::Serialize;
@@ -26,6 +27,10 @@ pub const RULE_DUPLICATE_IDENTIFIER: &str = "VAL-DUPLICATE-IDENTIFIER";
 pub const RULE_DANGLING_IDENTIFIERREF: &str = "VAL-DANGLING-IDENTIFIERREF";
 /// A launchable item references a resource that has no `href`.
 pub const RULE_MISSING_HREF: &str = "VAL-MISSING-HREF";
+/// A referenced file is not present in the extracted package.
+pub const RULE_MISSING_FILE: &str = "VAL-MISSING-FILE";
+/// A file is present in the package but not referenced by the manifest.
+pub const RULE_UNREFERENCED_FILE: &str = "VAL-UNREFERENCED-FILE";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Manifest {
@@ -235,6 +240,98 @@ fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Fin
     }
 }
 
+/// File-inventory check (FR-VAL-02): every resource `href` and `<file href>` is
+/// checked against the extracted package — missing files are errors (naming the
+/// resource and path), files present but unreferenced are info. Emitted in a
+/// stable order (FR-VAL-07). Needs the extracted package root, so it runs
+/// separately from [`parse`].
+pub fn check_file_inventory(manifest: &Manifest, root: &Path) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let mut referenced: BTreeSet<String> = BTreeSet::new();
+
+    for res in &manifest.resources {
+        let mut paths: Vec<&str> = Vec::new();
+        if let Some(href) = res.href.as_deref() {
+            paths.push(href);
+        }
+        for file in &res.files {
+            paths.push(file);
+        }
+        for path in paths {
+            let rel = resolve_path(res.xml_base.as_deref(), path);
+            if rel.is_empty() {
+                continue;
+            }
+            let present = root.join(&rel).is_file();
+            referenced.insert(rel.clone());
+            if !present {
+                findings.push(
+                    Finding::new(
+                        RULE_MISSING_FILE,
+                        Severity::Error,
+                        format!(
+                            "resource '{}' references '{rel}', which is not in the package",
+                            res.identifier
+                        ),
+                    )
+                    .with_location(Location::file(rel))
+                    .with_citation(CAM),
+                );
+            }
+        }
+    }
+
+    let mut on_disk = Vec::new();
+    collect_files(root, root, &mut on_disk);
+    on_disk.sort();
+    for rel in on_disk {
+        if rel == "imsmanifest.xml" || referenced.contains(&rel) {
+            continue;
+        }
+        findings.push(
+            Finding::new(
+                RULE_UNREFERENCED_FILE,
+                Severity::Info,
+                format!("file '{rel}' is present but not referenced by the manifest"),
+            )
+            .with_location(Location::file(rel)),
+        );
+    }
+
+    findings
+}
+
+/// Resolve a resource-relative href against its effective xml:base into a
+/// forward-slash path relative to the package root; query/fragment stripped.
+fn resolve_path(base: Option<&str>, href: &str) -> String {
+    let href = href.split(['?', '#']).next().unwrap_or(href);
+    match base.filter(|b| !b.is_empty()) {
+        Some(base) => {
+            let mut path = base.to_string();
+            if !path.ends_with('/') {
+                path.push('/');
+            }
+            path.push_str(href);
+            path
+        }
+        None => href.to_string(),
+    }
+}
+
+fn collect_files(base: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(base, &path, out);
+        } else if let Ok(rel) = path.strip_prefix(base) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
 fn parse_resource(
     el: Node<'_, '_>,
     manifest_base: Option<&str>,
@@ -375,6 +472,61 @@ mod tests {
             crate::testsupport::fixtures_root().join("scorm12/minimal/imsmanifest.xml"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn missing_referenced_file_is_an_error_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = r#"<manifest xmlns:adlcp="x">
+          <organizations><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html">
+            <file href="index.html"/><file href="lesson.js"/>
+          </resource></resources>
+        </manifest>"#;
+        std::fs::write(dir.path().join("index.html"), "<html/>").unwrap();
+        // lesson.js intentionally absent
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+
+        let finding = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_MISSING_FILE)
+            .unwrap();
+        assert!(finding.message.contains("lesson.js"));
+        assert_eq!(finding.location.as_ref().unwrap().file, "lesson.js");
+        // present file is not flagged missing
+        assert!(!findings
+            .iter()
+            .any(|f| f.rule_id == RULE_MISSING_FILE && f.message.contains("index.html")));
+    }
+
+    #[test]
+    fn unreferenced_file_is_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = r#"<manifest><organizations/><resources>
+          <resource identifier="r" href="index.html"><file href="index.html"/></resource>
+        </resources></manifest>"#;
+        std::fs::write(dir.path().join("index.html"), "x").unwrap();
+        std::fs::write(dir.path().join("stray.txt"), "x").unwrap();
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+
+        let finding = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_UNREFERENCED_FILE)
+            .unwrap();
+        assert_eq!(finding.severity, Severity::Info);
+        assert!(finding.message.contains("stray.txt"));
+    }
+
+    #[test]
+    fn clean_package_has_no_inventory_findings() {
+        let root = crate::testsupport::fixtures_root().join("scorm12/minimal");
+        let (manifest, _) = parse(&minimal_12());
+        let findings = check_file_inventory(&manifest.unwrap(), &root);
+        assert!(findings.is_empty(), "unexpected findings: {findings:?}");
     }
 
     #[test]
