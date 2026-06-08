@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::Manager;
 
-use findings::Finding;
+use findings::{Finding, Location, Severity};
 use ingest::Format;
 
 /// State shared with the webview: the ephemeral port the embedded loopback HTTP
@@ -78,12 +78,28 @@ fn ingest_package(path: PathBuf) -> IngestOutcome {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    let sha256 = ingest::file_sha256(&path).unwrap_or_default();
+    // Hash for package identity (FR-SES-03). A failure becomes a finding rather
+    // than a silent empty hash masquerading as a valid identity.
+    let (sha256, hash_finding) = match ingest::file_sha256(&path) {
+        Ok(hash) => (hash, None),
+        Err(err) => (
+            String::new(),
+            Some(
+                Finding::new(
+                    ingest::RULE_HASH_UNREADABLE,
+                    Severity::Warning,
+                    format!("could not hash the package for its identity: {err}"),
+                )
+                .with_location(Location::file(name.clone())),
+            ),
+        ),
+    };
 
     match ingest::extract_zip(&path) {
         Ok((workspace, mut findings)) => {
             let (format, mut detect_findings) = ingest::detect_format(workspace.path());
             findings.append(&mut detect_findings);
+            findings.extend(hash_finding);
             let label = format.as_ref().map(Format::label);
             IngestOutcome {
                 workspace: Some(workspace),
@@ -96,16 +112,20 @@ fn ingest_package(path: PathBuf) -> IngestOutcome {
                 },
             }
         }
-        Err(finding) => IngestOutcome {
-            workspace: None,
-            result: LoadResult {
-                name,
-                sha256,
-                format: None,
-                label: None,
-                findings: vec![finding],
-            },
-        },
+        Err(finding) => {
+            let mut findings = vec![finding];
+            findings.extend(hash_finding);
+            IngestOutcome {
+                workspace: None,
+                result: LoadResult {
+                    name,
+                    sha256,
+                    format: None,
+                    label: None,
+                    findings,
+                },
+            }
+        }
     }
 }
 
@@ -120,13 +140,17 @@ async fn load_package(
     let outcome = tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
         .await
         .map_err(|err| format!("ingestion task failed: {err}"))?;
-    *state.current.lock().unwrap() = outcome.workspace;
+    // Replace the open package only on a successful extraction — a failed load
+    // must not evict the previously-good package's workspace (FR-ING-02).
+    if outcome.workspace.is_some() {
+        *state.current.lock().unwrap() = outcome.workspace;
+    }
     Ok(outcome.result)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // Clear any temp workspaces left by a crashed run (FR-ING-02).
@@ -151,8 +175,18 @@ pub fn run() {
             server_health,
             load_package
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|handle, event| {
+        // Tauri exits via process::exit, which skips destructors — drop the live
+        // workspace on exit so its extracted files are removed (FR-ING-02, NFR-01).
+        if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let Some(state) = handle.try_state::<AppState>() {
+                let _ = state.current.lock().unwrap().take();
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -178,5 +212,16 @@ mod tests {
                 .any(|f| matches!(f.severity, findings::Severity::Error)),
             "a clean minimal package has no error findings"
         );
+    }
+
+    #[test]
+    fn ingestion_is_deterministic() {
+        let zip = crate::testsupport::build_fixture_zip("scorm12/minimal");
+        let path = zip.path().to_path_buf();
+        let first = ingest_package(path.clone());
+        let second = ingest_package(path);
+        assert_eq!(first.result.findings, second.result.findings);
+        assert_eq!(first.result.sha256, second.result.sha256);
+        assert_eq!(first.result.label, second.result.label);
     }
 }

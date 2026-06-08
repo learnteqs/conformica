@@ -23,6 +23,21 @@ pub const RULE_ARCHIVE_CORRUPT: &str = "ING-ARCHIVE-CORRUPT";
 pub const RULE_ARCHIVE_ENCRYPTED: &str = "ING-ARCHIVE-ENCRYPTED";
 /// A specific entry's data could not be read (corrupt entry).
 pub const RULE_ENTRY_UNREADABLE: &str = "ING-ENTRY-UNREADABLE";
+/// The archive expands beyond the extraction limit (decompression bomb).
+pub const RULE_ARCHIVE_TOO_LARGE: &str = "ING-ARCHIVE-TOO-LARGE";
+/// The package file could not be hashed for its identity (FR-SES-03).
+pub const RULE_HASH_UNREADABLE: &str = "ING-HASH-UNREADABLE";
+/// `imsmanifest.xml` is present but could not be read as UTF-8 text.
+pub const RULE_FORMAT_MANIFEST_UNREADABLE: &str = "ING-FORMAT-MANIFEST-UNREADABLE";
+
+/// Output ceiling for one extraction. A declared `uncompressed_size` cannot be
+/// trusted, so we cap the bytes actually written; 4 GiB comfortably exceeds the
+/// 2 GB packages FR-ING-02 must handle.
+const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Cap on entry count — defends against archives with millions of tiny entries.
+const MAX_ENTRIES: usize = 100_000;
+/// How much of `imsmanifest.xml` format detection reads into memory.
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 /// Base directory under the system temp dir that holds all Conformica
 /// workspaces, so orphans are easy to find and sweep.
@@ -105,7 +120,28 @@ fn extract_entries<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     dest: &Path,
 ) -> Result<Vec<Finding>, Finding> {
+    extract_entries_bounded(archive, dest, MAX_TOTAL_BYTES, MAX_ENTRIES)
+}
+
+fn extract_entries_bounded<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    dest: &Path,
+    max_total_bytes: u64,
+    max_entries: usize,
+) -> Result<Vec<Finding>, Finding> {
+    if archive.len() > max_entries {
+        return Err(Finding::new(
+            RULE_ARCHIVE_TOO_LARGE,
+            Severity::Error,
+            format!(
+                "archive declares {} entries, over the {max_entries} limit; extraction aborted",
+                archive.len()
+            ),
+        ));
+    }
+
     let findings = Vec::new();
+    let mut written: u64 = 0;
     for index in 0..archive.len() {
         // Detect encryption without attempting decryption (we hold no password).
         {
@@ -158,11 +194,34 @@ fn extract_entries<R: Read + Seek>(
             }
             let mut out =
                 fs::File::create(&target).map_err(|err| write_finding(&raw_name, &err))?;
-            io::copy(&mut entry, &mut out)
+            // A declared size cannot be trusted, so cap the bytes actually
+            // written; read one past the budget to detect an overflow.
+            let budget = max_total_bytes - written;
+            let copied = io::copy(&mut (&mut entry).take(budget + 1), &mut out)
                 .map_err(|err| entry_unreadable_finding(&raw_name, &err))?;
+            if copied > budget {
+                return Err(Finding::new(
+                    RULE_ARCHIVE_TOO_LARGE,
+                    Severity::Error,
+                    format!(
+                        "archive expands past the {max_total_bytes}-byte extraction limit (decompression bomb?); aborted at entry '{raw_name}'"
+                    ),
+                )
+                .with_location(Location::file(raw_name)));
+            }
+            written += copied;
         }
     }
     Ok(findings)
+}
+
+/// Read up to `cap` bytes of a file as UTF-8 text. Fails on an I/O error or
+/// non-UTF-8 content (e.g. a UTF-16 manifest) so the caller can report it
+/// rather than silently treating the file as empty.
+fn read_text_capped(path: &Path, cap: u64) -> io::Result<String> {
+    let mut buf = String::new();
+    fs::File::open(path)?.take(cap).read_to_string(&mut buf)?;
+    Ok(buf)
 }
 
 fn archive_finding(message: String) -> Finding {
@@ -299,10 +358,26 @@ pub fn detect_format(root: &Path) -> (Option<Format>, Vec<Finding>) {
     let mut findings = Vec::new();
 
     let format = if root.join("imsmanifest.xml").is_file() {
-        let manifest = fs::read_to_string(root.join("imsmanifest.xml")).unwrap_or_default();
-        Some(Format::Scorm {
-            version: detect_scorm_version(&manifest),
-        })
+        match read_text_capped(&root.join("imsmanifest.xml"), MAX_MANIFEST_BYTES) {
+            Ok(manifest) => Some(Format::Scorm {
+                version: detect_scorm_version(&manifest),
+            }),
+            Err(err) => {
+                findings.push(
+                    Finding::new(
+                        RULE_FORMAT_MANIFEST_UNREADABLE,
+                        Severity::Warning,
+                        format!(
+                            "imsmanifest.xml is present but could not be read as UTF-8 text (it may be UTF-16 or otherwise non-UTF-8; full decoding lands in Sprint 2): {err}"
+                        ),
+                    )
+                    .with_location(Location::file("imsmanifest.xml")),
+                );
+                Some(Format::Scorm {
+                    version: ScormVersion::Unknown,
+                })
+            }
+        }
     } else if root.join("cmi5.xml").is_file() {
         Some(Format::Cmi5)
     } else if root.join("tincan.xml").is_file() {
@@ -562,6 +637,65 @@ mod tests {
 
         let err = extract_zip(&path).expect_err("corrupt entry must fail");
         assert_eq!(err.rule_id, RULE_ENTRY_UNREADABLE);
+    }
+
+    // ---- limits & robustness ----
+
+    #[test]
+    fn oversized_extraction_is_capped() {
+        // One stored entry larger than a tiny injected byte ceiling → aborted.
+        let dest = tempfile::tempdir().unwrap();
+        let mut zip = archive(stored_zip("big.bin", &[0u8; 4096]));
+        let err = extract_entries_bounded(&mut zip, dest.path(), 1024, 100)
+            .expect_err("extraction past the byte cap must abort");
+        assert_eq!(err.rule_id, RULE_ARCHIVE_TOO_LARGE);
+    }
+
+    #[test]
+    fn too_many_entries_is_capped() {
+        let dest = tempfile::tempdir().unwrap();
+        let mut zip = archive(zip_bytes(&[("a", b"1"), ("b", b"2"), ("c", b"3")]));
+        let err = extract_entries_bounded(&mut zip, dest.path(), 1 << 30, 2)
+            .expect_err("too many entries must abort");
+        assert_eq!(err.rule_id, RULE_ARCHIVE_TOO_LARGE);
+    }
+
+    #[test]
+    fn extracts_a_zip64_large_file_entry() {
+        // large_file(true) forces zip64 headers; a few MB exercises the path.
+        let data = vec![0xABu8; 3 * 1024 * 1024];
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().large_file(true);
+        writer.start_file("big.bin", options).unwrap();
+        writer.write_all(&data).unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+
+        let dest = tempfile::tempdir().unwrap();
+        let mut zip = archive(bytes);
+        let findings = extract_entries(&mut zip, dest.path()).expect("zip64 entry extracts");
+        assert!(findings.is_empty());
+        assert_eq!(fs::read(dest.path().join("big.bin")).unwrap(), data);
+    }
+
+    #[test]
+    fn utf16_manifest_is_flagged_not_silently_supported() {
+        // A UTF-16 manifest isn't valid UTF-8 → a finding, not a silent
+        // "supported SCORM" with zero findings.
+        let mut bytes = vec![0xFF, 0xFE]; // UTF-16 LE BOM
+        for unit in "<manifest/>".encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("imsmanifest.xml"), &bytes).unwrap();
+
+        let (format, findings) = detect_format(dir.path());
+        assert!(matches!(format, Some(Format::Scorm { .. })));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule_id == RULE_FORMAT_MANIFEST_UNREADABLE),
+            "an unreadable manifest must produce a finding"
+        );
     }
 
     /// Build an in-memory zip from `(name, bytes)` entries, writing names
