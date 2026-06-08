@@ -5,6 +5,7 @@
 //! only jobs are to stand up the window, bind the embedded loopback server, and
 //! expose IPC commands.
 
+mod content;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
@@ -223,6 +224,27 @@ fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Serve the active package's extracted files on the `content` scheme — a
+        // distinct origin from the inspector's `tauri://` (FR-LCH-01; see the
+        // 2026-06-08 SPIKE in docs/decisions.md). Reads happen off the UI thread.
+        .register_asynchronous_uri_scheme_protocol("content", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let root = {
+                    let state = app.state::<AppState>();
+                    let current = state.current.lock().unwrap();
+                    current.as_ref().map(|ws| ws.path().to_path_buf())
+                };
+                let response = match root {
+                    Some(root) => content::serve(&root, &request),
+                    None => tauri::http::Response::builder()
+                        .status(tauri::http::StatusCode::NOT_FOUND)
+                        .body(Vec::new())
+                        .unwrap(),
+                };
+                responder.respond(response);
+            });
+        })
         .setup(|app| {
             // Clear any temp workspaces left by a crashed run (FR-ING-02).
             let _ = ingest::sweep_orphan_workspaces();

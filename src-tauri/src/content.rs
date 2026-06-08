@@ -1,0 +1,369 @@
+//! Custom-scheme content server (FR-LCH-01).
+//!
+//! Serves the *active package's* extracted files to the webview over a Tauri
+//! custom URI scheme, on a content origin distinct from the inspector's
+//! `tauri://` origin (see the 2026-06-08 SPIKE in `docs/decisions.md`). Nothing
+//! outside the package root is exposed: any request path that escapes the root
+//! — `..` (even percent-encoded), absolute, or resolving through a symlink that
+//! points out — is a 404, never a read. `Content-Type` comes from a fixed
+//! extension table (engines enforce strict MIME for module scripts and SVG), and
+//! requests carrying a `Range` header get `206 Partial Content` so `<audio>` and
+//! `<video>` can seek.
+
+use std::path::{Component, Path, PathBuf};
+
+use tauri::http::{header, Request, Response, StatusCode};
+
+/// Build the HTTP response for a content request against `root` (the active
+/// package's extracted directory). Pure and synchronous so it is unit-testable
+/// without a webview; the Tauri handler calls it on a blocking thread.
+pub fn serve(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let Some(path) = resolve_under_root(root, request.uri().path()) else {
+        return not_found();
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => return not_found(),
+    };
+    let mime = content_type(&path);
+    match range_header(request) {
+        Some(range) => partial(bytes, range, mime),
+        None => full(bytes, mime),
+    }
+}
+
+/// Resolve a request path to a real file strictly inside `root`, or `None` if it
+/// escapes, is missing, or is not a file. Percent-decodes first so an encoded
+/// `..` is caught; canonicalizes last so a symlink can't escape either.
+fn resolve_under_root(root: &Path, uri_path: &str) -> Option<PathBuf> {
+    let decoded = percent_decode(uri_path)?;
+    let rel = decoded.trim_start_matches('/');
+    if rel.is_empty() {
+        return None;
+    }
+    let rel_path = Path::new(rel);
+    // Only ordinary segments — reject `..`, absolute roots, and Windows prefixes.
+    if rel_path
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let canonical = root.join(rel_path).canonicalize().ok()?;
+    let root_canonical = root.canonicalize().ok()?;
+    if !canonical.starts_with(&root_canonical) || !canonical.is_file() {
+        return None;
+    }
+    Some(canonical)
+}
+
+fn full(bytes: Vec<u8>, mime: &str) -> Response<Vec<u8>> {
+    let len = bytes.len();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, len)
+        .body(bytes)
+        .unwrap()
+}
+
+fn partial(bytes: Vec<u8>, range: (Option<u64>, Option<u64>), mime: &str) -> Response<Vec<u8>> {
+    let total = bytes.len() as u64;
+    let Some((start, end)) = resolve_range(range, total) else {
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+            .body(Vec::new())
+            .unwrap();
+    };
+    let slice = bytes[start as usize..=end as usize].to_vec();
+    let len = slice.len();
+    Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        )
+        .header(header::CONTENT_LENGTH, len)
+        .body(slice)
+        .unwrap()
+}
+
+fn not_found() -> Response<Vec<u8>> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Vec::new())
+        .unwrap()
+}
+
+/// A single `Range: bytes=…` request as `(start, end)`, either side optional
+/// (`bytes=START-`, `bytes=-SUFFIX`). Only the first range of a set is honoured.
+fn range_header(request: &Request<Vec<u8>>) -> Option<(Option<u64>, Option<u64>)> {
+    let spec = request
+        .headers()
+        .get(header::RANGE)?
+        .to_str()
+        .ok()?
+        .strip_prefix("bytes=")?;
+    let (start, end) = spec.split(',').next()?.trim().split_once('-')?;
+    let start = if start.is_empty() {
+        None
+    } else {
+        Some(start.parse().ok()?)
+    };
+    let end = if end.is_empty() {
+        None
+    } else {
+        Some(end.parse().ok()?)
+    };
+    if start.is_none() && end.is_none() {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// Clamp a requested range to a concrete inclusive `[start, end]` within `total`,
+/// or `None` if unsatisfiable.
+fn resolve_range(range: (Option<u64>, Option<u64>), total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let (start, end) = match range {
+        (Some(s), Some(e)) => (s, e.min(total - 1)),
+        (Some(s), None) => (s, total - 1),
+        (None, Some(suffix)) if suffix > 0 => (total.saturating_sub(suffix), total - 1),
+        _ => return None,
+    };
+    if start > end || start >= total {
+        return None;
+    }
+    Some((start, end))
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = bytes.get(i + 1).copied().and_then(hex_val)?;
+            let lo = bytes.get(i + 2).copied().and_then(hex_val)?;
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Fixed extension → MIME map. Engines enforce strict MIME for module scripts
+/// (`.mjs`/`.js`) and refuse to sniff SVG, so these are exact, not guessed; the
+/// table is the single source of truth (`nosniff` is sent alongside).
+fn content_type(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "ico" => "image/vnd.microsoft.icon",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" | "oga" => "audio/ogg",
+        "wav" => "audio/wav",
+        "weba" => "audio/webm",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "ogv" => "video/ogg",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "eot" => "application/vnd.ms-fontobject",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(path: &str) -> Request<Vec<u8>> {
+        Request::builder().uri(path).body(Vec::new()).unwrap()
+    }
+
+    fn req_range(path: &str, range: &str) -> Request<Vec<u8>> {
+        Request::builder()
+            .uri(path)
+            .header(header::RANGE, range)
+            .body(Vec::new())
+            .unwrap()
+    }
+
+    fn header_str(resp: &Response<Vec<u8>>, name: header::HeaderName) -> Option<String> {
+        resp.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    }
+
+    #[test]
+    fn serves_a_file_with_correct_type_and_body() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html/>").unwrap();
+        let resp = serve(dir.path(), &req("/index.html"));
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            header_str(&resp, header::CONTENT_TYPE).as_deref(),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(
+            header_str(&resp, header::X_CONTENT_TYPE_OPTIONS).as_deref(),
+            Some("nosniff")
+        );
+        assert_eq!(
+            header_str(&resp, header::ACCEPT_RANGES).as_deref(),
+            Some("bytes")
+        );
+        assert_eq!(resp.body(), b"<html/>");
+    }
+
+    #[test]
+    fn serves_a_nested_asset() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("assets")).unwrap();
+        std::fs::write(dir.path().join("assets/app.js"), "x").unwrap();
+        let resp = serve(dir.path(), &req("/assets/app.js"));
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            header_str(&resp, header::CONTENT_TYPE).as_deref(),
+            Some("text/javascript; charset=utf-8")
+        );
+    }
+
+    #[test]
+    fn parent_escape_is_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        // A secret next to (outside) the package root.
+        std::fs::write(dir.path().join("secret.txt"), "TOP SECRET").unwrap();
+        let root = dir.path().join("pkg");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("index.html"), "ok").unwrap();
+        let resp = serve(&root, &req("/../secret.txt"));
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert!(resp.body().is_empty());
+    }
+
+    #[test]
+    fn percent_encoded_escape_is_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "TOP SECRET").unwrap();
+        let root = dir.path().join("pkg");
+        std::fs::create_dir(&root).unwrap();
+        // %2e%2e%2f == "../"
+        let resp = serve(&root, &req("/%2e%2e%2fsecret.txt"));
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn missing_file_is_404() {
+        let dir = tempfile::tempdir().unwrap();
+        let resp = serve(dir.path(), &req("/nope.html"));
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn directory_is_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let resp = serve(dir.path(), &req("/sub"));
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn content_types_are_exact() {
+        for (name, expected) in [
+            ("a.mjs", "text/javascript; charset=utf-8"),
+            ("a.svg", "image/svg+xml"),
+            ("a.mp4", "video/mp4"),
+            ("a.woff2", "font/woff2"),
+            ("a.unknownext", "application/octet-stream"),
+        ] {
+            assert_eq!(content_type(Path::new(name)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn range_request_returns_206_with_the_slice() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clip.mp4"), b"0123456789").unwrap();
+        let resp = serve(dir.path(), &req_range("/clip.mp4", "bytes=2-5"));
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp.body(), b"2345");
+        assert_eq!(
+            header_str(&resp, header::CONTENT_RANGE).as_deref(),
+            Some("bytes 2-5/10")
+        );
+        assert_eq!(
+            header_str(&resp, header::CONTENT_LENGTH).as_deref(),
+            Some("4")
+        );
+    }
+
+    #[test]
+    fn open_ended_and_suffix_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clip.mp4"), b"0123456789").unwrap();
+        // bytes=7- → to end
+        let to_end = serve(dir.path(), &req_range("/clip.mp4", "bytes=7-"));
+        assert_eq!(to_end.body(), b"789");
+        assert_eq!(
+            header_str(&to_end, header::CONTENT_RANGE).as_deref(),
+            Some("bytes 7-9/10")
+        );
+        // bytes=-3 → last three
+        let suffix = serve(dir.path(), &req_range("/clip.mp4", "bytes=-3"));
+        assert_eq!(suffix.body(), b"789");
+    }
+
+    #[test]
+    fn unsatisfiable_range_is_416() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clip.mp4"), b"0123456789").unwrap();
+        let resp = serve(dir.path(), &req_range("/clip.mp4", "bytes=50-60"));
+        assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            header_str(&resp, header::CONTENT_RANGE).as_deref(),
+            Some("bytes */10")
+        );
+    }
+}
