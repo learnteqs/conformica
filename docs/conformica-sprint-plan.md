@@ -87,7 +87,7 @@
 - [x] SPIKE: custom URI scheme + sandboxed iframe behaviour on Windows/macOS/Linux webviews (MIME quirks, scheme name casing, iframe sandbox flags). Conclusion → `docs/decisions.md`.
 - [x] Custom-scheme protocol handler: serves only the active package's temp dir; path-escape requests 404; correct `Content-Type` for html/js/css/json/xml/images/audio/video/fonts (LCH-01, tests include escape attempts).
 - [ ] Sandboxed iframe stage. **Hostile fixture test:** content cannot reach Tauri IPC, navigate top, or read inspector DOM (LCH-02).
-- [ ] Manifest tree panel: type badges, launchability, validation status, metadata on select (UI-01); click-to-launch; default = first launchable item of default organization (LCH-03).
+- [x] Manifest tree panel: type badges, launchability, validation status, metadata on select (UI-01); click-to-launch; default = first launchable item of default organization (LCH-03).
 - [ ] A static (API-less) SCO with relative assets renders correctly.
 
 **Exit:** hostile-content tests green; 500-item manifest tree renders without jank; **human checkpoint #1** — visual review of tree + stage.

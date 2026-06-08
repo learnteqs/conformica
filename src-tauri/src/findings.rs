@@ -59,6 +59,11 @@ pub struct Finding {
     /// Governing-spec citation, where the finding traces to one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub citation: Option<String>,
+    /// Identifier of the manifest node (organization/item/resource) this finding
+    /// is about, so the tree can surface it on the node (FR-UI-01). `None` for
+    /// manifest-level findings with no single owning node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 impl Finding {
@@ -71,12 +76,19 @@ impl Finding {
             message: message.into(),
             location: None,
             citation: None,
+            node: None,
         }
     }
 
     /// Attach the source location this finding refers to.
     pub fn with_location(mut self, location: Location) -> Self {
         self.location = Some(location);
+        self
+    }
+
+    /// Attach the manifest node identifier this finding is about (FR-UI-01).
+    pub fn with_node(mut self, node: impl Into<String>) -> Self {
+        self.node = Some(node.into());
         self
     }
 

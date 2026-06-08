@@ -302,10 +302,13 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
     }
     for (id, count) in counts {
         if count > 1 {
-            findings.push(structural(
-                RULE_DUPLICATE_IDENTIFIER,
-                format!("identifier '{id}' is used {count} times; identifiers must be unique"),
-            ));
+            findings.push(
+                structural(
+                    RULE_DUPLICATE_IDENTIFIER,
+                    format!("identifier '{id}' is used {count} times; identifiers must be unique"),
+                )
+                .with_node(id),
+            );
         }
     }
 
@@ -351,20 +354,26 @@ fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Fin
     for item in items {
         if let Some(ref_id) = &item.identifierref {
             match resources.iter().find(|r| &r.identifier == ref_id) {
-                None => findings.push(structural(
-                    RULE_DANGLING_IDENTIFIERREF,
-                    format!(
-                        "item '{}' references resource '{ref_id}', which does not exist",
-                        item.identifier
-                    ),
-                )),
-                Some(res) if res.href.is_none() => findings.push(structural(
-                    RULE_MISSING_HREF,
-                    format!(
-                        "item '{}' is launchable but resource '{ref_id}' has no href",
-                        item.identifier
-                    ),
-                )),
+                None => findings.push(
+                    structural(
+                        RULE_DANGLING_IDENTIFIERREF,
+                        format!(
+                            "item '{}' references resource '{ref_id}', which does not exist",
+                            item.identifier
+                        ),
+                    )
+                    .with_node(item.identifier.as_str()),
+                ),
+                Some(res) if res.href.is_none() => findings.push(
+                    structural(
+                        RULE_MISSING_HREF,
+                        format!(
+                            "item '{}' is launchable but resource '{ref_id}' has no href",
+                            item.identifier
+                        ),
+                    )
+                    .with_node(item.identifier.as_str()),
+                ),
                 _ => {}
             }
         }
@@ -442,6 +451,7 @@ fn missing_file(resource_id: &str, shown: &str) -> Finding {
     )
     .with_location(Location::file(shown.to_string()))
     .with_citation(CAM)
+    .with_node(resource_id)
 }
 
 /// How a resource/`<file>` reference resolves relative to the package root.
@@ -1361,6 +1371,28 @@ mod tests {
             item.launch_url.as_deref(),
             Some("content/player.html?src=http://cdn/x.mp4")
         );
+    }
+
+    #[test]
+    fn structural_findings_are_anchored_to_their_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = r#"<manifest>
+          <organizations><organization identifier="o">
+            <item identifier="dup" identifierref="ghost"><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="dup" href="missing.html"/></resources>
+        </manifest>"#;
+        let (manifest, mut findings) = parse(xml);
+        findings.extend(check_file_inventory(&manifest.unwrap(), dir.path()));
+        let node_of = |rule: &str| {
+            findings
+                .iter()
+                .find(|f| f.rule_id == rule)
+                .and_then(|f| f.node.clone())
+        };
+        assert_eq!(node_of(RULE_DANGLING_IDENTIFIERREF).as_deref(), Some("dup"));
+        assert_eq!(node_of(RULE_DUPLICATE_IDENTIFIER).as_deref(), Some("dup"));
+        assert_eq!(node_of(RULE_MISSING_FILE).as_deref(), Some("dup"));
     }
 
     #[test]

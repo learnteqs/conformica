@@ -212,6 +212,8 @@ fn content_origin() -> String {
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
 /// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
 /// never a panic (Prime Directive 2).
+// A single Finding by value is fine on this cold error path (cf. ingest.rs).
+#[allow(clippy::result_large_err)]
 fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
     use std::io::Read;
     // Generous vs. any real manifest (KBs–low MBs); bounds memory on bad input.

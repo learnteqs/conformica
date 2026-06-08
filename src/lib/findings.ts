@@ -11,6 +11,8 @@ export interface Finding {
   message: string;
   location?: FindingLocation;
   citation?: string;
+  /** Identifier of the manifest node this finding is about (FR-UI-01). */
+  node?: string;
 }
 
 /** Result of the `load_package` IPC command — package identity + findings. */

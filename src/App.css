@@ -111,6 +111,122 @@ body {
   border-radius: 4px;
 }
 
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-height: 0;
+  margin-top: 0.5rem;
+}
+
+.tree__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tree__group {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  padding: 0.4rem 0.25rem 0.1rem;
+}
+
+.tree__row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.tree__row--selected {
+  background: rgba(120, 160, 255, 0.15);
+  border-radius: 4px;
+}
+
+.tree__node {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0.2rem 0.25rem;
+  cursor: pointer;
+}
+
+.tree__badge {
+  flex-shrink: 0;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+  background: #2a2f3a;
+  color: #aebbd6;
+}
+
+.tree__badge--sco {
+  background: #1f3a2a;
+  color: #6fd49a;
+}
+.tree__badge--asset {
+  background: #3a341f;
+  color: #d4c06f;
+}
+.tree__badge--org {
+  background: #23314a;
+  color: #8fb4f0;
+}
+
+.tree__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.tree__dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.tree__dot--error {
+  background: #e5534b;
+}
+.tree__dot--warning {
+  background: #d4a72c;
+}
+.tree__dot--info {
+  background: #5aa7e5;
+}
+
+.tree__launch,
+.tree__launch-text {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.tree__launch:hover,
+.tree__launch-text:hover {
+  color: #8fb4f0;
+}
+
+.tree__detail {
+  border-top: 1px solid #2a2f3a;
+  margin-top: 0.4rem;
+  padding-top: 0.5rem;
+}
+
 .app__load {
   font: inherit;
   font-size: 0.8rem;
