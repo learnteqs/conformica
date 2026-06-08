@@ -811,6 +811,40 @@ mod tests {
         .unwrap()
     }
 
+    fn minimal_2004() -> String {
+        std::fs::read_to_string(
+            crate::testsupport::fixtures_root().join("scorm2004/minimal/imsmanifest.xml"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn clean_scorm_2004_manifest_has_no_error_findings() {
+        // Sprint-2 exit criterion: a clean 2004 package produces zero error
+        // findings (mirror of the 1.2 coverage), and exercises the 2004 paths
+        // (edition detection, adlcp:scormType, imsss:sequencing).
+        let root = crate::testsupport::fixtures_root().join("scorm2004/minimal");
+        let (manifest, mut findings) = parse(&minimal_2004());
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "clean 2004 package has error findings: {findings:?}"
+        );
+        assert!(
+            !findings.iter().any(|f| f.rule_id == RULE_UNREFERENCED_FILE),
+            "clean 2004 package has stray files: {findings:?}"
+        );
+        assert_eq!(
+            manifest.version,
+            ScormVersion::V2004 {
+                edition: Some("4th Edition".into())
+            }
+        );
+        assert_eq!(manifest.resources[0].scorm_type, Some(ScormType::Sco));
+        assert!(manifest.organizations[0].items[0].sequencing.is_some());
+    }
+
     #[test]
     fn missing_referenced_file_is_an_error_naming_it() {
         let dir = tempfile::tempdir().unwrap();

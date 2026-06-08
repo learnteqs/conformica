@@ -287,6 +287,26 @@ mod tests {
     }
 
     #[test]
+    fn ingest_package_loads_a_clean_scorm_2004_fixture() {
+        let zip = crate::testsupport::build_fixture_zip("scorm2004/minimal");
+        let outcome = ingest_package(zip.path().to_path_buf());
+
+        assert!(outcome.workspace.is_some());
+        assert_eq!(
+            outcome.result.label.as_deref(),
+            Some("SCORM 2004 4th Edition")
+        );
+        assert!(
+            !outcome
+                .result
+                .findings
+                .iter()
+                .any(|f| matches!(f.severity, findings::Severity::Error)),
+            "a clean minimal 2004 package has no error findings"
+        );
+    }
+
+    #[test]
     fn ingestion_is_deterministic() {
         let zip = crate::testsupport::build_fixture_zip("scorm12/minimal");
         let path = zip.path().to_path_buf();
