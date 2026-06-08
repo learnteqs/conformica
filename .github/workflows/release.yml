@@ -53,7 +53,8 @@ jobs:
             libxdo-dev \
             patchelf \
             build-essential \
-            file
+            file \
+            libfuse2
 
       - uses: actions/setup-node@v5
         with:
@@ -74,6 +75,9 @@ jobs:
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # linuxdeploy / appimagetool are themselves AppImages; on FUSE-less CI
+          # runners they must extract-and-run rather than self-mount.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
