@@ -11,6 +11,7 @@ pub mod ingest;
 pub mod manifest;
 mod report;
 mod rules;
+mod runtime;
 mod server;
 mod session;
 
@@ -248,6 +249,13 @@ fn get_session_events_since(
     state.session.lock().unwrap().events_since(since).to_vec()
 }
 
+/// SCORM runtime conformance findings over the captured session stream
+/// (FR-S12-02/S20-02): invalid-state calls flagged from the call sequence.
+#[tauri::command]
+fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
+    runtime::check_session(state.session.lock().unwrap().events())
+}
+
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
 /// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
 /// never a panic (Prime Directive 2).
@@ -330,7 +338,8 @@ pub fn run() {
             start_scorm_session,
             record_scorm_events,
             get_session_events,
-            get_session_events_since
+            get_session_events_since,
+            get_session_findings
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
