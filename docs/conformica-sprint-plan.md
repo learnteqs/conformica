@@ -55,13 +55,13 @@
 **Goal:** drop a zip, get it safely extracted, identified, and any problems reported as findings.
 **FRs:** ING-01, ING-02, ING-03 (SCORM arm), ING-05, VAL-07 (findings model), SES-03 (hashing part).
 
-- [ ] Findings core types in Rust (stable rule id, severity, message, location, spec citation) + serde. This is the foundation every later rule uses — match FSD VAL-07.
-- [ ] `load_package` IPC command wired to drag-drop and file picker; progress state to UI ≤ 200 ms (ING-01 acceptance).
-- [ ] Extraction to per-package temp dir: nested dirs, UTF-8 names, large files; **zip-slip rejection test first**; cleanup on close/exit + orphan sweep on start (ING-02).
-- [ ] Ingestion error findings: truncated zip, encrypted zip, unreadable entry — distinct findings, app stays usable (ING-05 fixtures).
-- [ ] Format detection from descriptors → spec + version; unknown → "format not recognized" finding listing what was looked for; recognized-but-unimplemented → "not yet supported" (ING-03).
-- [ ] Package SHA-256 recorded at load (SES-03 part).
-- [ ] Minimal UI: load flow + findings list.
+- [x] Findings core types in Rust (stable rule id, severity, message, location, spec citation) + serde. This is the foundation every later rule uses — match FSD VAL-07.
+- [x] `load_package` IPC command wired to drag-drop and file picker; progress state to UI ≤ 200 ms (ING-01 acceptance).
+- [x] Extraction to per-package temp dir: nested dirs, UTF-8 names, large files; **zip-slip rejection test first**; cleanup on close/exit + orphan sweep on start (ING-02).
+- [x] Ingestion error findings: truncated zip, encrypted zip, unreadable entry — distinct findings, app stays usable (ING-05 fixtures).
+- [x] Format detection from descriptors → spec + version; unknown → "format not recognized" finding listing what was looked for; recognized-but-unimplemented → "not yet supported" (ING-03).
+- [x] Package SHA-256 recorded at load (SES-03 part).
+- [x] Minimal UI: load flow + findings list.
 
 **Exit:** hostile-zip fixture matrix green (a traversal entry provably cannot escape the temp dir); detection fixtures for SCORM 1.2/2004 pass; cmi5/xAPI/AICC fixtures report "not yet supported".
 

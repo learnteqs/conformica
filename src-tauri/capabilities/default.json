@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Base capability for the main inspector window. Content-iframe isolation (FR-LCH-02) is configured when content serving lands in Sprint 3.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:default"]
 }
