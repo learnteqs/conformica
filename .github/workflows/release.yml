@@ -1,0 +1,92 @@
+name: release
+
+# Builds the desktop app for all three OSes and assembles a DRAFT GitHub
+# pre-release with the installers attached. Publishing the draft (and any code
+# signing / notarization) stays a manual maintainer act.
+#
+# Trigger by pushing a version tag (e.g. `git tag v0.1.0-alpha.1 && git push
+# origin v0.1.0-alpha.1`) or run it manually from the Actions tab.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0-alpha.1)"
+        required: true
+        default: "v0.1.0-alpha.1"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Universal build → one bundle runs on Apple Silicon and Intel Macs.
+          - os: macos-latest
+            args: "--target universal-apple-darwin"
+          - os: ubuntu-latest
+            args: ""
+          - os: windows-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux Tauri prerequisites
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libxdo-dev \
+            patchelf \
+            build-essential \
+            file
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ""
+
+      - name: Add macOS universal targets
+        if: matrix.os == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
+          releaseBody: |
+            **Early-adopter preview — Phase 1 in progress.**
+
+            This build covers **Sprint 1: package ingestion & format detection**. You can:
+            - drag a SCORM `.zip` onto the window (or use **Load package…**),
+            - see it safely extracted (zip-slip / decompression-bomb defended),
+            - get its detected format + version and SHA-256, and
+            - read the ingestion findings.
+
+            Not yet wired up (later Phase-1 sprints): launching content, the live API-call log, the CMI data-model browser, conformance verdicts, and report export.
+
+            **Unsigned build** — your OS will warn on first open (macOS: right-click → Open; Windows: "More info" → "Run anyway"). Nothing is uploaded; everything runs locally.
+          releaseDraft: true
+          prerelease: true
+          args: ${{ matrix.args }}
