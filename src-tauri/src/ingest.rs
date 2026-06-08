@@ -476,6 +476,24 @@ mod tests {
     }
 
     #[test]
+    fn xapi_is_recognized_but_not_yet_supported() {
+        let dir = dir_with(&[("tincan.xml", "<tincan/>")]);
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(format, Some(Format::Xapi));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_FORMAT_UNSUPPORTED);
+    }
+
+    #[test]
+    fn aicc_is_recognized_but_not_yet_supported() {
+        let dir = dir_with(&[("course.crs", "[Course]\n"), ("course.au", "")]);
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(format, Some(Format::Aicc));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_FORMAT_UNSUPPORTED);
+    }
+
+    #[test]
     fn scorm_takes_precedence_over_co_present_descriptors() {
         // Phase 1 prefers SCORM; multi-descriptor prompting is FR-ING-04 (Phase 2).
         let dir = dir_with(&[
