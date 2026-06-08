@@ -366,4 +366,23 @@ mod tests {
             Some("bytes */10")
         );
     }
+
+    #[test]
+    fn serves_a_sco_with_relative_assets_from_a_fixture() {
+        // The relative-assets SCO references ./assets/style.css and ./assets/logo.svg;
+        // the webview resolves those against the content origin and fetches them here.
+        let root = crate::testsupport::fixtures_root().join("scorm12/relative-assets");
+        assert_eq!(serve(&root, &req("/index.html")).status(), StatusCode::OK);
+        let css = serve(&root, &req("/assets/style.css"));
+        assert_eq!(css.status(), StatusCode::OK);
+        assert_eq!(
+            header_str(&css, header::CONTENT_TYPE).as_deref(),
+            Some("text/css; charset=utf-8")
+        );
+        let svg = serve(&root, &req("/assets/logo.svg"));
+        assert_eq!(
+            header_str(&svg, header::CONTENT_TYPE).as_deref(),
+            Some("image/svg+xml")
+        );
+    }
 }

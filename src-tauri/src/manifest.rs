@@ -1405,6 +1405,20 @@ mod tests {
     }
 
     #[test]
+    fn relative_assets_fixture_is_clean_and_launchable() {
+        let root = crate::testsupport::fixtures_root().join("scorm12/relative-assets");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "clean SCO with relative assets: {findings:?}"
+        );
+        assert_eq!(default_launch(&manifest).as_deref(), Some("index.html"));
+    }
+
+    #[test]
     fn default_launch_is_none_when_nothing_is_launchable() {
         let xml = r#"<manifest><organizations><organization identifier="o">
           <item identifier="i"><title>Container only</title></item>
