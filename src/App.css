@@ -103,6 +103,14 @@ body {
   line-height: 1.4;
 }
 
+.stage__frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+  border-radius: 4px;
+}
+
 .app__load {
   font: inherit;
   font-size: 0.8rem;

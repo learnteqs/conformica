@@ -154,6 +154,8 @@ async fn load_package(
 struct ManifestResult {
     manifest: Option<manifest::Manifest>,
     findings: Vec<Finding>,
+    /// Launch URL of the default launchable unit (FR-LCH-03), if any.
+    default_launch_url: Option<String>,
 }
 
 /// Parse and validate the currently-open package's `imsmanifest.xml`. Runs off
@@ -179,16 +181,31 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
             return ManifestResult {
                 manifest: None,
                 findings: vec![finding],
+                default_launch_url: None,
             };
         }
     };
     let (parsed, mut findings) = manifest::parse(&xml);
+    let default_launch_url = parsed.as_ref().and_then(manifest::default_launch);
     if let Some(parsed_manifest) = &parsed {
         findings.extend(manifest::check_file_inventory(parsed_manifest, root));
     }
     ManifestResult {
         manifest: parsed,
         findings,
+        default_launch_url,
+    }
+}
+
+/// The origin the `content` scheme resolves to in this platform's webview, so the
+/// inspector can build content-iframe URLs (FR-LCH-01/-02). Windows/Android serve
+/// custom schemes from `http://<scheme>.localhost`; elsewhere `<scheme>://localhost`.
+#[tauri::command]
+fn content_origin() -> String {
+    if cfg!(windows) {
+        "http://content.localhost".to_string()
+    } else {
+        "content://localhost".to_string()
     }
 }
 
@@ -267,7 +284,8 @@ pub fn run() {
             server_port,
             server_health,
             load_package,
-            get_manifest
+            get_manifest,
+            content_origin
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

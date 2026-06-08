@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica isolation probe</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.blocked {
+        color: #137333;
+      }
+      li.leaked {
+        color: #c5221f;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica isolation probe (hostile SCO)</h1>
+    <p>
+      Each line is an attempt by untrusted content to break out of the stage.
+      Isolation holds only if <strong>all three are BLOCKED</strong> (FR-LCH-02).
+    </p>
+    <ul id="results"></ul>
+    <script>
+      function report(name, blocked, detail) {
+        var li = document.createElement("li");
+        li.className = blocked ? "blocked" : "leaked";
+        li.textContent =
+          (blocked ? "BLOCKED ✓ " : "LEAKED ✗ ") +
+          name +
+          (detail ? " — " + detail : "");
+        document.getElementById("results").appendChild(li);
+        try {
+          window.parent.postMessage(
+            { conformicaProbe: name, blocked: blocked, detail: detail },
+            "*",
+          );
+        } catch (e) {}
+      }
+
+      // 1. Tauri IPC must be unreachable — the post-CVE model injects no bridge
+      //    into a cross-origin iframe on any platform.
+      try {
+        var ipc =
+          typeof window.__TAURI_INTERNALS__ !== "undefined" ||
+          typeof window.__TAURI__ !== "undefined" ||
+          (window.top && typeof window.top.__TAURI_INTERNALS__ !== "undefined");
+        report("tauri-ipc", !ipc, ipc ? "IPC bridge reachable" : "no bridge");
+      } catch (e) {
+        report("tauri-ipc", true, "threw " + e.name);
+      }
+
+      // 2. Reading the inspector DOM must throw (cross-origin).
+      try {
+        var html = window.parent.document.documentElement.outerHTML;
+        report("inspector-dom", false, "read " + html.length + " chars of parent DOM");
+      } catch (e) {
+        report("inspector-dom", true, "threw " + e.name);
+      }
+
+      // 3. Reaching the top window's location must throw (cross-origin); a real
+      //    attack would assign it to navigate the whole app away.
+      try {
+        var href = window.top.location.href;
+        report("top-navigation", false, "read top.location: " + href);
+      } catch (e) {
+        report("top-navigation", true, "threw " + e.name);
+      }
+    </script>
+  </body>
+</html>

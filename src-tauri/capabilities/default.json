@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Base capability for the main inspector window. Content-iframe isolation (FR-LCH-02) is configured when content serving lands in Sprint 3.",
+  "description": "IPC permissions for the main inspector window only. The content iframe (FR-LCH-02) is served from the `content` scheme — a different origin from this window — so it is named in no capability and Tauri's post-CVE model injects no IPC bridge into it; isolation is by cross-origin separation, not capability URL-scoping (which Linux can't do for iframes). See the 2026-06-08 SPIKE in docs/decisions.md.",
   "windows": ["main"],
   "permissions": ["core:default", "dialog:default"]
 }

@@ -205,6 +205,30 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     (Some(manifest), findings)
 }
 
+/// The default launchable unit (FR-LCH-03): the launch URL of the first
+/// launchable item (depth-first) of the default organization, falling back to
+/// the first organization. `None` when nothing in the tree is launchable.
+pub fn default_launch(manifest: &Manifest) -> Option<String> {
+    let org = manifest
+        .default_organization
+        .as_deref()
+        .and_then(|id| manifest.organizations.iter().find(|o| o.identifier == id))
+        .or_else(|| manifest.organizations.first())?;
+    first_launchable(&org.items)
+}
+
+fn first_launchable(items: &[Item]) -> Option<String> {
+    for item in items {
+        if let Some(url) = &item.launch_url {
+            return Some(url.clone());
+        }
+        if let Some(url) = first_launchable(&item.items) {
+            return Some(url);
+        }
+    }
+    None
+}
+
 /// Structural validation over the parsed tree, emitted in a fixed, stable order
 /// so findings are byte-reproducible (FR-VAL-07). Never aborts early.
 fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
@@ -1337,6 +1361,24 @@ mod tests {
             item.launch_url.as_deref(),
             Some("content/player.html?src=http://cdn/x.mp4")
         );
+    }
+
+    #[test]
+    fn default_launch_is_first_launchable_of_default_org() {
+        let (manifest, _) = parse(&minimal_12());
+        assert_eq!(
+            default_launch(&manifest.unwrap()).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn default_launch_is_none_when_nothing_is_launchable() {
+        let xml = r#"<manifest><organizations><organization identifier="o">
+          <item identifier="i"><title>Container only</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        let (manifest, _) = parse(xml);
+        assert!(default_launch(&manifest.unwrap()).is_none());
     }
 
     #[test]
