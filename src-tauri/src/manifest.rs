@@ -4,6 +4,8 @@
 //! roxmltree gives a read-only DOM; elements/attributes are matched by *local*
 //! name so the namespace prefixes (imscp/adlcp/imsss) don't matter.
 
+use std::collections::BTreeMap;
+
 use roxmltree::{Document, Node};
 use serde::Serialize;
 
@@ -16,6 +18,14 @@ const CAM: &str = "[SCORM12]/[SCORM2004] CAM";
 pub const RULE_MALFORMED_XML: &str = "VAL-MALFORMED-XML";
 /// The document root element is not `<manifest>`.
 pub const RULE_NO_MANIFEST: &str = "VAL-NO-MANIFEST";
+/// `<organizations>` is missing entirely.
+pub const RULE_MISSING_ORGANIZATIONS: &str = "VAL-MISSING-ORGANIZATIONS";
+/// Two elements share an identifier (identifiers must be unique).
+pub const RULE_DUPLICATE_IDENTIFIER: &str = "VAL-DUPLICATE-IDENTIFIER";
+/// An item's `identifierref` resolves to no resource.
+pub const RULE_DANGLING_IDENTIFIERREF: &str = "VAL-DANGLING-IDENTIFIERREF";
+/// A launchable item references a resource that has no `href`.
+pub const RULE_MISSING_HREF: &str = "VAL-MISSING-HREF";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Manifest {
@@ -121,6 +131,7 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         }
     }
 
+    let organizations_present = first_child(manifest_el, "organizations").is_some();
     let mut organizations = Vec::new();
     let mut default_organization = None;
     if let Some(orgs_el) = first_child(manifest_el, "organizations") {
@@ -137,7 +148,91 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         organizations,
         resources,
     };
+    findings.extend(validate(&manifest, organizations_present));
     (Some(manifest), findings)
+}
+
+/// Structural validation over the parsed tree, emitted in a fixed, stable order
+/// so findings are byte-reproducible (FR-VAL-07). Never aborts early.
+fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
+    let mut findings = Vec::new();
+
+    if !organizations_present {
+        findings.push(structural(
+            RULE_MISSING_ORGANIZATIONS,
+            "manifest has no <organizations> element".to_string(),
+        ));
+    }
+
+    // Duplicate identifiers — organizations, items, and resources share one
+    // identifier namespace. BTreeMap keeps the reported order stable.
+    let mut ids: Vec<&str> = Vec::new();
+    for org in &manifest.organizations {
+        ids.push(&org.identifier);
+        collect_item_ids(&org.items, &mut ids);
+    }
+    for res in &manifest.resources {
+        ids.push(&res.identifier);
+    }
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in ids {
+        if !id.is_empty() {
+            *counts.entry(id).or_insert(0) += 1;
+        }
+    }
+    for (id, count) in counts {
+        if count > 1 {
+            findings.push(structural(
+                RULE_DUPLICATE_IDENTIFIER,
+                format!("identifier '{id}' is used {count} times; identifiers must be unique"),
+            ));
+        }
+    }
+
+    // Dangling identifierref / missing href, walked in tree order.
+    for org in &manifest.organizations {
+        validate_items(&org.items, &manifest.resources, &mut findings);
+    }
+
+    findings
+}
+
+fn structural(rule: &str, message: String) -> Finding {
+    Finding::new(rule, Severity::Error, message)
+        .with_location(Location::file("imsmanifest.xml"))
+        .with_citation(CAM)
+}
+
+fn collect_item_ids<'a>(items: &'a [Item], out: &mut Vec<&'a str>) {
+    for item in items {
+        out.push(&item.identifier);
+        collect_item_ids(&item.items, out);
+    }
+}
+
+fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Finding>) {
+    for item in items {
+        if let Some(ref_id) = &item.identifierref {
+            match resources.iter().find(|r| &r.identifier == ref_id) {
+                None => findings.push(structural(
+                    RULE_DANGLING_IDENTIFIERREF,
+                    format!(
+                        "item '{}' references resource '{ref_id}', which does not exist",
+                        item.identifier
+                    ),
+                )),
+                Some(res) if res.href.is_none() => findings.push(structural(
+                    RULE_MISSING_HREF,
+                    format!(
+                        "item '{}' is launchable but resource '{ref_id}' has no href",
+                        item.identifier
+                    ),
+                )),
+                _ => {}
+            }
+        }
+        validate_items(&item.items, resources, findings);
+    }
 }
 
 fn parse_resource(
@@ -330,6 +425,76 @@ mod tests {
             item.launch_url.as_deref(),
             Some("content/lesson1/start.html?p=1")
         );
+    }
+
+    #[test]
+    fn missing_organizations_is_a_finding() {
+        let (_, findings) = parse(r#"<manifest><resources/></manifest>"#);
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_MISSING_ORGANIZATIONS));
+    }
+
+    #[test]
+    fn dangling_identifierref_is_a_finding() {
+        let xml = r#"<manifest>
+          <organizations><organization identifier="o">
+            <item identifier="i" identifierref="nope"><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="r" href="a.html"/></resources>
+        </manifest>"#;
+        let (_, findings) = parse(xml);
+        let finding = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_DANGLING_IDENTIFIERREF)
+            .unwrap();
+        assert!(finding.message.contains("nope"));
+    }
+
+    #[test]
+    fn launchable_item_with_no_href_is_a_finding() {
+        let xml = r#"<manifest xmlns:adlcp="x">
+          <organizations><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco"/></resources>
+        </manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(findings.iter().any(|f| f.rule_id == RULE_MISSING_HREF));
+    }
+
+    #[test]
+    fn duplicate_identifier_is_a_finding() {
+        let xml = r#"<manifest>
+          <organizations><organization identifier="dup">
+            <item identifier="dup"><title>I</title></item>
+          </organization></organizations>
+          <resources/>
+        </manifest>"#;
+        let (_, findings) = parse(xml);
+        let finding = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_DUPLICATE_IDENTIFIER)
+            .unwrap();
+        assert!(finding.message.contains("dup"));
+    }
+
+    #[test]
+    fn validation_is_one_pass_collecting_multiple_findings() {
+        // A duplicate id AND a dangling ref in the same manifest → both reported.
+        let xml = r#"<manifest>
+          <organizations><organization identifier="x">
+            <item identifier="x" identifierref="ghost"><title>I</title></item>
+          </organization></organizations>
+          <resources/>
+        </manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_DUPLICATE_IDENTIFIER));
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_DANGLING_IDENTIFIERREF));
     }
 
     #[test]
