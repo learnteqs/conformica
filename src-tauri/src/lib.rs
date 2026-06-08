@@ -7,7 +7,7 @@
 
 pub mod findings;
 pub mod ingest;
-mod manifest;
+pub mod manifest;
 mod report;
 mod rules;
 mod server;

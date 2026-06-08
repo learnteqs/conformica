@@ -27,3 +27,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros",
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
 sha2 = "0.10"
+roxmltree = "0.20"
