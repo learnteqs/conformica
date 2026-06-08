@@ -57,10 +57,32 @@ pub struct Item {
     /// Resolved launch URL (resource href + xml:base + item parameters) when the
     /// item points at a resource with an href; `None` for container items.
     pub launch_url: Option<String>,
-    /// Whether `<imsss:sequencing>` is attached. Parsed for display only;
-    /// executing sequencing is out of scope (FR-S20-08).
-    pub has_sequencing: bool,
+    /// Parsed `<imsss:sequencing>` (for display only; executing is out of scope,
+    /// FR-S20-08). `None` when the item has no sequencing.
+    pub sequencing: Option<Sequencing>,
     pub items: Vec<Item>,
+}
+
+/// A parsed (not executed) `<imsss:sequencing>` summary for display (FR-VAL-03).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sequencing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub control_mode: Option<ControlMode>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objective_ids: Vec<String>,
+    pub has_limit_conditions: bool,
+    pub has_rollup_rules: bool,
+    pub has_sequencing_rules: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ControlMode {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -382,11 +404,42 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
         identifierref,
         parameters,
         launch_url,
-        has_sequencing: first_child(el, "sequencing").is_some(),
+        sequencing: parse_sequencing(el),
         items: children(el, "item")
             .into_iter()
             .map(|i| parse_item(i, resources))
             .collect(),
+    }
+}
+
+fn parse_sequencing(item_el: Node<'_, '_>) -> Option<Sequencing> {
+    let seq = first_child(item_el, "sequencing")?;
+    Some(Sequencing {
+        control_mode: first_child(seq, "controlmode").map(|cm| ControlMode {
+            choice: parse_bool_attr(cm, "choice"),
+            flow: parse_bool_attr(cm, "flow"),
+            forward_only: parse_bool_attr(cm, "forwardonly"),
+        }),
+        objective_ids: first_child(seq, "objectives")
+            .map(|objectives| {
+                children(objectives, "primaryobjective")
+                    .into_iter()
+                    .chain(children(objectives, "objective"))
+                    .filter_map(|o| attr(o, "objectiveid"))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        has_limit_conditions: first_child(seq, "limitconditions").is_some(),
+        has_rollup_rules: first_child(seq, "rolluprules").is_some(),
+        has_sequencing_rules: first_child(seq, "sequencingrules").is_some(),
+    })
+}
+
+fn parse_bool_attr(node: Node<'_, '_>, local: &str) -> Option<bool> {
+    match attr(node, local)?.trim().to_ascii_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
     }
 }
 
@@ -647,6 +700,49 @@ mod tests {
         assert!(findings
             .iter()
             .any(|f| f.rule_id == RULE_DANGLING_IDENTIFIERREF));
+    }
+
+    #[test]
+    fn parses_sequencing_attached_to_item() {
+        let xml = r#"<manifest xmlns:imsss="x">
+          <organizations><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>I</title>
+              <imsss:sequencing>
+                <imsss:controlMode choice="true" flow="true" forwardOnly="false"/>
+                <imsss:objectives>
+                  <imsss:primaryObjective objectiveID="obj-main"/>
+                  <imsss:objective objectiveID="obj-2"/>
+                </imsss:objectives>
+                <imsss:limitConditions attemptLimit="3"/>
+              </imsss:sequencing>
+            </item>
+          </organization></organizations>
+          <resources><resource identifier="r" href="a.html"/></resources>
+        </manifest>"#;
+        let (manifest, _) = parse(xml);
+        let item = &manifest.unwrap().organizations[0].items[0];
+        let seq = item.sequencing.as_ref().expect("sequencing parsed");
+        let cm = seq.control_mode.as_ref().unwrap();
+        assert_eq!(cm.choice, Some(true));
+        assert_eq!(cm.flow, Some(true));
+        assert_eq!(cm.forward_only, Some(false));
+        assert_eq!(
+            seq.objective_ids,
+            vec!["obj-main".to_string(), "obj-2".to_string()]
+        );
+        assert!(seq.has_limit_conditions);
+        assert!(!seq.has_rollup_rules);
+    }
+
+    #[test]
+    fn item_without_sequencing_has_none() {
+        let xml = r#"<manifest><organizations><organization identifier="o">
+          <item identifier="i"><title>I</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        let (manifest, _) = parse(xml);
+        assert!(manifest.unwrap().organizations[0].items[0]
+            .sequencing
+            .is_none());
     }
 
     #[test]
