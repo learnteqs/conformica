@@ -31,6 +31,22 @@ pub const RULE_MISSING_HREF: &str = "VAL-MISSING-HREF";
 pub const RULE_MISSING_FILE: &str = "VAL-MISSING-FILE";
 /// A file is present in the package but not referenced by the manifest.
 pub const RULE_UNREFERENCED_FILE: &str = "VAL-UNREFERENCED-FILE";
+/// A required `identifier` is missing on an `<organization>`/`<item>`/`<resource>`.
+pub const RULE_MISSING_IDENTIFIER: &str = "VAL-MISSING-IDENTIFIER";
+/// `organizations@default` names an organization that does not exist.
+pub const RULE_DANGLING_DEFAULT_ORG: &str = "VAL-DANGLING-DEFAULT-ORG";
+/// Item nesting is deeper than Conformica will parse (adversarial-input guard).
+pub const RULE_MANIFEST_TOO_DEEP: &str = "VAL-MANIFEST-TOO-DEEP";
+/// `imsmanifest.xml` is larger than Conformica will parse (OOM guard).
+pub const RULE_MANIFEST_TOO_LARGE: &str = "VAL-MANIFEST-TOO-LARGE";
+/// `imsmanifest.xml` could not be read from the package.
+pub const RULE_MANIFEST_UNREADABLE: &str = "VAL-MANIFEST-UNREADABLE";
+
+/// Element nesting beyond this depth is treated as adversarial and rejected
+/// before parsing. Real SCORM trees are only a handful of levels deep; this keeps
+/// pathological input from overflowing the stack — in roxmltree's own parse/drop
+/// recursion as well as ours — before any tree is built (Prime Directive 2).
+const MAX_ELEMENT_DEPTH: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Manifest {
@@ -110,6 +126,16 @@ pub struct Resource {
 pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     let mut findings = Vec::new();
 
+    // Reject pathological nesting before handing the document to roxmltree, whose
+    // parse/drop recurses and would otherwise overflow the stack (Prime Directive 2).
+    if max_element_depth(xml) > MAX_ELEMENT_DEPTH {
+        findings.push(structural(
+            RULE_MANIFEST_TOO_DEEP,
+            format!("element nesting exceeds the supported depth of {MAX_ELEMENT_DEPTH}"),
+        ));
+        return (None, findings);
+    }
+
     let doc = match Document::parse(xml) {
         Ok(doc) => doc,
         Err(err) => {
@@ -162,14 +188,14 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     let mut organizations = Vec::new();
     let mut default_organization = None;
     if let Some(orgs_el) = first_child(manifest_el, "organizations") {
-        default_organization = attr(orgs_el, "default");
+        default_organization = attr_no_ns(orgs_el, "default");
         for org_el in children(orgs_el, "organization") {
             organizations.push(parse_organization(org_el, &resources));
         }
     }
 
     let manifest = Manifest {
-        identifier: attr(manifest_el, "identifier"),
+        identifier: attr_no_ns(manifest_el, "identifier"),
         version: crate::ingest::detect_scorm_version(xml),
         default_organization,
         organizations,
@@ -189,6 +215,49 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
             RULE_MISSING_ORGANIZATIONS,
             "manifest has no <organizations> element".to_string(),
         ));
+    }
+
+    // Required identifiers (CAM: identifier is required on organization, item,
+    // and resource). Walked in tree order so output stays stable (FR-VAL-07).
+    for org in &manifest.organizations {
+        if org.identifier.is_empty() {
+            findings.push(structural(
+                RULE_MISSING_IDENTIFIER,
+                "an <organization> is missing its required identifier".to_string(),
+            ));
+        }
+        missing_item_identifiers(&org.items, &mut findings);
+    }
+    for res in &manifest.resources {
+        if res.identifier.is_empty() {
+            let detail = res
+                .href
+                .as_deref()
+                .map(|h| format!(" (href '{h}')"))
+                .unwrap_or_default();
+            findings.push(structural(
+                RULE_MISSING_IDENTIFIER,
+                format!("a <resource>{detail} is missing its required identifier"),
+            ));
+        }
+    }
+
+    // organizations@default must resolve to an existing <organization>.
+    if let Some(default) = manifest
+        .default_organization
+        .as_deref()
+        .filter(|d| !d.is_empty())
+    {
+        if !manifest
+            .organizations
+            .iter()
+            .any(|o| o.identifier == default)
+        {
+            findings.push(structural(
+                RULE_DANGLING_DEFAULT_ORG,
+                format!("organizations default=\"{default}\" names no <organization>"),
+            ));
+        }
     }
 
     // Duplicate identifiers — organizations, items, and resources share one
@@ -237,6 +306,23 @@ fn collect_item_ids<'a>(items: &'a [Item], out: &mut Vec<&'a str>) {
     }
 }
 
+fn missing_item_identifiers(items: &[Item], findings: &mut Vec<Finding>) {
+    for item in items {
+        if item.identifier.is_empty() {
+            let detail = item
+                .title
+                .as_deref()
+                .map(|t| format!(" (title '{t}')"))
+                .unwrap_or_default();
+            findings.push(structural(
+                RULE_MISSING_IDENTIFIER,
+                format!("an <item>{detail} is missing its required identifier"),
+            ));
+        }
+        missing_item_identifiers(&item.items, findings);
+    }
+}
+
 fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Finding>) {
     for item in items {
         if let Some(ref_id) = &item.identifierref {
@@ -269,8 +355,18 @@ fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Fin
 /// separately from [`parse`].
 pub fn check_file_inventory(manifest: &Manifest, root: &Path) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let mut referenced: BTreeSet<String> = BTreeSet::new();
 
+    // On-disk inventory, normalized to forward slashes and sorted for stable,
+    // OS-independent output. Presence is decided by exact-byte membership in this
+    // set — never a filesystem stat — so the verdict can't flip on a
+    // case-insensitive filesystem and an attacker-controlled href can't probe the
+    // host filesystem (Prime Directives 1, 3, and 4 / FR-VAL-07).
+    let mut on_disk_vec = Vec::new();
+    collect_files(root, root, &mut on_disk_vec);
+    on_disk_vec.sort();
+    let on_disk: BTreeSet<String> = on_disk_vec.iter().cloned().collect();
+
+    let mut referenced: BTreeSet<String> = BTreeSet::new();
     for res in &manifest.resources {
         let mut paths: Vec<&str> = Vec::new();
         if let Some(href) = res.href.as_deref() {
@@ -280,34 +376,25 @@ pub fn check_file_inventory(manifest: &Manifest, root: &Path) -> Vec<Finding> {
             paths.push(file);
         }
         for path in paths {
-            let rel = resolve_path(res.xml_base.as_deref(), path);
-            if rel.is_empty() {
-                continue;
-            }
-            let present = root.join(&rel).is_file();
-            referenced.insert(rel.clone());
-            if !present {
-                findings.push(
-                    Finding::new(
-                        RULE_MISSING_FILE,
-                        Severity::Error,
-                        format!(
-                            "resource '{}' references '{rel}', which is not in the package",
-                            res.identifier
-                        ),
-                    )
-                    .with_location(Location::file(rel))
-                    .with_citation(CAM),
-                );
+            match classify_ref(res.xml_base.as_deref(), path) {
+                // Empty, or a remote/external URL — neither names a package file.
+                RefKind::Empty | RefKind::External => {}
+                RefKind::Outside(shown) => {
+                    // Points outside the package — reported missing, never statted.
+                    findings.push(missing_file(&res.identifier, &shown));
+                }
+                RefKind::Local(rel) => {
+                    if !on_disk.contains(&rel) {
+                        findings.push(missing_file(&res.identifier, &rel));
+                    }
+                    referenced.insert(rel);
+                }
             }
         }
     }
 
-    let mut on_disk = Vec::new();
-    collect_files(root, root, &mut on_disk);
-    on_disk.sort();
-    for rel in on_disk {
-        if rel == "imsmanifest.xml" || referenced.contains(&rel) {
+    for rel in &on_disk_vec {
+        if rel == "imsmanifest.xml" || referenced.contains(rel) {
             continue;
         }
         findings.push(
@@ -316,17 +403,72 @@ pub fn check_file_inventory(manifest: &Manifest, root: &Path) -> Vec<Finding> {
                 Severity::Info,
                 format!("file '{rel}' is present but not referenced by the manifest"),
             )
-            .with_location(Location::file(rel)),
+            .with_location(Location::file(rel.clone())),
         );
     }
 
     findings
 }
 
-/// Resolve a resource-relative href against its effective xml:base into a
-/// forward-slash path relative to the package root; query/fragment stripped.
-fn resolve_path(base: Option<&str>, href: &str) -> String {
-    let href = href.split(['?', '#']).next().unwrap_or(href);
+fn missing_file(resource_id: &str, shown: &str) -> Finding {
+    Finding::new(
+        RULE_MISSING_FILE,
+        Severity::Error,
+        format!("resource '{resource_id}' references '{shown}', which is not in the package"),
+    )
+    .with_location(Location::file(shown.to_string()))
+    .with_citation(CAM)
+}
+
+/// How a resource/`<file>` reference resolves relative to the package root.
+enum RefKind {
+    /// Empty after stripping query/fragment.
+    Empty,
+    /// A remote/external URL (`http(s)://…`, protocol-relative `//…`) — legal
+    /// content that lives outside the package, so it is not inventoried.
+    External,
+    /// Absolute, drive-qualified, or `..`-escaping — points outside the package.
+    Outside(String),
+    /// A safe, package-relative, forward-slash path.
+    Local(String),
+}
+
+/// Classify a reference for the file inventory without ever touching the
+/// filesystem. An absolute or remote href ignores `xml:base` (RFC 3986).
+fn classify_ref(base: Option<&str>, href: &str) -> RefKind {
+    let href = href.split(['?', '#']).next().unwrap_or(href).trim();
+    if href.is_empty() {
+        return RefKind::Empty;
+    }
+    let combined = if is_remote(href) || is_rooted(href) {
+        href.to_string()
+    } else {
+        join_base(base, href)
+    };
+    let norm = combined.replace('\\', "/");
+    if is_remote(&norm) {
+        return RefKind::External;
+    }
+    if is_rooted(&norm) || norm.split('/').any(|seg| seg == "..") {
+        return RefKind::Outside(norm);
+    }
+    RefKind::Local(norm)
+}
+
+/// A remote URL: protocol-relative (`//host/…`) or with a scheme (`https://…`).
+fn is_remote(s: &str) -> bool {
+    s.starts_with("//") || s.contains("://")
+}
+
+/// An absolute path or Windows drive/UNC root (`/x`, `\x`, `C:\…`).
+fn is_rooted(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    s.starts_with('/')
+        || s.starts_with('\\')
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+}
+
+fn join_base(base: Option<&str>, href: &str) -> String {
     match base.filter(|b| !b.is_empty()) {
         Some(base) => {
             let mut path = base.to_string();
@@ -362,21 +504,21 @@ fn parse_resource(
     let resource_base = attr(el, "base");
     let xml_base = join_bases(&[manifest_base, resources_base, resource_base.as_deref()]);
     Resource {
-        identifier: attr(el, "identifier").unwrap_or_default(),
-        kind: attr(el, "type"),
+        identifier: attr_no_ns(el, "identifier").unwrap_or_default(),
+        kind: attr_no_ns(el, "type"),
         scorm_type: attr(el, "scormtype").as_deref().map(parse_scorm_type),
-        href: attr(el, "href"),
+        href: attr_no_ns(el, "href"),
         xml_base,
         files: children(el, "file")
             .into_iter()
-            .filter_map(|f| attr(f, "href"))
+            .filter_map(|f| attr_no_ns(f, "href"))
             .collect(),
     }
 }
 
 fn parse_organization(el: Node<'_, '_>, resources: &[Resource]) -> Organization {
     Organization {
-        identifier: attr(el, "identifier").unwrap_or_default(),
+        identifier: attr_no_ns(el, "identifier").unwrap_or_default(),
         title: child_text(el, "title"),
         items: children(el, "item")
             .into_iter()
@@ -386,8 +528,8 @@ fn parse_organization(el: Node<'_, '_>, resources: &[Resource]) -> Organization 
 }
 
 fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
-    let identifierref = attr(el, "identifierref");
-    let parameters = attr(el, "parameters");
+    let identifierref = attr_no_ns(el, "identifierref");
+    let parameters = attr_no_ns(el, "parameters");
     let launch_url = identifierref.as_deref().and_then(|ref_id| {
         resources
             .iter()
@@ -399,7 +541,7 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
             })
     });
     Item {
-        identifier: attr(el, "identifier").unwrap_or_default(),
+        identifier: attr_no_ns(el, "identifier").unwrap_or_default(),
         title: child_text(el, "title"),
         identifierref,
         parameters,
@@ -445,10 +587,13 @@ fn parse_bool_attr(node: Node<'_, '_>, local: &str) -> Option<bool> {
 
 fn build_launch_url(base: Option<&str>, href: &str, parameters: Option<&str>) -> String {
     let mut url = String::new();
-    if let Some(base) = base.filter(|b| !b.is_empty()) {
-        url.push_str(base);
-        if !url.ends_with('/') {
-            url.push('/');
+    // An absolute or remote href ignores xml:base (RFC 3986 resolution).
+    if !is_remote(href) && !is_rooted(href) {
+        if let Some(base) = base.filter(|b| !b.is_empty()) {
+            url.push_str(base);
+            if !url.ends_with('/') {
+                url.push('/');
+            }
         }
     }
     url.push_str(href);
@@ -487,6 +632,67 @@ fn join_bases(bases: &[Option<&str>]) -> Option<String> {
     Some(joined)
 }
 
+/// Maximum element-nesting depth in the raw XML, computed in a single linear,
+/// non-recursive pass. Comments, CDATA, processing instructions/declarations, and
+/// self-closing tags don't add depth; a `>` inside a quoted attribute value is
+/// skipped so it can't end a tag early. Used to reject pathological input before
+/// roxmltree (whose parse/drop recurses) ever sees it (Prime Directive 2).
+fn max_element_depth(xml: &str) -> usize {
+    let bytes = xml.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    let mut depth: usize = 0;
+    let mut max: usize = 0;
+    while i < n {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if xml[i..].starts_with("<!--") {
+            i = xml[i..].find("-->").map(|e| i + e + 3).unwrap_or(n);
+            continue;
+        }
+        if xml[i..].starts_with("<![CDATA[") {
+            i = xml[i..].find("]]>").map(|e| i + e + 3).unwrap_or(n);
+            continue;
+        }
+        if xml[i..].starts_with("<!") || xml[i..].starts_with("<?") {
+            // DOCTYPE / processing instruction / declaration — skip to '>'.
+            i = xml[i..].find('>').map(|e| i + e + 1).unwrap_or(n);
+            continue;
+        }
+        let closing = bytes.get(i + 1) == Some(&b'/');
+        // Find the tag's closing '>', ignoring any '>' inside a quoted value.
+        let mut j = i + 1;
+        let mut quote = 0u8;
+        while j < n {
+            let c = bytes[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        let self_closing = j > i + 1 && bytes[j - 1] == b'/';
+        if closing {
+            depth = depth.saturating_sub(1);
+        } else if !self_closing {
+            depth += 1;
+            max = max.max(depth);
+            if max > MAX_ELEMENT_DEPTH {
+                return max; // already over the limit — stop scanning
+            }
+        }
+        i = if j < n { j + 1 } else { n };
+    }
+    max
+}
+
 fn local_eq(name: &str, local: &str) -> bool {
     name.eq_ignore_ascii_case(local)
 }
@@ -496,6 +702,16 @@ fn local_eq(name: &str, local: &str) -> bool {
 fn attr(node: Node<'_, '_>, local: &str) -> Option<String> {
     node.attributes()
         .find(|a| local_eq(a.name(), local))
+        .map(|a| a.value().to_string())
+}
+
+/// Like [`attr`] but only matches an attribute in NO namespace. Used for the
+/// Content-Packaging attributes (`identifier`, `identifierref`, `href`, `type`,
+/// `parameters`, `default`) so a prefixed homonym (`foo:identifier`) or an
+/// `xsi:type` can't shadow the real CP attribute (Prime Directive 1).
+fn attr_no_ns(node: Node<'_, '_>, local: &str) -> Option<String> {
+    node.attributes()
+        .find(|a| a.namespace().is_none() && local_eq(a.name(), local))
         .map(|a| a.value().to_string())
 }
 
@@ -790,5 +1006,124 @@ mod tests {
         let manifest = manifest.unwrap();
         assert_eq!(manifest.resources[0].scorm_type, Some(ScormType::Asset));
         assert!(manifest.organizations[0].items[0].launch_url.is_none());
+    }
+
+    #[test]
+    fn findings_are_byte_reproducible() {
+        // FR-VAL-07: the same package, parsed and inventoried twice, must yield
+        // byte-identical findings.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "x").unwrap();
+        std::fs::write(dir.path().join("extra.css"), "x").unwrap();
+        let xml = r#"<manifest xmlns:adlcp="x">
+          <organizations default="o"><organization identifier="o"><title>T</title>
+            <item identifier="i" identifierref="r"><title>I</title></item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html">
+            <file href="index.html"/><file href="missing.js"/>
+          </resource></resources>
+        </manifest>"#;
+        let run = || {
+            let (m, mut f) = parse(xml);
+            f.extend(check_file_inventory(&m.unwrap(), dir.path()));
+            f
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn references_outside_the_package_are_reported_missing_not_probed() {
+        let dir = tempfile::tempdir().unwrap();
+        let xml = r#"<manifest><organizations/><resources>
+          <resource identifier="abs" href="/etc/passwd"/>
+          <resource identifier="up" href="../../../etc/hosts"/>
+          <resource identifier="win" href="C:\Windows\win.ini"/>
+          <resource identifier="cdn" href="https://cdn.example/app.js"/>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+        for needle in ["/etc/passwd", "etc/hosts", "win.ini"] {
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.rule_id == RULE_MISSING_FILE && f.message.contains(needle)),
+                "expected a missing-file finding for {needle}"
+            );
+        }
+        // Remote content is legal and isn't a package file.
+        assert!(!findings
+            .iter()
+            .any(|f| f.rule_id == RULE_MISSING_FILE && f.message.contains("cdn.example")));
+    }
+
+    #[test]
+    fn missing_required_identifier_is_an_error() {
+        let xml = r#"<manifest><organizations><organization>
+          <item identifierref="r"><title>I</title></item>
+        </organization></organizations>
+        <resources><resource href="a.html"/></resources></manifest>"#;
+        let (_, findings) = parse(xml);
+        let count = findings
+            .iter()
+            .filter(|f| f.rule_id == RULE_MISSING_IDENTIFIER)
+            .count();
+        assert_eq!(
+            count, 3,
+            "organization, item, and resource each missing identifier"
+        );
+    }
+
+    #[test]
+    fn deeply_nested_items_are_flagged_not_fatal() {
+        let depth = 5000;
+        let mut xml = String::from(r#"<manifest><organizations><organization identifier="o">"#);
+        for n in 0..depth {
+            xml.push_str(&format!("<item identifier=\"i{n}\">"));
+        }
+        for _ in 0..depth {
+            xml.push_str("</item>");
+        }
+        xml.push_str("</organization></organizations><resources/></manifest>");
+        let (manifest, findings) = parse(&xml);
+        // Rejected before any tree is built — a finding, never a stack overflow.
+        assert!(
+            manifest.is_none(),
+            "pathological depth is rejected, not fatal"
+        );
+        assert!(findings.iter().any(|f| f.rule_id == RULE_MANIFEST_TOO_DEEP));
+    }
+
+    #[test]
+    fn file_presence_is_case_sensitive_and_os_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "x").unwrap();
+        let xml = r#"<manifest><organizations/><resources>
+          <resource identifier="r" href="Index.html"><file href="Index.html"/></resource>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        let findings = check_file_inventory(&manifest.unwrap(), dir.path());
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_MISSING_FILE && f.message.contains("Index.html")));
+    }
+
+    #[test]
+    fn dangling_default_organization_is_a_finding() {
+        let xml = r#"<manifest><organizations default="ghost">
+          <organization identifier="real"><title>T</title></organization>
+        </organizations><resources/></manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_DANGLING_DEFAULT_ORG));
+    }
+
+    #[test]
+    fn prefixed_homonym_does_not_shadow_cp_identifier() {
+        let xml = r#"<manifest xmlns:foo="urn:x"><organizations/><resources>
+          <resource foo:identifier="bad" identifier="good" href="a.html"/>
+        </resources></manifest>"#;
+        let (manifest, _) = parse(xml);
+        assert_eq!(manifest.unwrap().resources[0].identifier, "good");
     }
 }

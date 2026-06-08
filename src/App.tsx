@@ -3,8 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
-import { describeFindings, type LoadResult } from "./lib/findings";
+import { describeFindings, type Finding, type LoadResult } from "./lib/findings";
 import "./App.css";
+
+interface ManifestResult {
+  manifest: { organizations: unknown[]; resources: unknown[] } | null;
+  findings: Finding[];
+}
 
 function App() {
   const [health, setHealth] = useState<ServerHealth>("checking");
@@ -12,6 +17,8 @@ function App() {
   const [pkg, setPkg] = useState<LoadResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [manifestFindings, setManifestFindings] = useState<Finding[]>([]);
+  const [manifestSummary, setManifestSummary] = useState<string | null>(null);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -50,8 +57,27 @@ function App() {
     }
     setLoading(true); // visible progress immediately (< 200 ms)
     setError(null);
+    setManifestFindings([]);
+    setManifestSummary(null);
     try {
-      setPkg(await invoke<LoadResult>("load_package", { path }));
+      const result = await invoke<LoadResult>("load_package", { path });
+      setPkg(result);
+      // For SCORM packages, parse + validate the manifest (FR-VAL-*).
+      if (result.label?.startsWith("SCORM")) {
+        try {
+          const mr = await invoke<ManifestResult>("get_manifest");
+          setManifestFindings(mr.findings);
+          if (mr.manifest) {
+            setManifestSummary(
+              `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
+            );
+          }
+        } catch (manifestErr) {
+          // The SCORM label means a manifest was detected, so a failure here is
+          // real — surface it rather than showing a clean, uninspected manifest.
+          setError(`manifest parsing failed: ${String(manifestErr)}`);
+        }
+      }
     } catch (err) {
       setError(String(err));
     } finally {
@@ -83,6 +109,8 @@ function App() {
     // loadPath reads refs/stable setters; register the listener once.
   }, []);
 
+  const allFindings = pkg ? [...pkg.findings, ...manifestFindings] : [];
+
   return (
     <div className="app">
       <header className="app__header">
@@ -107,6 +135,12 @@ function App() {
               <dd className="pkg__hash" title={pkg.sha256}>
                 {pkg.sha256 ? `${pkg.sha256.slice(0, 16)}…` : "—"}
               </dd>
+              {manifestSummary && (
+                <>
+                  <dt>Manifest</dt>
+                  <dd>{manifestSummary}</dd>
+                </>
+              )}
             </dl>
           ) : (
             <p className="pane__placeholder">
@@ -120,14 +154,14 @@ function App() {
         </section>
         <section className="pane pane--log" aria-label="Findings">
           <h2 className="pane__title">
-            Findings{pkg ? ` — ${describeFindings(pkg.findings)}` : ""}
+            Findings{pkg ? ` — ${describeFindings(allFindings)}` : ""}
           </h2>
           {error && <p className="finding finding--error">{error}</p>}
-          {pkg && pkg.findings.length === 0 && (
-            <p className="pane__placeholder">No ingestion findings.</p>
+          {pkg && allFindings.length === 0 && (
+            <p className="pane__placeholder">No findings.</p>
           )}
           <ul className="findings">
-            {pkg?.findings.map((finding, index) => (
+            {allFindings.map((finding, index) => (
               <li key={index} className={`finding finding--${finding.severity}`}>
                 <span className="finding__rule">{finding.rule_id}</span>
                 <span className="finding__msg">{finding.message}</span>
