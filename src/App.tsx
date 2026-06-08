@@ -165,7 +165,10 @@ function App() {
                 )}
               </dl>
               {manifest && (
+                // Key by package identity so the tree (and its node selection)
+                // resets when a new package loads, rather than showing stale detail.
                 <ManifestTree
+                  key={pkg.sha256}
                   manifest={manifest}
                   findings={manifestFindings}
                   onLaunch={(launchPath) => setStageLaunchPath(launchPath)}
