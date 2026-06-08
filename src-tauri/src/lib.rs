@@ -202,7 +202,7 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
 /// custom schemes from `http://<scheme>.localhost`; elsewhere `<scheme>://localhost`.
 #[tauri::command]
 fn content_origin() -> String {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "android")) {
         "http://content.localhost".to_string()
     } else {
         "content://localhost".to_string()

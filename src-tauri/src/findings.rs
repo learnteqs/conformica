@@ -86,9 +86,12 @@ impl Finding {
         self
     }
 
-    /// Attach the manifest node identifier this finding is about (FR-UI-01).
+    /// Attach the manifest node identifier this finding is about (FR-UI-01). An
+    /// empty id (an element missing its required identifier) is treated as no
+    /// anchor, so id-less nodes don't all collide on `""`.
     pub fn with_node(mut self, node: impl Into<String>) -> Self {
-        self.node = Some(node.into());
+        let node = node.into();
+        self.node = if node.is_empty() { None } else { Some(node) };
         self
     }
 

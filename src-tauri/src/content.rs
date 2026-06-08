@@ -10,9 +10,26 @@
 //! requests carrying a `Range` header get `206 Partial Content` so `<audio>` and
 //! `<video>` can seek.
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
 use tauri::http::{header, Request, Response, StatusCode};
+
+/// CSP applied to served content documents. Permissive on script (arbitrary
+/// authored SCOs need inline/eval) but bounds *egress* — `connect-src 'none'`,
+/// self-only form posts, no remote subresources — so untrusted content can't
+/// phone home. Isolation from the inspector is the cross-origin boundary, not
+/// this (see the 2026-06-08 SPIKE in docs/decisions.md). `frame-ancestors` is
+/// intentionally unset: the cross-origin inspector must be able to frame this.
+/// Phase 2 relaxes `connect-src` to the loopback LRS.
+const CONTENT_CSP: &str = "default-src 'self' content: http://content.localhost https://content.localhost data: blob:; \
+script-src 'self' content: http://content.localhost https://content.localhost 'unsafe-inline' 'unsafe-eval'; \
+style-src 'self' content: http://content.localhost https://content.localhost 'unsafe-inline'; \
+img-src 'self' content: http://content.localhost https://content.localhost data: blob:; \
+media-src 'self' content: http://content.localhost https://content.localhost data: blob:; \
+font-src 'self' content: http://content.localhost https://content.localhost data:; \
+connect-src 'none'; form-action 'self'; object-src 'none'; base-uri 'self'";
 
 /// Build the HTTP response for a content request against `root` (the active
 /// package's extracted directory). Pure and synchronous so it is unit-testable
@@ -21,15 +38,46 @@ pub fn serve(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(path) = resolve_under_root(root, request.uri().path()) else {
         return not_found();
     };
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
+    let mime = content_type(&path);
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
         Err(_) => return not_found(),
     };
-    let mime = content_type(&path);
+    let total = match file.metadata() {
+        Ok(meta) => meta.len(),
+        Err(_) => return not_found(),
+    };
     match range_header(request) {
-        Some(range) => partial(bytes, range, mime),
-        None => full(bytes, mime),
+        // Read only the requested slice — never the whole (possibly huge) file,
+        // so a media seek doesn't materialize the entire file (Prime Directive 2).
+        Some(range) => match resolve_range(range, total) {
+            Some((start, end)) => match read_slice(&mut file, start, end) {
+                Some(slice) => partial(slice, start, end, total, mime),
+                None => not_found(),
+            },
+            None => range_unsatisfiable(total),
+        },
+        None => match read_all(&mut file, total) {
+            Some(bytes) => full(bytes, mime),
+            None => not_found(),
+        },
     }
+}
+
+/// Read exactly the inclusive byte range `[start, end]` by seeking, so peak
+/// memory is the slice size, not the file size.
+fn read_slice(file: &mut File, start: u64, end: u64) -> Option<Vec<u8>> {
+    let len = (end - start + 1) as usize;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = vec![0u8; len];
+    file.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn read_all(file: &mut File, total: u64) -> Option<Vec<u8>> {
+    let mut buf = Vec::with_capacity(total as usize);
+    file.read_to_end(&mut buf).ok()?;
+    Some(buf)
 }
 
 /// Resolve a request path to a real file strictly inside `root`, or `None` if it
@@ -64,33 +112,34 @@ fn full(bytes: Vec<u8>, mime: &str) -> Response<Vec<u8>> {
         .header(header::CONTENT_TYPE, mime)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
         .header(header::CONTENT_LENGTH, len)
         .body(bytes)
         .unwrap()
 }
 
-fn partial(bytes: Vec<u8>, range: (Option<u64>, Option<u64>), mime: &str) -> Response<Vec<u8>> {
-    let total = bytes.len() as u64;
-    let Some((start, end)) = resolve_range(range, total) else {
-        return Response::builder()
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{total}"))
-            .body(Vec::new())
-            .unwrap();
-    };
-    let slice = bytes[start as usize..=end as usize].to_vec();
+fn partial(slice: Vec<u8>, start: u64, end: u64, total: u64, mime: &str) -> Response<Vec<u8>> {
     let len = slice.len();
     Response::builder()
         .status(StatusCode::PARTIAL_CONTENT)
         .header(header::CONTENT_TYPE, mime)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
         .header(
             header::CONTENT_RANGE,
             format!("bytes {start}-{end}/{total}"),
         )
         .header(header::CONTENT_LENGTH, len)
         .body(slice)
+        .unwrap()
+}
+
+fn range_unsatisfiable(total: u64) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(StatusCode::RANGE_NOT_SATISFIABLE)
+        .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+        .body(Vec::new())
         .unwrap()
 }
 
@@ -255,6 +304,16 @@ mod tests {
             Some("bytes")
         );
         assert_eq!(resp.body(), b"<html/>");
+    }
+
+    #[test]
+    fn responses_carry_an_egress_bounding_csp() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html/>").unwrap();
+        let resp = serve(dir.path(), &req("/index.html"));
+        let csp = header_str(&resp, header::CONTENT_SECURITY_POLICY).unwrap_or_default();
+        assert!(csp.contains("connect-src 'none'"), "egress bound: {csp}");
+        assert!(csp.contains("object-src 'none'"));
     }
 
     #[test]

@@ -1405,6 +1405,21 @@ mod tests {
     }
 
     #[test]
+    fn id_less_node_findings_are_not_cross_anchored() {
+        // Two items both missing their identifier must not both anchor to "" —
+        // that would light every id-less node's status in the tree (FR-UI-01).
+        let xml = r#"<manifest><organizations><organization identifier="o">
+          <item identifierref="ghostA"><title>A</title></item>
+          <item identifierref="ghostB"><title>B</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        let (_, findings) = parse(xml);
+        assert!(findings
+            .iter()
+            .filter(|f| f.rule_id == RULE_DANGLING_IDENTIFIERREF)
+            .all(|f| f.node.is_none()));
+    }
+
+    #[test]
     fn relative_assets_fixture_is_clean_and_launchable() {
         let root = crate::testsupport::fixtures_root().join("scorm12/relative-assets");
         let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
