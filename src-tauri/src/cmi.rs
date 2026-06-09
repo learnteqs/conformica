@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::session::SessionEvent;
+use crate::session::{current_attempt, SessionEvent};
 
 /// One write to a CMI element, in stream order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -37,6 +37,9 @@ fn is_set(function: &str) -> bool {
 /// write counts only if the LMS accepted it (error code "0") — a rejected write
 /// (read-only / bad type) isn't data.
 pub fn project(events: &[SessionEvent]) -> Vec<CmiElement> {
+    // A reset starts a fresh attempt with an empty data model (SES-05); scope to
+    // the events after the last reset so the browser reflects the current attempt.
+    let events = current_attempt(events);
     let mut by_element: BTreeMap<&str, CmiElement> = BTreeMap::new();
     for event in events {
         if !is_set(&event.function) {
@@ -79,6 +82,9 @@ pub struct ResumeState {
 /// in which case the saved `suspend_data` is restored with `entry = "resume"`.
 /// `None` means start a fresh attempt. Both spec spellings handled.
 pub fn resume_state(events: &[SessionEvent]) -> Option<ResumeState> {
+    // Scope to the current attempt: a reset discards any prior suspend, so the
+    // next launch is `ab-initio` (None) unless this attempt itself suspended.
+    let events = current_attempt(events);
     let last_session = events.iter().map(|e| e.session_id).max()?;
     let mut exit = String::new();
     let mut suspend_data = String::new();
@@ -198,5 +204,43 @@ mod tests {
             set("cmi.exit", "suspend", "0"),
         ]);
         assert_eq!(resume_state(&events).unwrap().suspend_data, "loc");
+    }
+
+    #[test]
+    fn a_reset_yields_an_empty_data_model() {
+        // SES-05: reset → empty data model. The pre-reset writes stay in the log
+        // but the projection scopes to the fresh attempt.
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![set("cmi.core.lesson_status", "completed", "0")]);
+        store.record_reset();
+        assert!(project(store.events()).is_empty());
+    }
+
+    #[test]
+    fn a_reset_clears_the_resume_state() {
+        // SES-05: after a reset the next launch is ab-initio, not resume — even
+        // though a prior attempt suspended.
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            set("cmi.suspend_data", "page-3", "0"),
+            set("cmi.core.exit", "suspend", "0"),
+        ]);
+        store.record_reset();
+        assert!(resume_state(store.events()).is_none());
+    }
+
+    #[test]
+    fn the_post_reset_attempt_can_still_suspend_and_resume() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![set("cmi.suspend_data", "old", "0")]);
+        store.record_reset();
+        store.record_scorm(vec![
+            set("cmi.suspend_data", "new", "0"),
+            set("cmi.exit", "suspend", "0"),
+        ]);
+        assert_eq!(resume_state(store.events()).unwrap().suspend_data, "new");
     }
 }

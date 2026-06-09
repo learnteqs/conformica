@@ -257,6 +257,28 @@ fn record_scorm_events(
         .map_err(|err| err.to_string())
 }
 
+/// Reset to a fresh attempt (SES-05): record a reset marker so the data-model,
+/// resume, and conformance projections scope to the new attempt (empty data
+/// model, `entry="ab-initio"`) while the full log is preserved for audit. The
+/// marker streams to the UI; the inspector then relaunches the unit ab-initio.
+#[tauri::command]
+fn reset_session(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let marker = state.session.lock().unwrap().record_reset();
+    app.emit("session:events", [marker])
+        .map_err(|err| err.to_string())
+}
+
+/// Force-kill the current session (LCH-04): record an abnormal-termination marker
+/// so a session that never called `Terminate`/`LMSFinish` is flagged immediately
+/// (never a synthetic `Terminate`, which would read as a clean close). The
+/// inspector tears down the stage; the kill streams to the UI.
+#[tauri::command]
+fn force_kill(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let marker = state.session.lock().unwrap().record_force_kill();
+    app.emit("session:events", [marker])
+        .map_err(|err| err.to_string())
+}
+
 /// The full ordered event log — fetched on first load and after a webview reload.
 #[tauri::command]
 fn get_session_events(state: tauri::State<'_, AppState>) -> Vec<session::SessionEvent> {
@@ -375,6 +397,8 @@ pub fn run() {
             content_origin,
             start_scorm_session,
             record_scorm_events,
+            reset_session,
+            force_kill,
             get_session_events,
             get_session_events_since,
             get_session_findings,
