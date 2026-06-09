@@ -132,8 +132,9 @@ Load `selftest-suspend-resume.zip`. First launch (auto): all green —
 
 - The second attempt is all green — `entry → resume`, `suspend_data restored →
   'conformica-page-2'`. The resume handshake delivered the saved data.
-- Now click **Reset**: the **Data model empties**, a `(reset)` marker appears in
-  the call log, and the relaunched attempt reads `entry → ab-initio` again.
+- Now click **Reset**: the **Data model empties** and a `(reset)` marker appears
+  in the call log (the stage clears — reset doesn't auto-rerun). Then click
+  **Relaunch**: the fresh attempt reads `entry → ab-initio` again.
 
 FAIL = `entry → ab-initio` on the *second* launch (resume seed not applied), or
 the restored `suspend_data` is wrong/empty → the resume handshake is broken.

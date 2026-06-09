@@ -228,8 +228,13 @@ function App() {
   }
   async function resetAttempt() {
     if (!lastLaunch) return;
+    // Record the attempt boundary and clear the stage so the fresh slate is
+    // visible (SES-05): the data model + findings empty (scoped to the now-empty
+    // attempt) and a (reset) marker enters the log. The user clicks Relaunch to
+    // start the ab-initio attempt — rather than auto-rerunning, which would let a
+    // deterministic SCO immediately re-write the model and mask the reset.
     await invoke("reset_session").catch(() => {});
-    await launchUnit(lastLaunch);
+    setStageTarget(null);
   }
   function terminate() {
     setStageTarget(null);
