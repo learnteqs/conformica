@@ -76,6 +76,12 @@ pub struct Item {
     /// Parsed `<imsss:sequencing>` (for display only; executing is out of scope,
     /// FR-S20-08). `None` when the item has no sequencing.
     pub sequencing: Option<Sequencing>,
+    /// `<adlcp:masteryscore>` (1.2) → initial `cmi.student_data.mastery_score`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mastery_score: Option<String>,
+    /// `<adlcp:datafromlms>` (1.2) / `<adlcp:dataFromLMS>` (2004) → `cmi.launch_data`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_from_lms: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -205,25 +211,46 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     (Some(manifest), findings)
 }
 
-/// The default launchable unit (FR-LCH-03): the launch URL of the first
-/// launchable item (depth-first) of the default organization, falling back to
-/// the first organization. `None` when nothing in the tree is launchable.
-pub fn default_launch(manifest: &Manifest) -> Option<String> {
+/// A launchable unit plus the manifest-derived values used to initialize the CMI
+/// for it (FR-LCH-03 / S12-05 / S20-05).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LaunchTarget {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mastery_score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_from_lms: Option<String>,
+}
+
+impl LaunchTarget {
+    fn of(item: &Item) -> Option<Self> {
+        Some(Self {
+            url: item.launch_url.clone()?,
+            mastery_score: item.mastery_score.clone(),
+            data_from_lms: item.data_from_lms.clone(),
+        })
+    }
+}
+
+/// The default launchable unit (FR-LCH-03): the first launchable item
+/// (depth-first) of the default organization, falling back to the first
+/// organization. `None` when nothing in the tree is launchable.
+pub fn default_launch(manifest: &Manifest) -> Option<LaunchTarget> {
     let org = manifest
         .default_organization
         .as_deref()
         .and_then(|id| manifest.organizations.iter().find(|o| o.identifier == id))
         .or_else(|| manifest.organizations.first())?;
-    first_launchable(&org.items)
+    first_launchable(&org.items).and_then(LaunchTarget::of)
 }
 
-fn first_launchable(items: &[Item]) -> Option<String> {
+fn first_launchable(items: &[Item]) -> Option<&Item> {
     for item in items {
-        if let Some(url) = &item.launch_url {
-            return Some(url.clone());
+        if item.launch_url.is_some() {
+            return Some(item);
         }
-        if let Some(url) = first_launchable(&item.items) {
-            return Some(url);
+        if let Some(found) = first_launchable(&item.items) {
+            return Some(found);
         }
     }
     None
@@ -627,6 +654,9 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
         parameters,
         launch_url,
         sequencing: parse_sequencing(el),
+        mastery_score: child_text(el, "masteryscore"),
+        // `datafromlms` (1.2) and `dataFromLMS` (2004) match by local name.
+        data_from_lms: child_text(el, "datafromlms"),
         items: children(el, "item")
             .into_iter()
             .map(|i| parse_item(i, resources))
@@ -1399,7 +1429,7 @@ mod tests {
     fn default_launch_is_first_launchable_of_default_org() {
         let (manifest, _) = parse(&minimal_12());
         assert_eq!(
-            default_launch(&manifest.unwrap()).as_deref(),
+            default_launch(&manifest.unwrap()).map(|t| t.url).as_deref(),
             Some("index.html")
         );
     }
@@ -1430,7 +1460,10 @@ mod tests {
             !findings.iter().any(|f| f.severity == Severity::Error),
             "{findings:?}"
         );
-        assert_eq!(default_launch(&manifest).as_deref(), Some("index.html"));
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
     }
 
     #[test]
@@ -1444,7 +1477,33 @@ mod tests {
             !findings.iter().any(|f| f.severity == Severity::Error),
             "clean SCO with relative assets: {findings:?}"
         );
-        assert_eq!(default_launch(&manifest).as_deref(), Some("index.html"));
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn parses_item_init_values_and_default_launch_carries_them() {
+        let xml = r#"<manifest xmlns:adlcp="x">
+          <organizations default="o"><organization identifier="o">
+            <item identifier="i" identifierref="r">
+              <title>Lesson</title>
+              <adlcp:masteryscore>0.8</adlcp:masteryscore>
+              <adlcp:datafromlms>hello-sco</adlcp:datafromlms>
+            </item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html"/></resources>
+        </manifest>"#;
+        let (manifest, _) = parse(xml);
+        let manifest = manifest.unwrap();
+        let item = &manifest.organizations[0].items[0];
+        assert_eq!(item.mastery_score.as_deref(), Some("0.8"));
+        assert_eq!(item.data_from_lms.as_deref(), Some("hello-sco"));
+        let target = default_launch(&manifest).unwrap();
+        assert_eq!(target.url, "index.html");
+        assert_eq!(target.mastery_score.as_deref(), Some("0.8"));
+        assert_eq!(target.data_from_lms.as_deref(), Some("hello-sco"));
     }
 
     #[test]

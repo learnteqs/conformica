@@ -5,7 +5,7 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { describeFindings, type Finding, type LoadResult } from "./lib/findings";
-import { hostUrl } from "./lib/launch";
+import { DEFAULT_LEARNER, hostUrl, type LaunchTarget } from "./lib/launch";
 import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
@@ -16,7 +16,7 @@ import "./App.css";
 interface ManifestResult {
   manifest: Manifest | null;
   findings: Finding[];
-  default_launch_url: string | null;
+  default_launch: LaunchTarget | null;
 }
 
 function App() {
@@ -28,7 +28,7 @@ function App() {
   const [manifestFindings, setManifestFindings] = useState<Finding[]>([]);
   const [manifestSummary, setManifestSummary] = useState<string | null>(null);
   const [contentOrigin, setContentOrigin] = useState<string | null>(null);
-  const [stageLaunchPath, setStageLaunchPath] = useState<string | null>(null);
+  const [stageTarget, setStageTarget] = useState<LaunchTarget | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
@@ -123,7 +123,7 @@ function App() {
     setError(null);
     setManifestFindings([]);
     setManifestSummary(null);
-    setStageLaunchPath(null);
+    setStageTarget(null);
     setManifest(null);
     try {
       const result = await invoke<LoadResult>("load_package", { path });
@@ -135,7 +135,7 @@ function App() {
           setManifestFindings(mr.findings);
           setManifest(mr.manifest);
           // Auto-launch the default unit into the stage (FR-LCH-03).
-          launchUnit(mr.default_launch_url);
+          launchUnit(mr.default_launch);
           if (mr.manifest) {
             setManifestSummary(
               `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
@@ -155,9 +155,9 @@ function App() {
   }
 
   // Launch a unit: start a new session, then point the stage at the wrapper.
-  function launchUnit(path: string | null) {
-    if (path) void invoke("start_scorm_session").catch(() => {});
-    setStageLaunchPath(path);
+  function launchUnit(target: LaunchTarget | null) {
+    if (target) void invoke("start_scorm_session").catch(() => {});
+    setStageTarget(target);
   }
 
   async function pickPackage() {
@@ -190,8 +190,8 @@ function App() {
   ];
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
-    contentOrigin && stageLaunchPath
-      ? hostUrl(contentOrigin, stageLaunchPath, scormVersion)
+    contentOrigin && stageTarget
+      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER)
       : null;
 
   return (

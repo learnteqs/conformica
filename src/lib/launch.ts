@@ -10,17 +10,44 @@ export function contentUrl(origin: string, launchPath: string): string {
   return `${origin}/${clean}`;
 }
 
+/** A launchable unit plus the manifest-derived CMI-init values (from Rust). */
+export interface LaunchTarget {
+  url: string;
+  mastery_score?: string;
+  data_from_lms?: string;
+}
+
+/** The simulated learner identity fed into the CMI at launch (FR-LCH-05). */
+export interface Learner {
+  id: string;
+  name: string;
+}
+
+/** Default learner until an editable identity UI lands (LCH-05 follow-up). */
+export const DEFAULT_LEARNER: Learner = {
+  id: "conformica-learner",
+  name: "Conformica Learner",
+};
+
 /**
  * URL of the content-frame wrapper (`/__conformica__/host.html`) that hosts
  * scorm-again and nests the SCO. The SCO is passed as a root-relative `sco`
- * param so the wrapper resolves it against the package root, not the reserved
- * runtime path.
+ * param so the wrapper resolves it against the package root; the learner and the
+ * manifest's launch_data / mastery_score seed the initial CMI (S12-05/S20-05).
  */
 export function hostUrl(
   origin: string,
-  launchPath: string,
+  target: LaunchTarget,
   version: "12" | "2004",
+  learner: Learner,
 ): string {
-  const sco = `/${launchPath.replace(/^\/+/, "")}`;
-  return `${origin}/__conformica__/host.html?sco=${encodeURIComponent(sco)}&version=${version}`;
+  const params = new URLSearchParams({
+    sco: `/${target.url.replace(/^\/+/, "")}`,
+    version,
+    learnerId: learner.id,
+    learnerName: learner.name,
+  });
+  if (target.data_from_lms != null) params.set("launchData", target.data_from_lms);
+  if (target.mastery_score != null) params.set("masteryScore", target.mastery_score);
+  return `${origin}/__conformica__/host.html?${params.toString()}`;
 }

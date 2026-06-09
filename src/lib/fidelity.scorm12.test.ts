@@ -70,4 +70,26 @@ describe("SCORM 1.2 LMS fidelity", () => {
     expect(api.LMSGetValue("cmi.suspend_data").length).toBe(4096);
     expect(api.LMSGetLastError()).toBe("0");
   });
+
+  it("seeds learner identity, launch_data, and mastery_score before Initialize", () => {
+    // Mirrors the wrapper (host.html): the LMS seeds the read-only launch context
+    // on the cmi object before the SCO initializes, so the SCO reads it back.
+    interface InitApi extends Api {
+      cmi: {
+        core: { student_id: string; student_name: string };
+        launch_data: string;
+        student_data: { mastery_score: string };
+      };
+    }
+    const seeded = new Scorm12API({ autocommit: false }) as unknown as InitApi;
+    seeded.cmi.core.student_id = "S-1";
+    seeded.cmi.core.student_name = "Ada Lovelace";
+    seeded.cmi.launch_data = "seed-data";
+    seeded.cmi.student_data.mastery_score = "0.8";
+    seeded.LMSInitialize("");
+    expect(seeded.LMSGetValue("cmi.core.student_id")).toBe("S-1");
+    expect(seeded.LMSGetValue("cmi.core.student_name")).toBe("Ada Lovelace");
+    expect(seeded.LMSGetValue("cmi.launch_data")).toBe("seed-data");
+    expect(seeded.LMSGetValue("cmi.student_data.mastery_score")).toBe("0.8");
+  });
 });

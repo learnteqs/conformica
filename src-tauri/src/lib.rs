@@ -159,8 +159,8 @@ async fn load_package(
 struct ManifestResult {
     manifest: Option<manifest::Manifest>,
     findings: Vec<Finding>,
-    /// Launch URL of the default launchable unit (FR-LCH-03), if any.
-    default_launch_url: Option<String>,
+    /// The default launchable unit + its CMI-init values (FR-LCH-03/S12-05), if any.
+    default_launch: Option<manifest::LaunchTarget>,
 }
 
 /// Parse and validate the currently-open package's `imsmanifest.xml`. Runs off
@@ -186,19 +186,19 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
             return ManifestResult {
                 manifest: None,
                 findings: vec![finding],
-                default_launch_url: None,
+                default_launch: None,
             };
         }
     };
     let (parsed, mut findings) = manifest::parse(&xml);
-    let default_launch_url = parsed.as_ref().and_then(manifest::default_launch);
+    let default_launch = parsed.as_ref().and_then(manifest::default_launch);
     if let Some(parsed_manifest) = &parsed {
         findings.extend(manifest::check_file_inventory(parsed_manifest, root));
     }
     ManifestResult {
         manifest: parsed,
         findings,
-        default_launch_url,
+        default_launch,
     }
 }
 

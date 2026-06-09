@@ -25,6 +25,8 @@ export interface Item {
   parameters: string | null;
   launch_url: string | null;
   sequencing: Sequencing | null;
+  mastery_score?: string;
+  data_from_lms?: string;
   items: Item[];
 }
 
