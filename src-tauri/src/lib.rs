@@ -149,9 +149,13 @@ async fn load_package(
     path: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<LoadResult, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
-        .await
-        .map_err(|err| format!("ingestion task failed: {err}"))?;
+    let mut outcome =
+        tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
+            .await
+            .map_err(|err| format!("ingestion task failed: {err}"))?;
+    // Attribute findings from the rule registry (FR-CNF-04) before caching/return,
+    // so the Package view and a reload-restore see consistent attribution.
+    outcome.result.findings = rules::attributed(outcome.result.findings);
     // Replace the open package only on a successful extraction — a failed load
     // must not evict the previously-good package's workspace (FR-ING-02).
     if outcome.workspace.is_some() {
@@ -208,7 +212,7 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
         Err(finding) => {
             return ManifestResult {
                 manifest: None,
-                findings: vec![finding],
+                findings: rules::attributed(vec![finding]),
                 default_launch: None,
             };
         }
@@ -220,7 +224,7 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
     }
     ManifestResult {
         manifest: parsed,
-        findings,
+        findings: rules::attributed(findings),
         default_launch,
     }
 }
@@ -299,7 +303,25 @@ fn get_session_events_since(
 /// (FR-S12-02/S20-02): invalid-state calls flagged from the call sequence.
 #[tauri::command]
 fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
-    runtime::check_session(state.session.lock().unwrap().events())
+    rules::attributed(runtime::check_session(
+        state.session.lock().unwrap().events(),
+    ))
+}
+
+/// The declared rule set (FR-CNF-01): every rule's id, title, severity, citation,
+/// area, and attribution. Backs an enumerable `--list-rules`-style surface.
+#[tauri::command]
+fn get_rules() -> &'static [rules::RuleMeta] {
+    rules::rules()
+}
+
+/// The conformance verdict tier over the current session's runtime findings
+/// (FR-CNF-02, per-session scope). The coverage statement that qualifies it, and
+/// the package-static scope, join this in the next increment.
+#[tauri::command]
+fn get_verdict(state: tauri::State<'_, AppState>) -> rules::VerdictTier {
+    let findings = runtime::check_session(state.session.lock().unwrap().events());
+    rules::verdict_tier(&findings)
 }
 
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
@@ -409,6 +431,8 @@ pub fn run() {
             get_session_events,
             get_session_events_since,
             get_session_findings,
+            get_rules,
+            get_verdict,
             get_cmi_model,
             get_total_time,
             get_resume_state
