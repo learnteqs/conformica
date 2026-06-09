@@ -10,11 +10,12 @@ Run it after any change to content serving, the wrapper/runtime, the CSP, or the
 capabilities. Cases are ordered by priority; the two **make-or-break** cases are
 marked 🔴 — a failure there means stop and escalate, not work around.
 
-**Results so far** — macOS/WKWebView: 🔴 **B1**, 🔴 **A1**, and 🟠 **B2/B4/B5/B6**
-all ✅ (2026-06-09; both make-or-break gates green, plus 2004 runtime, live
-invalid-state findings, and the seeded launch context — see `decisions.md`).
-Windows/WebView2 and Linux/WebKitGTK: **pending** (the IPC-isolation guarantee is
-per-engine).
+**Results so far** — macOS/WKWebView: 🔴 **B1**, 🔴 **A1**, and 🟠
+**B2/B3/B4/B5/B6/A2** all ✅ (2026-06-09; both make-or-break gates green, plus
+2004 runtime, live invalid-state findings, the seeded launch context,
+relative-asset serving, and reload reconstruction — see `decisions.md`). **A3**
+is build-only (prod CSP). Windows/WebView2 and Linux/WebKitGTK: **pending** (the
+IPC-isolation guarantee is per-engine).
 
 ## Prep
 
@@ -80,8 +81,12 @@ Same run as B1: the **Data model** list (right pane, under Findings) shows
 
 ### 🟠 B3 — Reload reconstruction (FR-SES-01) — *dev mode only*
 
-After B1, reload the webview (Cmd/Ctrl-R). The call log and data model
-**repopulate** from the Rust store rather than going empty.
+After an event-producing run (B1/B4/B5/B6), reload the webview (Cmd/Ctrl-R).
+Expect the **Package** pane + manifest tree to restore (via `current_package`)
+and the call log, data model, and findings to **repopulate** from the Rust store.
+The **stage stays on its placeholder** — the content is intentionally not re-run
+(that would record a duplicate session); click ▶ in the tree for a fresh attempt.
+Going fully empty, or the call count doubling, is a fail.
 
 ### 🟠 B4 — 2004 runtime end-to-end (FR-S20-02)
 
