@@ -1532,6 +1532,40 @@ mod tests {
     }
 
     #[test]
+    fn selftest_suspend_resume_fixture_is_clean_and_launchable() {
+        let root = crate::testsupport::fixtures_root().join("selftest/suspend-resume");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_no_terminate_fixture_is_clean_and_launchable() {
+        let root = crate::testsupport::fixtures_root().join("selftest/no-terminate");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
     fn relative_assets_fixture_is_clean_and_launchable() {
         let root = crate::testsupport::fixtures_root().join("scorm12/relative-assets");
         let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();

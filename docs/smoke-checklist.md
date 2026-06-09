@@ -29,6 +29,7 @@ Linux/WebKitGTK: **pending** (the IPC-isolation guarantee is per-engine).
 ```bash
 # macOS / Linux
 for d in selftest/scorm12 selftest/scorm2004 selftest/invalid-state selftest/init-reader \
+         selftest/suspend-resume selftest/no-terminate \
          hostile scorm12/relative-assets scorm12/minimal scorm2004/minimal; do
   (cd "fixtures/$d" && zip -qr "/tmp/$(echo "$d" | tr / -).zip" .)
 done
@@ -123,6 +124,31 @@ conformica-launch-data` and `mastery_score → 80` (from the manifest's
 `datafromlms` / `masteryscore`). A red line means the seed path (manifest → Rust
 → wrapper → cmi) broke somewhere.
 
+### 🟠 B7 — Suspend / resume + reset (LCH-04 / SES-05)
+
+Load `selftest-suspend-resume.zip`. First launch (auto): all green —
+`entry → ab-initio (fresh)`, `save suspend_data → true`, `set exit=suspend → true`,
+`suspended — click Relaunch`. Then click **Relaunch** (in the Stage controls):
+
+- The second attempt is all green — `entry → resume`, `suspend_data restored →
+  'conformica-page-2'`. The resume handshake delivered the saved data.
+- Now click **Reset**: the **Data model empties**, a `(reset)` marker appears in
+  the call log, and the relaunched attempt reads `entry → ab-initio` again.
+
+FAIL = `entry → ab-initio` on the *second* launch (resume seed not applied), or
+the restored `suspend_data` is wrong/empty → the resume handshake is broken.
+
+### 🟠 B8 — Force-kill → abnormal termination (LCH-04)
+
+Load `selftest-no-terminate.zip` (it Initializes and never calls `LMSFinish`).
+The page is green (`LMSInitialize → true`, the in-progress write, "running…").
+Click **Force-kill** in the Stage controls. Expect:
+
+- A `(force-kill)` marker in the call log, and **exactly one finding**:
+  `RT-NEVER-TERMINATED`.
+- For contrast, a self-test that *does* finish (B1) then force-killed produces
+  **no** finding (the content terminated cleanly before the kill).
+
 ### 🟠 A2 — Static SCO renders (Sprint 3)
 
 Load `scorm12-relative-assets.zip`. The SCO renders **styled** (blue heading from
@@ -140,10 +166,9 @@ the prod CSP is a `tauri.conf.json` `csp` tweak.
 `scorm12-minimal.zip` and `scorm2004-minimal.zip` load → tree renders, format and
 version are shown, zero error findings.
 
-## Not yet covered (need new self-test SCOs)
+## Not yet covered
 
-These behaviors are headless-tested but have no on-device fixture yet:
-
-- **Suspend/resume** (a SCO setting `exit=suspend` + `suspend_data`, then relaunch)
-  — blocked on the LCH-04 relaunch flow, which isn't built yet; the fixture lands
-  with that feature.
+- **`session_time` → `total_time` accumulation** (SES-05) — the running total
+  across an attempt's sessions. Deferred to a focused follow-up: it needs exact
+  1.2 (`HHHH:MM:SS.SS`) and 2004 (ISO-8601) duration arithmetic, and a lying total
+  is worse than none, so it warrants its own probe + tests.
