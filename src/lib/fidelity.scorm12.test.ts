@@ -13,6 +13,8 @@ interface Api {
   LMSGetValue(e: string): string;
   LMSSetValue(e: string, v: string): string;
   LMSGetLastError(): string;
+  LMSGetErrorString(c: string): string;
+  LMSGetDiagnostic(c: string): string;
 }
 
 function lms(): Api {
@@ -55,6 +57,44 @@ describe("SCORM 1.2 LMS fidelity", () => {
     expect(api.LMSGetLastError()).toBe("405");
     expect(api.LMSSetValue("cmi.core.lesson_status", "bogus")).toBe("false");
     expect(api.LMSGetLastError()).toBe("405");
+  });
+
+  it("rejects setting a keyword element (_children/_count) with error 402", () => {
+    expect(api.LMSSetValue("cmi.core._children", "x")).toBe("false");
+    expect(api.LMSGetLastError()).toBe("402");
+    expect(api.LMSSetValue("cmi.objectives._count", "5")).toBe("false");
+    expect(api.LMSGetLastError()).toBe("402");
+  });
+
+  it("returns the standard error string for each code", () => {
+    const strings: [string, string][] = [
+      ["0", "No Error"],
+      ["101", "General Exception"],
+      ["201", "Invalid argument error"],
+      ["301", "Not initialized"],
+      ["401", "Not implemented error"],
+      ["402", "Invalid set value, element is a keyword"],
+      ["403", "Element is read only"],
+      ["404", "Element is write only"],
+      ["405", "Incorrect Data Type"],
+    ];
+    for (const [code, text] of strings) {
+      expect(api.LMSGetErrorString(code)).toBe(text);
+    }
+  });
+
+  it("provides a human-readable diagnostic for an error code", () => {
+    expect(api.LMSGetDiagnostic("405")).toContain("data format");
+  });
+
+  it("treats interactions as write-only and objectives as read/write", () => {
+    expect(api.LMSSetValue("cmi.interactions.0.id", "q1")).toBe("true");
+    // 1.2 interactions are write-only — content records them but can't read back.
+    expect(api.LMSGetValue("cmi.interactions.0.id")).toBe("");
+    expect(api.LMSGetLastError()).toBe("404");
+    expect(api.LMSSetValue("cmi.objectives.0.id", "obj1")).toBe("true");
+    expect(api.LMSGetValue("cmi.objectives.0.id")).toBe("obj1");
+    expect(api.LMSGetLastError()).toBe("0");
   });
 
   it("accepts valid writes and reads them back", () => {

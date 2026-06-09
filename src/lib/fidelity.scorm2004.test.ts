@@ -11,6 +11,8 @@ interface Api {
   GetValue(e: string): string;
   SetValue(e: string, v: string): string;
   GetLastError(): string;
+  GetErrorString(c: string): string;
+  GetDiagnostic(c: string): string;
 }
 
 function lms(): Api {
@@ -79,5 +81,49 @@ describe("SCORM 2004 LMS fidelity", () => {
   it("reports an undefined data-model element with error 401", () => {
     expect(api.GetValue("cmi.bogus")).toBe("");
     expect(api.GetLastError()).toBe("401");
+  });
+
+  it("reports a general set failure (351) for an invalid (empty) element", () => {
+    expect(api.SetValue("", "x")).toBe("false");
+    expect(api.GetLastError()).toBe("351");
+  });
+
+  it("returns the standard error string for each code (incl. 351/391 diagnostics)", () => {
+    const strings: [string, string][] = [
+      ["0", "No Error"],
+      ["101", "General Exception"],
+      ["102", "General Initialization Failure"],
+      ["112", "Termination Before Initialization"],
+      ["122", "Retrieve Data Before Initialization"],
+      ["201", "General Argument Error"],
+      ["301", "General Get Failure"],
+      ["351", "General Set Failure"],
+      ["391", "General Commit Failure"], // a fallback code; not reached in normal use
+      ["401", "Undefined Data Model Element"],
+      ["404", "Data Model Element Is Read Only"],
+      ["405", "Data Model Element Is Write Only"],
+      ["406", "Data Model Element Type Mismatch"],
+      ["407", "Data Model Element Value Out Of Range"],
+    ];
+    for (const [code, text] of strings) {
+      expect(api.GetErrorString(code)).toBe(text);
+    }
+  });
+
+  it("provides a human-readable diagnostic for an error code", () => {
+    expect(api.GetDiagnostic("406")).toContain("data format");
+  });
+
+  it("round-trips interactions and objectives and enforces the interaction type vocab", () => {
+    expect(api.SetValue("cmi.interactions.0.id", "q1")).toBe("true");
+    expect(api.GetValue("cmi.interactions.0.id")).toBe("q1");
+    expect(api.SetValue("cmi.interactions.0.type", "choice")).toBe("true");
+    expect(api.GetValue("cmi.interactions.0.type")).toBe("choice");
+    expect(api.SetValue("cmi.interactions.0.type", "bogus")).toBe("false");
+    expect(api.GetLastError()).toBe("406");
+    expect(api.SetValue("cmi.objectives.0.id", "obj1")).toBe("true");
+    expect(api.GetValue("cmi.objectives.0.id")).toBe("obj1");
+    expect(api.SetValue("cmi.objectives.0.score.scaled", "0.5")).toBe("true");
+    expect(api.GetValue("cmi.objectives.0.score.scaled")).toBe("0.5");
   });
 });
