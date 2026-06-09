@@ -308,6 +308,13 @@ fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
     cmi::project(state.session.lock().unwrap().events())
 }
 
+/// The LMS-accumulated `total_time` for the current attempt (SES-05), or `None`
+/// if no `session_time` was reported (or it isn't a fixed-length duration).
+#[tauri::command]
+fn get_total_time(state: tauri::State<'_, AppState>) -> Option<cmi::TotalTime> {
+    cmi::total_time(state.session.lock().unwrap().events())
+}
+
 /// Resume state to seed the next launch if the last attempt suspended (SES-05),
 /// or `None` for a fresh attempt.
 #[tauri::command]
@@ -403,6 +410,7 @@ pub fn run() {
             get_session_events_since,
             get_session_findings,
             get_cmi_model,
+            get_total_time,
             get_resume_state
         ])
         .build(tauri::generate_context!())

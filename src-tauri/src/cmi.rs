@@ -108,6 +108,175 @@ pub fn resume_state(events: &[SessionEvent]) -> Option<ResumeState> {
     })
 }
 
+/// The LMS-accumulated `total_time` for the current attempt (SES-05).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TotalTime {
+    /// The element this is (`cmi.core.total_time` for 1.2, `cmi.total_time` for 2004).
+    pub element: String,
+    /// Accumulated time, formatted in the version's duration format.
+    pub value: String,
+    /// How many sessions contributed a `session_time`.
+    pub sessions: usize,
+}
+
+/// Accumulated `total_time` across the current attempt's sessions: the sum of
+/// each session's last reported `session_time`. scorm-again exposes no running
+/// total (it accumulates only at termination), so Conformica derives it from the
+/// captured writes — scoped to the current attempt, so a reset starts it over.
+/// Returns `None` when no `session_time` was written, or when a value isn't a
+/// fixed-length duration we can sum without lying (ISO-8601 years/months have no
+/// fixed second count — we report no total rather than a fabricated one).
+pub fn total_time(events: &[SessionEvent]) -> Option<TotalTime> {
+    let events = current_attempt(events);
+    let mut is_2004: Option<bool> = None;
+    // Last session_time value per session (a session may write it repeatedly; the
+    // final value before it ends is that session's time). BTreeMap keeps it stable.
+    let mut by_session: BTreeMap<u64, String> = BTreeMap::new();
+    for event in events {
+        if !is_set(&event.function) || event.error_code.as_deref().unwrap_or("0") != "0" {
+            continue;
+        }
+        let Some(element) = event.args.first() else {
+            continue;
+        };
+        let v2004 = match element.as_str() {
+            "cmi.core.session_time" => false,
+            "cmi.session_time" => true,
+            _ => continue,
+        };
+        is_2004 = Some(v2004);
+        by_session.insert(
+            event.session_id,
+            event.args.get(1).cloned().unwrap_or_default(),
+        );
+    }
+    let is_2004 = is_2004?;
+    let mut total = 0.0_f64;
+    for value in by_session.values() {
+        total += parse_duration_seconds(value, is_2004)?;
+    }
+    Some(TotalTime {
+        element: if is_2004 {
+            "cmi.total_time"
+        } else {
+            "cmi.core.total_time"
+        }
+        .to_string(),
+        value: format_duration(total, is_2004),
+        sessions: by_session.len(),
+    })
+}
+
+/// Parse a SCORM duration to seconds. `None` if it isn't a fixed-length duration.
+fn parse_duration_seconds(value: &str, is_2004: bool) -> Option<f64> {
+    if is_2004 {
+        parse_iso8601_seconds(value)
+    } else {
+        parse_hms_seconds(value)
+    }
+}
+
+/// 1.2 CMITimespan `HH…:MM:SS[.SS]` → seconds. Strict on shape (three numeric,
+/// colon-separated fields); lenient on ranges, matching scorm-again.
+fn parse_hms_seconds(value: &str) -> Option<f64> {
+    let parts: Vec<&str> = value.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: f64 = parts[0].parse().ok()?;
+    let m: f64 = parts[1].parse().ok()?;
+    let s: f64 = parts[2].parse().ok()?;
+    if h < 0.0 || m < 0.0 || s < 0.0 {
+        return None;
+    }
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+/// 2004 ISO-8601 duration `P[nD]T[nH][nM][nS]` → seconds. `None` for year/month
+/// components (`Y`, or `M` before `T`) — they have no fixed second count.
+fn parse_iso8601_seconds(value: &str) -> Option<f64> {
+    let rest = value.strip_prefix('P')?;
+    let (date_part, time_part) = rest.split_once('T').unwrap_or((rest, ""));
+    let mut seconds = 0.0_f64;
+    // Date part: only days are summable; years/months are not.
+    accumulate_components(date_part, &mut seconds, |unit| match unit {
+        'D' => Some(86400.0),
+        _ => None,
+    })?;
+    // Time part: hours, minutes, seconds.
+    accumulate_components(time_part, &mut seconds, |unit| match unit {
+        'H' => Some(3600.0),
+        'M' => Some(60.0),
+        'S' => Some(1.0),
+        _ => None,
+    })?;
+    Some(seconds)
+}
+
+/// Walk `number+unit` pairs, adding `number * scale(unit)` to `seconds`. `None`
+/// on a malformed number, an unhandled/year/month unit, or a trailing number
+/// without a unit.
+fn accumulate_components(
+    part: &str,
+    seconds: &mut f64,
+    scale: impl Fn(char) -> Option<f64>,
+) -> Option<()> {
+    let mut num = String::new();
+    for ch in part.chars() {
+        if ch.is_ascii_digit() || ch == '.' {
+            num.push(ch);
+        } else {
+            let n: f64 = num.parse().ok()?;
+            num.clear();
+            *seconds += n * scale(ch)?;
+        }
+    }
+    num.is_empty().then_some(())
+}
+
+/// Format accumulated seconds in the version's duration format. Rounded to
+/// centiseconds (the 1.2 `.SS` precision; realistic 2004 session times match).
+fn format_duration(total: f64, is_2004: bool) -> String {
+    let cs = (total.max(0.0) * 100.0).round() as u64;
+    let (h, m, s_cs) = (cs / 360_000, (cs / 6_000) % 60, cs % 6_000);
+    if is_2004 {
+        if cs == 0 {
+            return "PT0S".to_string();
+        }
+        let mut out = String::from("PT");
+        if h > 0 {
+            out.push_str(&format!("{h}H"));
+        }
+        if m > 0 {
+            out.push_str(&format!("{m}M"));
+        }
+        if s_cs > 0 {
+            out.push_str(&format!("{}S", fmt_centiseconds(s_cs, false)));
+        }
+        out
+    } else {
+        format!("{h:02}:{m:02}:{}", fmt_centiseconds(s_cs, true))
+    }
+}
+
+/// Render centiseconds (0..6000) as `SS[.SS]`; `pad` zero-pads the whole part to
+/// two digits (1.2). Trailing-zero fraction is dropped.
+fn fmt_centiseconds(s_cs: u64, pad: bool) -> String {
+    let (whole, frac) = (s_cs / 100, s_cs % 100);
+    let whole = if pad {
+        format!("{whole:02}")
+    } else {
+        whole.to_string()
+    };
+    if frac == 0 {
+        whole
+    } else if frac % 10 == 0 {
+        format!("{whole}.{}", frac / 10)
+    } else {
+        format!("{whole}.{frac:02}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +411,101 @@ mod tests {
             set("cmi.exit", "suspend", "0"),
         ]);
         assert_eq!(resume_state(store.events()).unwrap().suspend_data, "new");
+    }
+
+    fn store_with(sessions: &[Vec<ScormCall>]) -> SessionStore {
+        let mut store = SessionStore::default();
+        for calls in sessions {
+            store.start_session();
+            store.record_scorm(calls.clone());
+        }
+        store
+    }
+
+    #[test]
+    fn total_time_sums_session_times_across_12_sessions() {
+        let store = store_with(&[
+            vec![set("cmi.core.session_time", "00:10:00", "0")],
+            vec![set("cmi.core.session_time", "00:05:30", "0")],
+        ]);
+        let t = total_time(store.events()).unwrap();
+        assert_eq!(t.element, "cmi.core.total_time");
+        assert_eq!(t.value, "00:15:30");
+        assert_eq!(t.sessions, 2);
+    }
+
+    #[test]
+    fn total_time_handles_12_fractional_seconds() {
+        let store = store_with(&[vec![set("cmi.core.session_time", "01:30:45.5", "0")]]);
+        assert_eq!(total_time(store.events()).unwrap().value, "01:30:45.5");
+    }
+
+    #[test]
+    fn total_time_uses_the_last_session_time_per_session() {
+        // A session may write session_time repeatedly; the final value is its time.
+        let store = store_with(&[vec![
+            set("cmi.core.session_time", "00:01:00", "0"),
+            set("cmi.core.session_time", "00:10:00", "0"),
+        ]]);
+        let t = total_time(store.events()).unwrap();
+        assert_eq!(t.value, "00:10:00");
+        assert_eq!(t.sessions, 1);
+    }
+
+    #[test]
+    fn total_time_sums_2004_iso8601_with_days() {
+        let store = store_with(&[
+            vec![set("cmi.session_time", "PT1H30M", "0")],
+            vec![set("cmi.session_time", "P1DT2H", "0")], // 26h
+        ]);
+        let t = total_time(store.events()).unwrap();
+        assert_eq!(t.element, "cmi.total_time");
+        assert_eq!(t.value, "PT27H30M"); // 1h30m + 26h
+    }
+
+    #[test]
+    fn total_time_formats_2004_seconds_and_zero() {
+        let one = store_with(&[vec![set("cmi.session_time", "PT45.5S", "0")]]);
+        assert_eq!(total_time(one.events()).unwrap().value, "PT45.5S");
+        let zero = store_with(&[vec![set("cmi.session_time", "PT0S", "0")]]);
+        assert_eq!(total_time(zero.events()).unwrap().value, "PT0S");
+    }
+
+    #[test]
+    fn total_time_is_none_without_session_time() {
+        let store = store_with(&[vec![set("cmi.core.lesson_status", "completed", "0")]]);
+        assert!(total_time(store.events()).is_none());
+    }
+
+    #[test]
+    fn total_time_refuses_non_fixed_durations_rather_than_lie() {
+        // ISO-8601 years have no fixed second count; report no total, not a wrong one.
+        let store = store_with(&[
+            vec![set("cmi.session_time", "PT10M", "0")],
+            vec![set("cmi.session_time", "P1Y", "0")],
+        ]);
+        assert!(total_time(store.events()).is_none());
+    }
+
+    #[test]
+    fn total_time_ignores_rejected_session_time_writes() {
+        // A rejected write (bad format) isn't data; only accepted ones count.
+        let store = store_with(&[vec![
+            set("cmi.core.session_time", "10:00", "405"), // rejected
+            set("cmi.core.session_time", "00:10:00", "0"), // accepted
+        ]]);
+        assert_eq!(total_time(store.events()).unwrap().value, "00:10:00");
+    }
+
+    #[test]
+    fn total_time_resets_with_the_attempt() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![set("cmi.core.session_time", "00:10:00", "0")]);
+        store.record_reset();
+        assert!(total_time(store.events()).is_none()); // fresh attempt, nothing yet
+        store.start_session();
+        store.record_scorm(vec![set("cmi.core.session_time", "00:03:00", "0")]);
+        assert_eq!(total_time(store.events()).unwrap().value, "00:03:00");
     }
 }

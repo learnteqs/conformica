@@ -240,6 +240,19 @@ body {
   color: var(--muted);
 }
 
+/* LMS-derived total_time (not a captured write) — set apart from the model. */
+.cmi__total {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  padding: 0.12rem 0.25rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.8rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border-left: 2px solid var(--border);
+  font-style: italic;
+}
+
 .tree {
   display: flex;
   flex-direction: column;

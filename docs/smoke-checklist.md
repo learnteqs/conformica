@@ -133,9 +133,13 @@ Load `selftest-suspend-resume.zip`. First launch (auto): all green —
 
 - The second attempt is all green — `entry → resume`, `suspend_data restored →
   'conformica-page-2'`. The resume handshake delivered the saved data.
-- Now click **Reset**: the **Data model empties** and a `(reset)` marker appears
-  in the call log (the stage clears — reset doesn't auto-rerun). Then click
-  **Relaunch**: the fresh attempt reads `entry → ab-initio` again.
+- The **Data model** shows `cmi.core.total_time = 00:08:00` with a `2×` badge —
+  the LMS-accumulated total (`00:05:00` from attempt 1 + `00:03:00` from attempt
+  2), which scorm-again itself never surfaces (SES-05).
+- Now click **Reset**: the **Data model empties** (total_time included) and a
+  `(reset)` marker appears in the call log (the stage clears — reset doesn't
+  auto-rerun). Then click **Relaunch**: the fresh attempt reads `entry →
+  ab-initio` again.
 
 FAIL = `entry → ab-initio` on the *second* launch (resume seed not applied), or
 the restored `suspend_data` is wrong/empty → the resume handshake is broken.
@@ -170,7 +174,7 @@ version are shown, zero error findings.
 
 ## Not yet covered
 
-- **`session_time` → `total_time` accumulation** (SES-05) — the running total
-  across an attempt's sessions. Deferred to a focused follow-up: it needs exact
-  1.2 (`HHHH:MM:SS.SS`) and 2004 (ISO-8601) duration arithmetic, and a lying total
-  is worse than none, so it warrants its own probe + tests.
+The SCORM runtime behaviors now all have on-device coverage (total_time landed
+with B7). The remaining Sprint-5 work is visual UI-03 polish — change-flash on
+data-model updates, read-only/permission display, resizable panes — checked by
+eye rather than by a self-test SCO.

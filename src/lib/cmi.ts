@@ -16,3 +16,10 @@ export interface ResumeState {
   entry: string;
   suspend_data: string;
 }
+
+/** Mirrors the Rust `cmi::TotalTime` returned by get_total_time (SES-05). */
+export interface TotalTime {
+  element: string;
+  value: string;
+  sessions: number;
+}

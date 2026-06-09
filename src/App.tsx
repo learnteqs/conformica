@@ -10,7 +10,7 @@ import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import type { CapturedCall } from "./lib/capture";
-import type { CmiElement, ResumeState } from "./lib/cmi";
+import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import "./App.css";
 
 interface ManifestResult {
@@ -39,6 +39,7 @@ function App() {
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
   const [cmiModel, setCmiModel] = useState<CmiElement[]>([]);
+  const [totalTime, setTotalTime] = useState<TotalTime | null>(null);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -109,6 +110,7 @@ function App() {
     const refreshDerived = () => {
       void invoke<Finding[]>("get_session_findings").then(setSessionFindings).catch(() => {});
       void invoke<CmiElement[]>("get_cmi_model").then(setCmiModel).catch(() => {});
+      void invoke<TotalTime | null>("get_total_time").then(setTotalTime).catch(() => {});
     };
     // Reconstruct after a reload, then stream live — merged by seq so the
     // snapshot and the stream can't drop or double-render entries.
@@ -174,6 +176,7 @@ function App() {
     setEvents([]);
     setSessionFindings([]);
     setCmiModel([]);
+    setTotalTime(null);
     // Drop any pending resume seeds too — they're per-package and must not carry
     // one package's suspend_data into the next.
     resumeSeedsRef.current.clear();
@@ -436,6 +439,16 @@ function App() {
           <h2 className="pane__title">
             Data model{cmiModel.length ? ` — ${cmiModel.length}` : ""}
           </h2>
+          {totalTime && (
+            <div
+              className="cmi__total"
+              title={`LMS-accumulated across ${totalTime.sessions} session(s)`}
+            >
+              <span className="cmi__path">{totalTime.element}</span>
+              <span className="cmi__val">{totalTime.value}</span>
+              <span className="cmi__hist">{totalTime.sessions}×</span>
+            </div>
+          )}
           <ul className="cmi">
             {cmiModel.map((el) => (
               <li key={el.element} className="cmi__el">

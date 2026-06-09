@@ -52,13 +52,17 @@
           line("entry → resume", true);
           var data = API.LMSGetValue("cmi.suspend_data");
           line("suspend_data restored → '" + data + "'", data === SAVED);
+          var st2 = API.LMSSetValue("cmi.core.session_time", "00:03:00");
+          line("set session_time=00:03:00 → " + st2, st2 === "true");
           API.LMSSetValue("cmi.core.exit", ""); // normal exit this time
           API.LMSFinish("");
         } else {
-          // First launch — save state and suspend.
+          // First launch — save state, log a session time, and suspend.
           line("entry → '" + entry + "' (fresh)", entry === "ab-initio");
           var setData = API.LMSSetValue("cmi.suspend_data", SAVED);
           line("save suspend_data → " + setData, setData === "true");
+          var st1 = API.LMSSetValue("cmi.core.session_time", "00:05:00");
+          line("set session_time=00:05:00 → " + st1, st1 === "true");
           var setExit = API.LMSSetValue("cmi.core.exit", "suspend");
           line("set exit=suspend → " + setExit, setExit === "true");
           API.LMSFinish("");
