@@ -18,6 +18,8 @@ mod server;
 mod session;
 
 #[cfg(test)]
+mod replay;
+#[cfg(test)]
 mod testsupport;
 
 use std::path::{Path, PathBuf};
@@ -422,8 +424,7 @@ pub fn run() {
     // registry as JSON and exits, without standing up the window — the enumerable
     // view of the catalog for tooling and review.
     if std::env::args().any(|a| a == "--list-rules") {
-        let json =
-            serde_json::to_string_pretty(rules::rules()).expect("rule registry serializes");
+        let json = serde_json::to_string_pretty(rules::rules()).expect("rule registry serializes");
         println!("{json}");
         return;
     }

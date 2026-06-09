@@ -1,0 +1,15 @@
+{
+  "version": "12",
+  "mastery_score": 80.0,
+  "steps": [
+    {
+      "session": [
+        { "function": "LMSInitialize", "args": [""], "return_value": "true", "error_code": "0", "timestamp_ms": 1000 },
+        { "function": "LMSSetValue", "args": ["cmi.core.score.raw", "85"], "return_value": "true", "error_code": "0", "timestamp_ms": 1100 },
+        { "function": "LMSSetValue", "args": ["cmi.core.lesson_status", "passed"], "return_value": "true", "error_code": "0", "timestamp_ms": 1200 },
+        { "function": "LMSCommit", "args": [""], "return_value": "true", "error_code": "0", "timestamp_ms": 1300 },
+        { "function": "LMSFinish", "args": [""], "return_value": "true", "error_code": "0", "timestamp_ms": 1400 }
+      ]
+    }
+  ]
+}
