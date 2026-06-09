@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica suspend/resume self-test (1.2)</title>
+    <style>
+      body {
+        font: 14px/1.6 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.ok {
+        color: #137333;
+      }
+      li.bad {
+        color: #c5221f;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica suspend/resume self-test (SCORM 1.2)</h1>
+    <p>The first launch (<code>entry=ab-initio</code>) saves
+      <code>suspend_data</code> and exits with <code>cmi.core.exit=suspend</code>.
+      Click <strong>Relaunch</strong>: the second launch must arrive as
+      <code>entry=resume</code> with the <code>suspend_data</code> restored. Every
+      line should be green.</p>
+    <ul id="log"></ul>
+    <script>
+      function findAPI(win) {
+        var n = 0;
+        while (win.API == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        li.className = ok ? "ok" : "bad";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+
+      var SAVED = "conformica-page-2";
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 1.2 API not found via the parent walk", false);
+      } else {
+        API.LMSInitialize("");
+        var entry = API.LMSGetValue("cmi.core.entry");
+        if (entry === "resume") {
+          // Second launch — the LMS resumed us; the saved state must be restored.
+          line("entry → resume", true);
+          var data = API.LMSGetValue("cmi.suspend_data");
+          line("suspend_data restored → '" + data + "'", data === SAVED);
+          var st2 = API.LMSSetValue("cmi.core.session_time", "00:03:00");
+          line("set session_time=00:03:00 → " + st2, st2 === "true");
+          API.LMSSetValue("cmi.core.exit", ""); // normal exit this time
+          API.LMSFinish("");
+        } else {
+          // First launch — save state, log a session time, and suspend.
+          line("entry → '" + entry + "' (fresh)", entry === "ab-initio");
+          var setData = API.LMSSetValue("cmi.suspend_data", SAVED);
+          line("save suspend_data → " + setData, setData === "true");
+          var st1 = API.LMSSetValue("cmi.core.session_time", "00:05:00");
+          line("set session_time=00:05:00 → " + st1, st1 === "true");
+          var setExit = API.LMSSetValue("cmi.core.exit", "suspend");
+          line("set exit=suspend → " + setExit, setExit === "true");
+          API.LMSFinish("");
+          line("suspended — click Relaunch to resume", true);
+        }
+      }
+    </script>
+  </body>
+</html>

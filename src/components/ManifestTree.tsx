@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Finding, Severity } from "../lib/findings";
+import type { LaunchTarget } from "../lib/launch";
 import {
   findingsForNode,
   nodeStatus,
@@ -18,7 +19,7 @@ type Selected =
 interface Props {
   manifest: Manifest;
   findings: Finding[];
-  onLaunch: (launchPath: string) => void;
+  onLaunch: (target: LaunchTarget) => void;
 }
 
 /**
@@ -88,7 +89,7 @@ function ItemList({
   findings: Finding[];
   selected: Selected | null;
   onSelect: (s: Selected) => void;
-  onLaunch: (launchPath: string) => void;
+  onLaunch: (target: LaunchTarget) => void;
 }) {
   if (items.length === 0) return null;
   return (
@@ -104,7 +105,16 @@ function ItemList({
               selected={selected?.kind === "item" && selected.node === item}
               depth={depth}
               onSelect={() => onSelect({ kind: "item", node: item })}
-              onLaunch={url ? () => onLaunch(url) : undefined}
+              onLaunch={
+                url
+                  ? () =>
+                      onLaunch({
+                        url,
+                        mastery_score: item.mastery_score,
+                        data_from_lms: item.data_from_lms,
+                      })
+                  : undefined
+              }
             />
             <ItemList
               items={item.items}
@@ -164,7 +174,7 @@ function NodeDetail({
 }: {
   selected: Selected;
   findings: Finding[];
-  onLaunch: (launchPath: string) => void;
+  onLaunch: (target: LaunchTarget) => void;
 }) {
   const own = findingsForNode(findings, selected.node.identifier);
   return (
@@ -195,14 +205,30 @@ function NodeDetail({
   );
 }
 
-function ItemDetail({ item, onLaunch }: { item: Item; onLaunch: (launchPath: string) => void }) {
+function ItemDetail({
+  item,
+  onLaunch,
+}: {
+  item: Item;
+  onLaunch: (target: LaunchTarget) => void;
+}) {
   const url = item.launch_url;
   return (
     <>
       <dt>Launch</dt>
       <dd>
         {url ? (
-          <button className="tree__launch-text" type="button" onClick={() => onLaunch(url)}>
+          <button
+            className="tree__launch-text"
+            type="button"
+            onClick={() =>
+              onLaunch({
+                url,
+                mastery_score: item.mastery_score,
+                data_from_lms: item.data_from_lms,
+              })
+            }
+          >
             ▶ {url}
           </button>
         ) : (

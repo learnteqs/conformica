@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica invalid-state self-test (1.2)</title>
+    <style>
+      body {
+        font: 14px/1.6 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.ok {
+        color: #137333;
+      }
+      li.bad {
+        color: #c5221f;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica invalid-state self-test (SCORM 1.2)</h1>
+    <p>Deliberately calls <code>LMSGetValue</code> <em>before</em>
+      <code>LMSInitialize</code>. The LMS must reject it (empty string + error
+      301), and Conformica must raise one <code>RT-CALL-BEFORE-INIT</code>
+      finding for the premature call. Every line below should be green; check the
+      <strong>Findings</strong> pane for the single expected finding.</p>
+    <ul id="log"></ul>
+    <script>
+      function findAPI(win) {
+        var n = 0;
+        while (win.API == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        li.className = ok ? "ok" : "bad";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 1.2 API not found via the parent walk", false);
+      } else {
+        // Invalid: read before Initialize. The spec-correct LMS answer is an
+        // empty string with error 301 (not initialized).
+        var early = API.LMSGetValue("cmi.core.lesson_status");
+        line("LMSGetValue before init → '" + early + "' (expect empty)", early === "");
+        var code = API.LMSGetLastError();
+        line("LMSGetLastError → " + code + " (expect 301, not initialized)", code === "301");
+        // Then run a well-formed session, so only the one premature call is flagged.
+        var init = API.LMSInitialize("");
+        line("LMSInitialize → " + init, init === "true");
+        var finish = API.LMSFinish("");
+        line("LMSFinish → " + finish, finish === "true");
+      }
+    </script>
+  </body>
+</html>

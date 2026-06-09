@@ -126,6 +126,9 @@ fn full(bytes: Vec<u8>, mime: &str) -> Response<Vec<u8>> {
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
         .header(header::CONTENT_LENGTH, len)
+        // Package content is session-specific; never let the webview serve a
+        // stale copy after a new package loads at the same path.
+        .header(header::CACHE_CONTROL, "no-store")
         .body(bytes)
         .unwrap()
 }
@@ -143,6 +146,7 @@ fn partial(slice: Vec<u8>, start: u64, end: u64, total: u64, mime: &str) -> Resp
             format!("bytes {start}-{end}/{total}"),
         )
         .header(header::CONTENT_LENGTH, len)
+        .header(header::CACHE_CONTROL, "no-store")
         .body(slice)
         .unwrap()
 }

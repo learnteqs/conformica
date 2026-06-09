@@ -112,13 +112,13 @@
 **Goal:** the embedded LMS side is spec-correct enough to test content against truth.
 **FRs:** S12-03, S12-05, S20-03, S20-05, SES-05, LCH-04, LCH-05, UI-03.
 
-- [ ] SCORM 1.2 CMI model complete: mandatory groups (`cmi.core.*`, `suspend_data` SPM 4096, `launch_data`) + optional groups; read/write/type/vocabulary enforcement — error-code matrix tests (402/403/404/405) (S12-03).
-- [ ] SCORM 2004 model complete: `score.scaled` range, ISO-8601 durations, `suspend_data` SPM 64,000, typed interactions, objectives, `adl.nav.request_valid.*` reads (S20-03; 2004 error-code matrix incl. 351/391 diagnostics).
-- [ ] Initialization from manifest + configured learner: 1.2 — `<adlcp:masteryscore>` → `cmi.student_data.mastery_score`, `<adlcp:datafromlms>` → `cmi.launch_data`; 2004 — `adlcp:dataFromLMS` → `cmi.launch_data`, `imsss:minNormalizedMeasure` and `completionThreshold` honored; identity → student/learner id+name, editable between sessions only (S12-05, S20-05, LCH-05).
-- [ ] `session_time` → `total_time` accumulation; suspend/resume (`entry="resume"`, restored `suspend_data`) and reset-to-fresh-attempt, reset logged as event (SES-05).
-- [ ] Lifecycle controls: terminate, force-kill → abnormal-termination session + never-terminated finding, relaunch (LCH-04).
-- [ ] CMI data browser: live values, per-element write history, permission display, change flash (UI-03).
-- [ ] **LMS-side self-test SCOs (1.2 + 2004)** probing defaults, error strings, and the full read/write matrix — must pass 100% (the FSD fidelity acceptance; these fixtures are the project's anti-lying keystone).
+- [x] SCORM 1.2 CMI model complete: mandatory groups (`cmi.core.*`, `suspend_data` SPM 4096, `launch_data`) + optional groups; read/write/type/vocabulary enforcement — error-code matrix tests (402/403/404/405) (S12-03).
+- [x] SCORM 2004 model complete: `score.scaled` range, ISO-8601 durations, `suspend_data` SPM 64,000, typed interactions, objectives, `adl.nav.request_valid.*` reads (S20-03; 2004 error-code matrix incl. 351/391 diagnostics). _(`adl.nav.request_valid.*` reads deferred to the sequencing phase — see `decisions.md` 2026-06-09.)_
+- [x] Initialization from manifest + configured learner: 1.2 — `<adlcp:masteryscore>` → `cmi.student_data.mastery_score`, `<adlcp:datafromlms>` → `cmi.launch_data`; 2004 — `adlcp:dataFromLMS` → `cmi.launch_data`, `imsss:minNormalizedMeasure` and `completionThreshold` honored; identity → student/learner id+name, editable between sessions only (S12-05, S20-05, LCH-05). _(`minNormalizedMeasure`/`completionThreshold` deferred to the sequencing phase — see `decisions.md` 2026-06-09.)_
+- [x] `session_time` → `total_time` accumulation; suspend/resume (`entry="resume"`, restored `suspend_data`) and reset-to-fresh-attempt, reset logged as event (SES-05).
+- [x] Lifecycle controls: terminate, force-kill → abnormal-termination session + never-terminated finding, relaunch (LCH-04).
+- [x] CMI data browser: live values, per-element write history, permission display, change flash (UI-03).
+- [x] **LMS-side self-test SCOs (1.2 + 2004)** probing defaults, error strings, and the full read/write matrix — must pass 100% (the FSD fidelity acceptance; these fixtures are the project's anti-lying keystone).
 
 **Exit:** both self-test SCOs 100%; suspend/resume/reset fixture green; **human checkpoint #2** — CMI browser walkthrough with a real authoring-tool package.
 

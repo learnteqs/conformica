@@ -26,6 +26,19 @@
       const params = new URLSearchParams(location.search);
       const sco = params.get("sco") || "";
       const version = params.get("version") || "12";
+      // Manifest- and learner-derived CMI seed values (S12-05 / S20-05 / LCH-05).
+      const learnerId = params.get("learnerId") || "";
+      const learnerName = params.get("learnerName") || "";
+      const launchData = params.get("launchData");
+      const masteryScore = params.get("masteryScore");
+      // Attempt mode (SES-05/LCH-04): "ab-initio" for a fresh attempt, "resume"
+      // after a suspend. entry is tiny so it rides the URL; suspend_data can be up
+      // to the 64000-char SPM, so on a resume the inspector sends it by postMessage
+      // (below) instead — it can't truncate the way a URL might.
+      const entry = params.get("entry") || "ab-initio";
+      // Per-launch token echoed in the resume request so the inspector returns
+      // THIS launch's suspend_data even if a rapid relaunch moved on.
+      const token = params.get("token") || "";
 
       const METHODS_12 = [
         "LMSInitialize", "LMSFinish", "LMSGetValue", "LMSSetValue",
@@ -65,18 +78,65 @@
         }
       }
 
+      // Seed the CMI before the SCO loads — set on the cmi object, not via
+      // SetValue (these elements are read-only to content), so the SCO reads the
+      // launch context the LMS established.
+      let api;
       if (version === "2004") {
-        const api = new Scorm2004API({ autocommit: false });
+        api = new Scorm2004API({ autocommit: false });
+        if (learnerId) api.cmi.learner_id = learnerId;
+        if (learnerName) api.cmi.learner_name = learnerName;
+        if (launchData != null) api.cmi.launch_data = launchData;
+        api.cmi.entry = entry;
         window.API_1484_11 = api;
         capture(api, METHODS_2004, "GetLastError");
       } else {
-        const api = new Scorm12API({ autocommit: false });
+        api = new Scorm12API({ autocommit: false });
+        if (learnerId) api.cmi.core.student_id = learnerId;
+        if (learnerName) api.cmi.core.student_name = learnerName;
+        if (launchData != null) api.cmi.launch_data = launchData;
+        if (masteryScore != null) api.cmi.student_data.mastery_score = masteryScore;
+        api.cmi.core.entry = entry;
         window.API = api;
         capture(api, METHODS_12, "LMSGetLastError");
       }
 
-      // The API must exist before the SCO loads and runs findAPI.
-      document.getElementById("sco").src = sco;
+      // The API must exist (and be fully seeded) before the SCO loads and runs
+      // findAPI/Initialize.
+      function loadSco() {
+        document.getElementById("sco").src = sco;
+      }
+      if (entry === "resume") {
+        // Ask the inspector for the prior attempt's suspend_data and seed it
+        // before the SCO initializes. Only the inspector (our parent) can answer;
+        // the not-yet-loaded SCO can't, and a SCO can't impersonate window.parent.
+        let seeded = false;
+        window.addEventListener("message", function onSeed(e) {
+          if (e.source !== parent) return;
+          const data = e.data && e.data.conformicaSuspendData;
+          if (typeof data !== "string") return;
+          seeded = true;
+          window.removeEventListener("message", onSeed);
+          api.cmi.suspend_data = data; // same element path in 1.2 and 2004
+          loadSco();
+        });
+        // Echo the launch token so the reply carries THIS launch's data.
+        parent.postMessage({ conformicaResumeReady: true, conformicaResumeToken: token }, "*");
+        // Never hang (Prime Directive 2): if the seed never arrives, surface a
+        // visible error rather than hanging — or loading the SCO with no restored
+        // state, which would be a silent, corrupt resume (Prime Directive 1).
+        setTimeout(function () {
+          if (seeded) return;
+          window.removeEventListener("message", onSeed);
+          document.body.innerHTML =
+            '<p style="font:14px/1.6 system-ui,sans-serif;padding:1rem;color:#c5221f">' +
+            "Conformica could not get the resume data from the inspector, so the " +
+            "SCO was not launched (launching it without the saved state would be a " +
+            "corrupt resume). This is a Conformica bug — please report it.</p>";
+        }, 5000);
+      } else {
+        loadSco();
+      }
     </script>
   </body>
 </html>

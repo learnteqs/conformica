@@ -5,6 +5,7 @@
 //! only jobs are to stand up the window, bind the embedded loopback server, and
 //! expose IPC commands.
 
+mod cmi;
 mod content;
 pub mod findings;
 pub mod ingest;
@@ -40,6 +41,11 @@ struct ServerState {
 #[derive(Default)]
 struct AppState {
     current: Mutex<Option<ingest::Workspace>>,
+    /// The open package's identity + ingestion findings, cached so the inspector
+    /// can restore the Package view after a webview reload — the extracted
+    /// workspace alone can't recover the original file name or hash. Mirrors
+    /// `current`: set together on a successful load.
+    current_package: Mutex<Option<LoadResult>>,
     /// The canonical session-event store — the spine every transport feeds and
     /// every view reads (FR-SES-01). Survives a webview reload.
     session: Mutex<session::SessionStore>,
@@ -61,8 +67,9 @@ async fn server_health(port: u16) -> bool {
 }
 
 /// What `load_package` returns to the inspector: package identity plus the
-/// ingestion findings.
-#[derive(Serialize)]
+/// ingestion findings. Cloned into `AppState::current_package` so a reload can
+/// restore the Package view.
+#[derive(Serialize, Clone)]
 struct LoadResult {
     name: String,
     sha256: String,
@@ -149,8 +156,25 @@ async fn load_package(
     // must not evict the previously-good package's workspace (FR-ING-02).
     if outcome.workspace.is_some() {
         *state.current.lock().unwrap() = outcome.workspace;
+        // Cache the identity/findings alongside the workspace so a webview reload
+        // can restore the Package view (see `current_package`).
+        *state.current_package.lock().unwrap() = Some(outcome.result.clone());
+        // A newly loaded package is a fresh conformance session: drop the prior
+        // package's captured calls (and the findings / CMI model derived from
+        // them) so they cannot bleed into the new package's verdict or panes
+        // (Prime Directive 1). Only on success, for the same reason as above.
+        state.session.lock().unwrap().reset();
     }
     Ok(outcome.result)
+}
+
+/// The currently-open package's identity + ingestion findings, if any. Lets the
+/// inspector restore the Package view after a webview reload: Rust owns the
+/// canonical state and keeps the workspace open across a reload, so the UI just
+/// re-fetches (the session log restores separately via `get_session_events`).
+#[tauri::command]
+fn current_package(state: tauri::State<'_, AppState>) -> Option<LoadResult> {
+    state.current_package.lock().unwrap().clone()
 }
 
 /// The parsed manifest tree plus its validation findings (FR-VAL-*).
@@ -158,8 +182,8 @@ async fn load_package(
 struct ManifestResult {
     manifest: Option<manifest::Manifest>,
     findings: Vec<Finding>,
-    /// Launch URL of the default launchable unit (FR-LCH-03), if any.
-    default_launch_url: Option<String>,
+    /// The default launchable unit + its CMI-init values (FR-LCH-03/S12-05), if any.
+    default_launch: Option<manifest::LaunchTarget>,
 }
 
 /// Parse and validate the currently-open package's `imsmanifest.xml`. Runs off
@@ -185,19 +209,19 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
             return ManifestResult {
                 manifest: None,
                 findings: vec![finding],
-                default_launch_url: None,
+                default_launch: None,
             };
         }
     };
     let (parsed, mut findings) = manifest::parse(&xml);
-    let default_launch_url = parsed.as_ref().and_then(manifest::default_launch);
+    let default_launch = parsed.as_ref().and_then(manifest::default_launch);
     if let Some(parsed_manifest) = &parsed {
         findings.extend(manifest::check_file_inventory(parsed_manifest, root));
     }
     ManifestResult {
         manifest: parsed,
         findings,
-        default_launch_url,
+        default_launch,
     }
 }
 
@@ -233,6 +257,28 @@ fn record_scorm_events(
         .map_err(|err| err.to_string())
 }
 
+/// Reset to a fresh attempt (SES-05): record a reset marker so the data-model,
+/// resume, and conformance projections scope to the new attempt (empty data
+/// model, `entry="ab-initio"`) while the full log is preserved for audit. The
+/// marker streams to the UI; the inspector then relaunches the unit ab-initio.
+#[tauri::command]
+fn reset_session(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let marker = state.session.lock().unwrap().record_reset();
+    app.emit("session:events", [marker])
+        .map_err(|err| err.to_string())
+}
+
+/// Force-kill the current session (LCH-04): record an abnormal-termination marker
+/// so a session that never called `Terminate`/`LMSFinish` is flagged immediately
+/// (never a synthetic `Terminate`, which would read as a clean close). The
+/// inspector tears down the stage; the kill streams to the UI.
+#[tauri::command]
+fn force_kill(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let marker = state.session.lock().unwrap().record_force_kill();
+    app.emit("session:events", [marker])
+        .map_err(|err| err.to_string())
+}
+
 /// The full ordered event log — fetched on first load and after a webview reload.
 #[tauri::command]
 fn get_session_events(state: tauri::State<'_, AppState>) -> Vec<session::SessionEvent> {
@@ -254,6 +300,26 @@ fn get_session_events_since(
 #[tauri::command]
 fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
     runtime::check_session(state.session.lock().unwrap().events())
+}
+
+/// The CMI data-model tree projected from the captured calls (FR-UI-03).
+#[tauri::command]
+fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
+    cmi::project(state.session.lock().unwrap().events())
+}
+
+/// The LMS-accumulated `total_time` for the current attempt (SES-05), or `None`
+/// if no `session_time` was reported (or it isn't a fixed-length duration).
+#[tauri::command]
+fn get_total_time(state: tauri::State<'_, AppState>) -> Option<cmi::TotalTime> {
+    cmi::total_time(state.session.lock().unwrap().events())
+}
+
+/// Resume state to seed the next launch if the last attempt suspended (SES-05),
+/// or `None` for a fresh attempt.
+#[tauri::command]
+fn get_resume_state(state: tauri::State<'_, AppState>) -> Option<cmi::ResumeState> {
+    cmi::resume_state(state.session.lock().unwrap().events())
 }
 
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
@@ -333,13 +399,19 @@ pub fn run() {
             server_port,
             server_health,
             load_package,
+            current_package,
             get_manifest,
             content_origin,
             start_scorm_session,
             record_scorm_events,
+            reset_session,
+            force_kill,
             get_session_events,
             get_session_events_since,
-            get_session_findings
+            get_session_findings,
+            get_cmi_model,
+            get_total_time,
+            get_resume_state
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

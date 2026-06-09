@@ -160,6 +160,128 @@ body {
   flex-shrink: 0;
 }
 
+/* Lifecycle markers (reset / force-kill) in the call log — a boundary row. */
+.call--marker {
+  color: var(--warn);
+  font-style: italic;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+}
+
+.call--force-kill {
+  color: #e5534b;
+}
+
+/* Session lifecycle controls (LCH-04). */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.controls__btn {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.controls__btn:hover:not(:disabled) {
+  border-color: #5a6680;
+}
+
+.controls__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.controls__btn--danger {
+  color: #e5534b;
+  border-color: #5a3a3a;
+}
+
+.cmi {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  font-size: 0.8rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cmi__el {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  padding: 0.12rem 0.25rem;
+}
+
+.cmi__path {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cmi__val {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Change-flash (FR-UI-03): a fresh value span (re-keyed on each write) fades a
+     highlight to transparent, so an updated element briefly lights up. */
+  animation: cmi-flash 0.7s ease-out;
+  border-radius: 3px;
+}
+
+@keyframes cmi-flash {
+  from {
+    background: rgba(120, 160, 255, 0.45);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+/* Per-element content permission (FR-UI-03): rw / wo (and ro for total_time). */
+.cmi__perm {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  padding: 0 0.3rem;
+  border-radius: 3px;
+  background: #2a2f3a;
+  color: #aebbd6;
+}
+
+.cmi__perm--wo {
+  background: #3a341f;
+  color: #d4c06f;
+}
+
+.cmi__hist {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+/* LMS-derived total_time (not a captured write) — set apart from the model. */
+.cmi__total {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  padding: 0.12rem 0.25rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.8rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border-left: 2px solid var(--border);
+  font-style: italic;
+}
+
 .tree {
   display: flex;
   flex-direction: column;

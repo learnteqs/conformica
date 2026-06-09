@@ -16,7 +16,9 @@ Conformica's LMS-side runtime, kept out of the package's reach.
   in lockstep with the npm dependency used by the tests/types:
 
   ```
-  cp node_modules/scorm-again/dist/esm/scorm-again.min.js src-tauri/runtime/scorm-again.min.js
+  npm run vendor:scorm-again
   ```
 
+  (This copies the ESM bundle and strips its trailing `//# sourceMappingURL`
+  comment, since the `.map` isn't served — devtools would otherwise 404 on it.)
   Current version: see `scorm-again` in `package.json` (MIT-licensed).

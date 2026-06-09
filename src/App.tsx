@@ -5,17 +5,18 @@ import { ask, open } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { describeFindings, type Finding, type LoadResult } from "./lib/findings";
-import { hostUrl } from "./lib/launch";
+import { DEFAULT_LEARNER, hostUrl, type LaunchTarget } from "./lib/launch";
 import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import type { CapturedCall } from "./lib/capture";
+import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import "./App.css";
 
 interface ManifestResult {
   manifest: Manifest | null;
   findings: Finding[];
-  default_launch_url: string | null;
+  default_launch: LaunchTarget | null;
 }
 
 function App() {
@@ -27,13 +28,27 @@ function App() {
   const [manifestFindings, setManifestFindings] = useState<Finding[]>([]);
   const [manifestSummary, setManifestSummary] = useState<string | null>(null);
   const [contentOrigin, setContentOrigin] = useState<string | null>(null);
-  const [stageLaunchPath, setStageLaunchPath] = useState<string | null>(null);
+  const [stageTarget, setStageTarget] = useState<LaunchTarget | null>(null);
+  // The attempt mode seeded into the next launch (SES-05): "ab-initio" or
+  // "resume". lastLaunch is the unit to re-run for relaunch/reset after the
+  // stage is torn down (terminate/force-kill clear stageTarget but not this).
+  const [stageEntry, setStageEntry] = useState<string>("ab-initio");
+  const [stageToken, setStageToken] = useState<string>("");
+  const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
+  const [cmiModel, setCmiModel] = useState<CmiElement[]>([]);
+  const [totalTime, setTotalTime] = useState<TotalTime | null>(null);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
+  // Per-launch resume seeds (suspend_data, up to the 64000-char SPM — too large
+  // for the URL), keyed by a launch token the wrapper echoes in the handshake.
+  // Keyed rather than a single ref so a rapid relaunch can't hand one wrapper
+  // another launch's data; consumed (deleted) when the wrapper claims it.
+  const resumeSeedsRef = useRef<Map<string, string>>(new Map());
+  const launchTokenRef = useRef(0);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -73,29 +88,63 @@ function App() {
       .catch(() => {});
   }, []);
 
+  // After a webview reload, Rust still holds the open workspace — restore the
+  // Package view (identity + manifest) so the inspector isn't half-empty (the
+  // session log restores in the effect below). We deliberately do NOT relaunch
+  // the SCO: re-running it would record a duplicate session over the one being
+  // reconstructed. Stable setters / hoisted applyManifest; runs once on mount.
+  useEffect(() => {
+    void invoke<LoadResult | null>("current_package")
+      .then((result) => {
+        if (!result) return;
+        setPkg(result);
+        if (result.label?.startsWith("SCORM")) void applyManifest(false).catch(() => {});
+      })
+      .catch(() => {});
+    // applyManifest reads only stable setters/refs; this restores once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // The capture spine: reconstruct the log after a reload, stream new events
   // live, and relay the wrapper's captured calls (validated by origin) into the
   // canonical Rust store, which re-emits them on "session:events".
   useEffect(() => {
-    const refreshFindings = () => {
+    const refreshDerived = () => {
       void invoke<Finding[]>("get_session_findings").then(setSessionFindings).catch(() => {});
+      void invoke<CmiElement[]>("get_cmi_model").then(setCmiModel).catch(() => {});
+      void invoke<TotalTime | null>("get_total_time").then(setTotalTime).catch(() => {});
     };
     // Reconstruct after a reload, then stream live — merged by seq so the
     // snapshot and the stream can't drop or double-render entries.
     void invoke<SessionEvent[]>("get_session_events")
       .then((evs) => setEvents((prev) => mergeEventsBySeq(prev, evs)))
       .catch(() => {});
-    refreshFindings();
+    refreshDerived();
     const unlisten = listen<SessionEvent[]>("session:events", (event) => {
       setEvents((prev) => mergeEventsBySeq(prev, event.payload));
-      refreshFindings();
+      refreshDerived();
     });
     const onMessage = (event: MessageEvent) => {
       // Accept only the wrapper frame (the stage iframe), not the nested SCO —
       // both share the content origin, so the origin check alone is forgeable.
       if (event.source !== stageIframeRef.current?.contentWindow) return;
       if (event.origin !== contentOriginRef.current) return;
-      const data = event.data as { conformicaScorm?: CapturedCall[] };
+      const data = event.data as {
+        conformicaScorm?: CapturedCall[];
+        conformicaResumeReady?: boolean;
+        conformicaResumeToken?: string;
+      };
+      // Resume handshake (SES-05): the wrapper asks for the prior attempt's
+      // suspend_data, echoing its launch token; reply with that launch's seed so
+      // it seeds the CMI before the SCO loads. Keyed by token so a rapid relaunch
+      // can't deliver the wrong attempt's data.
+      if (data?.conformicaResumeReady) {
+        const token = typeof data.conformicaResumeToken === "string" ? data.conformicaResumeToken : "";
+        const suspendData = resumeSeedsRef.current.get(token) ?? "";
+        resumeSeedsRef.current.delete(token);
+        (event.source as Window).postMessage({ conformicaSuspendData: suspendData }, event.origin);
+        return;
+      }
       if (Array.isArray(data?.conformicaScorm)) {
         void invoke("record_scorm_events", { calls: data.conformicaScorm }).catch(() => {});
       }
@@ -120,24 +169,27 @@ function App() {
     setError(null);
     setManifestFindings([]);
     setManifestSummary(null);
-    setStageLaunchPath(null);
+    setStageTarget(null);
     setManifest(null);
+    // Drop the prior package's captured calls and derived views so they don't
+    // linger until the new SCO streams its first event. The canonical Rust store
+    // is reset in load_package; this keeps the UI in lockstep (and avoids a
+    // seq-space collision in the merge-by-seq reconciliation).
+    setEvents([]);
+    setSessionFindings([]);
+    setCmiModel([]);
+    setTotalTime(null);
+    // Drop any pending resume seeds too — they're per-package and must not carry
+    // one package's suspend_data into the next.
+    resumeSeedsRef.current.clear();
     try {
       const result = await invoke<LoadResult>("load_package", { path });
       setPkg(result);
       // For SCORM packages, parse + validate the manifest (FR-VAL-*).
       if (result.label?.startsWith("SCORM")) {
         try {
-          const mr = await invoke<ManifestResult>("get_manifest");
-          setManifestFindings(mr.findings);
-          setManifest(mr.manifest);
-          // Auto-launch the default unit into the stage (FR-LCH-03).
-          launchUnit(mr.default_launch_url);
-          if (mr.manifest) {
-            setManifestSummary(
-              `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
-            );
-          }
+          // Fresh load: auto-launch the default unit into the stage (FR-LCH-03).
+          await applyManifest(true);
         } catch (manifestErr) {
           // The SCORM label means a manifest was detected, so a failure here is
           // real — surface it rather than showing a clean, uninspected manifest.
@@ -151,10 +203,66 @@ function App() {
     }
   }
 
-  // Launch a unit: start a new session, then point the stage at the wrapper.
-  function launchUnit(path: string | null) {
-    if (path) void invoke("start_scorm_session").catch(() => {});
-    setStageLaunchPath(path);
+  // Launch a unit: derive the attempt mode from the canonical store (resume if
+  // the prior attempt suspended, else ab-initio), start a new session, then point
+  // the stage at the wrapper. suspend_data (which can be large) is handed over by
+  // the resume handshake keyed by a per-launch token, not the URL — resumeSeedsRef
+  // holds it for that reply.
+  async function launchUnit(target: LaunchTarget | null) {
+    if (!target) {
+      setStageTarget(null);
+      return;
+    }
+    const resume = await invoke<ResumeState | null>("get_resume_state").catch(() => null);
+    const token = String((launchTokenRef.current += 1));
+    if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
+    setStageEntry(resume ? "resume" : "ab-initio");
+    setStageToken(token);
+    setLastLaunch(target);
+    await invoke("start_scorm_session").catch(() => {});
+    setStageTarget(target);
+  }
+
+  // Lifecycle controls (LCH-04). Relaunch re-runs the last unit (resuming if it
+  // suspended); reset records an attempt boundary then relaunches ab-initio;
+  // terminate is a graceful close (the content is expected to have called Finish);
+  // force-kill records an abnormal-termination marker so an un-terminated session
+  // is flagged immediately, then tears the stage down.
+  function relaunch() {
+    if (lastLaunch) void launchUnit(lastLaunch);
+  }
+  async function resetAttempt() {
+    if (!lastLaunch) return;
+    // Record the attempt boundary and clear the stage so the fresh slate is
+    // visible (SES-05): the data model + findings empty (scoped to the now-empty
+    // attempt) and a (reset) marker enters the log. The user clicks Relaunch to
+    // start the ab-initio attempt — rather than auto-rerunning, which would let a
+    // deterministic SCO immediately re-write the model and mask the reset.
+    await invoke("reset_session").catch(() => {});
+    setStageTarget(null);
+  }
+  function terminate() {
+    setStageTarget(null);
+  }
+  async function forceKill() {
+    await invoke("force_kill").catch(() => {});
+    setStageTarget(null);
+  }
+
+  // Fetch and apply the open package's manifest. `launch` is true on a fresh
+  // load (auto-launch the default unit, FR-LCH-03); false on reload-restore,
+  // where the prior session is reconstructed from the Rust store and re-running
+  // the SCO would record a duplicate session over it.
+  async function applyManifest(launch: boolean) {
+    const mr = await invoke<ManifestResult>("get_manifest");
+    setManifestFindings(mr.findings);
+    setManifest(mr.manifest);
+    if (launch) launchUnit(mr.default_launch);
+    if (mr.manifest) {
+      setManifestSummary(
+        `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
+      );
+    }
   }
 
   async function pickPackage() {
@@ -179,6 +287,7 @@ function App() {
       void unlisten.then((stop) => stop());
     };
     // loadPath reads refs/stable setters; register the listener once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const allFindings = [
@@ -187,8 +296,8 @@ function App() {
   ];
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
-    contentOrigin && stageLaunchPath
-      ? hostUrl(contentOrigin, stageLaunchPath, scormVersion)
+    contentOrigin && stageTarget
+      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER, stageEntry, stageToken)
       : null;
 
   return (
@@ -242,6 +351,30 @@ function App() {
         </section>
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
+          {lastLaunch && (
+            <div className="controls" role="group" aria-label="Session controls">
+              <button className="controls__btn" onClick={relaunch} disabled={loading}>
+                Relaunch
+              </button>
+              <button
+                className="controls__btn"
+                onClick={() => void resetAttempt()}
+                disabled={loading}
+              >
+                Reset
+              </button>
+              <button className="controls__btn" onClick={terminate} disabled={!stageTarget}>
+                Terminate
+              </button>
+              <button
+                className="controls__btn controls__btn--danger"
+                onClick={() => void forceKill()}
+                disabled={!stageTarget}
+              >
+                Force-kill
+              </button>
+            </div>
+          )}
           {stageSrc ? (
             // The wrapper (cross-origin `content` scheme) hosts scorm-again and
             // nests the SCO; isolation is the origin boundary + CSP (FR-LCH-02).
@@ -259,6 +392,15 @@ function App() {
           </h2>
           <ul className="calls">
             {events.map((event) => {
+              // Lifecycle markers (reset / force-kill) are events too — render
+              // them as a distinct boundary row, not a SCORM call.
+              if (event.kind !== "scorm-call") {
+                return (
+                  <li key={event.seq} className={`call call--marker call--${event.kind}`}>
+                    <span className="call__fn">{event.function}</span>
+                  </li>
+                );
+              }
               const isError = event.error_code != null && event.error_code !== "0";
               return (
                 <li key={event.seq} className={`call${isError ? " call--error" : ""}`}>
@@ -292,6 +434,41 @@ function App() {
                   <span className="finding__loc">
                     {finding.location.file}
                     {finding.location.line != null ? `:${finding.location.line}` : ""}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <h2 className="pane__title">
+            Data model{cmiModel.length ? ` — ${cmiModel.length}` : ""}
+          </h2>
+          {totalTime && (
+            <div
+              className="cmi__total"
+              title={`LMS-accumulated across ${totalTime.sessions} session(s)`}
+            >
+              <span className="cmi__path">{totalTime.element}</span>
+              {/* key re-mounts the value so the flash animation replays on change */}
+              <span className="cmi__val" key={totalTime.sessions}>
+                {totalTime.value}
+              </span>
+              <span className="cmi__perm cmi__perm--ro">ro</span>
+              <span className="cmi__hist">{totalTime.sessions}×</span>
+            </div>
+          )}
+          <ul className="cmi">
+            {cmiModel.map((el) => (
+              <li key={el.element} className="cmi__el">
+                <span className="cmi__path">{el.element}</span>
+                {/* key by write count: a new write re-mounts the value, replaying
+                    the change-flash; unchanged rows don't re-mount (FR-UI-03). */}
+                <span className="cmi__val" key={el.writes.length}>
+                  {el.value || "—"}
+                </span>
+                <span className={`cmi__perm cmi__perm--${el.permission}`}>{el.permission}</span>
+                {el.writes.length > 1 && (
+                  <span className="cmi__hist" title={`${el.writes.length} writes`}>
+                    {el.writes.length}×
                   </span>
                 )}
               </li>

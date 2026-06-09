@@ -17,6 +17,10 @@ const CAM: &str = "[SCORM12]/[SCORM2004] CAM";
 
 /// `imsmanifest.xml` is not well-formed XML.
 pub const RULE_MALFORMED_XML: &str = "VAL-MALFORMED-XML";
+/// The manifest uses namespace prefixes it never declares (a malformed-namespace
+/// authoring-tool defect — e.g. `_xmlns:` instead of `xmlns:`). Conformica matches
+/// by local name, so it recovers and inspects the package, but flags the defect.
+pub const RULE_UNDECLARED_NS: &str = "VAL-UNDECLARED-NS";
 /// The document root element is not `<manifest>`.
 pub const RULE_NO_MANIFEST: &str = "VAL-NO-MANIFEST";
 /// `<organizations>` is missing entirely.
@@ -76,6 +80,12 @@ pub struct Item {
     /// Parsed `<imsss:sequencing>` (for display only; executing is out of scope,
     /// FR-S20-08). `None` when the item has no sequencing.
     pub sequencing: Option<Sequencing>,
+    /// `<adlcp:masteryscore>` (1.2) → initial `cmi.student_data.mastery_score`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mastery_score: Option<String>,
+    /// `<adlcp:datafromlms>` (1.2) / `<adlcp:dataFromLMS>` (2004) → `cmi.launch_data`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_from_lms: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -120,6 +130,72 @@ pub struct Resource {
     pub files: Vec<String>,
 }
 
+/// Cap on namespace-recovery iterations (each declares one missing prefix) — far
+/// above any real manifest's prefix count; a guard against a pathological loop.
+const MAX_UNDECLARED_PREFIXES: usize = 32;
+
+/// Recover from undeclared namespace prefixes by declaring each on the root with a
+/// placeholder URI (Conformica matches by local name, so the URI is irrelevant).
+/// roxmltree reports one undeclared prefix at a time, so declare-and-retry until it
+/// parses, a different error appears, or the cap is hit. Returns the rewritten XML
+/// (when any prefix was declared) and the list of recovered prefixes.
+fn declare_missing_namespaces(xml: &str) -> (Option<String>, Vec<String>) {
+    let mut current = xml.to_string();
+    let mut recovered: Vec<String> = Vec::new();
+    for _ in 0..MAX_UNDECLARED_PREFIXES {
+        match Document::parse(&current) {
+            Err(roxmltree::Error::UnknownNamespace(prefix, _)) if !recovered.contains(&prefix) => {
+                match inject_root_namespace(&current, &prefix) {
+                    Some(next) => {
+                        current = next;
+                        recovered.push(prefix);
+                    }
+                    None => break,
+                }
+            }
+            // Parsed cleanly, a different error, or the same prefix recurred.
+            _ => break,
+        }
+    }
+    if recovered.is_empty() {
+        (None, recovered)
+    } else {
+        (Some(current), recovered)
+    }
+}
+
+/// Insert an `xmlns:<prefix>` declaration (placeholder URI) into the root
+/// `<manifest>` start tag. The prefix comes from roxmltree (a valid XML name), so
+/// it can't break out of the declaration. `None` if the root tag isn't found.
+fn inject_root_namespace(xml: &str, prefix: &str) -> Option<String> {
+    let at = root_manifest_tag_end(xml)?;
+    let decl = format!(" xmlns:{prefix}=\"conformica:undeclared-namespace\"");
+    let mut out = String::with_capacity(xml.len() + decl.len());
+    out.push_str(&xml[..at]);
+    out.push_str(&decl);
+    out.push_str(&xml[at..]);
+    Some(out)
+}
+
+/// Byte offset just after the root `<manifest` tag name, skipping any occurrence
+/// inside a preceding comment (a comment may contain the literal text). Indices
+/// are on ASCII `<manifest`/`<!--`/`-->` boundaries, so slicing stays valid.
+fn root_manifest_tag_end(xml: &str) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let abs = from + xml[from..].find("<manifest")?;
+        let before = &xml[..abs];
+        // Inside an unclosed comment if the last `<!--` comes after the last `-->`.
+        let in_comment = before
+            .rfind("<!--")
+            .is_some_and(|open| before.rfind("-->").is_none_or(|close| open > close));
+        if !in_comment {
+            return Some(abs + "<manifest".len());
+        }
+        from = abs + "<manifest".len();
+    }
+}
+
 /// Parse `imsmanifest.xml` into a [`Manifest`] tree plus parse-level findings.
 /// Structural validation (dangling refs, duplicate ids, file inventory, …) is
 /// layered on top of this tree in the following steps.
@@ -136,7 +212,24 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         return (None, findings);
     }
 
-    let doc = match Document::parse(xml) {
+    // A common authoring-tool defect is using namespace prefixes (`imsss:`,
+    // `adlcp:`, …) without declaring them — e.g. the declarations get mangled to
+    // `_xmlns:` attributes. Lenient LMSs accept it by ignoring namespaces, which
+    // is exactly what Conformica's local-name matching does too; only roxmltree's
+    // up-front namespace validation rejects it. So we recover (declare the missing
+    // prefixes with placeholders, since the URIs don't matter to us) and flag the
+    // malformation, rather than refusing to inspect a package a real LMS would run.
+    // `repaired` owns the rewritten XML so `doc` can borrow it.
+    let mut undeclared: Vec<String> = Vec::new();
+    let repaired = if let Err(roxmltree::Error::UnknownNamespace(..)) = Document::parse(xml) {
+        let (rewritten, found) = declare_missing_namespaces(xml);
+        undeclared = found;
+        rewritten
+    } else {
+        None
+    };
+
+    let doc = match Document::parse(repaired.as_deref().unwrap_or(xml)) {
         Ok(doc) => doc,
         Err(err) => {
             findings.push(
@@ -151,6 +244,27 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
             return (None, findings);
         }
     };
+    if !undeclared.is_empty() {
+        findings.push(
+            Finding::new(
+                RULE_UNDECLARED_NS,
+                Severity::Error,
+                format!(
+                    "namespace prefix(es) {} are used but never declared (the xmlns \
+                     declarations are malformed); this violates XML Namespaces and a strict \
+                     LMS would reject the package. Conformica recovered by local name so the \
+                     package can still be inspected.",
+                    undeclared
+                        .iter()
+                        .map(|p| format!("'{p}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+            .with_location(Location::file("imsmanifest.xml"))
+            .with_citation(CAM),
+        );
+    }
 
     let manifest_el = doc.root_element();
     if !local_eq(manifest_el.tag_name().name(), "manifest") {
@@ -205,25 +319,46 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     (Some(manifest), findings)
 }
 
-/// The default launchable unit (FR-LCH-03): the launch URL of the first
-/// launchable item (depth-first) of the default organization, falling back to
-/// the first organization. `None` when nothing in the tree is launchable.
-pub fn default_launch(manifest: &Manifest) -> Option<String> {
+/// A launchable unit plus the manifest-derived values used to initialize the CMI
+/// for it (FR-LCH-03 / S12-05 / S20-05).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LaunchTarget {
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mastery_score: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_from_lms: Option<String>,
+}
+
+impl LaunchTarget {
+    fn of(item: &Item) -> Option<Self> {
+        Some(Self {
+            url: item.launch_url.clone()?,
+            mastery_score: item.mastery_score.clone(),
+            data_from_lms: item.data_from_lms.clone(),
+        })
+    }
+}
+
+/// The default launchable unit (FR-LCH-03): the first launchable item
+/// (depth-first) of the default organization, falling back to the first
+/// organization. `None` when nothing in the tree is launchable.
+pub fn default_launch(manifest: &Manifest) -> Option<LaunchTarget> {
     let org = manifest
         .default_organization
         .as_deref()
         .and_then(|id| manifest.organizations.iter().find(|o| o.identifier == id))
         .or_else(|| manifest.organizations.first())?;
-    first_launchable(&org.items)
+    first_launchable(&org.items).and_then(LaunchTarget::of)
 }
 
-fn first_launchable(items: &[Item]) -> Option<String> {
+fn first_launchable(items: &[Item]) -> Option<&Item> {
     for item in items {
-        if let Some(url) = &item.launch_url {
-            return Some(url.clone());
+        if item.launch_url.is_some() {
+            return Some(item);
         }
-        if let Some(url) = first_launchable(&item.items) {
-            return Some(url);
+        if let Some(found) = first_launchable(&item.items) {
+            return Some(found);
         }
     }
     None
@@ -627,6 +762,9 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
         parameters,
         launch_url,
         sequencing: parse_sequencing(el),
+        mastery_score: child_text(el, "masteryscore"),
+        // `datafromlms` (1.2) and `dataFromLMS` (2004) match by local name.
+        data_from_lms: child_text(el, "datafromlms"),
         items: children(el, "item")
             .into_iter()
             .map(|i| parse_item(i, resources))
@@ -1107,6 +1245,73 @@ mod tests {
     }
 
     #[test]
+    fn recovers_from_undeclared_namespace_prefixes_and_flags_them() {
+        // The real-world authoring-tool defect: namespace declarations mangled to
+        // `_xmlns:` attributes, so imsss/adlcp prefixes are used but never declared.
+        let xml = r#"<manifest identifier="m" version="1.0"
+              xmlns="http://www.adlnet.org/xsd/adlcp_v1p3"
+              xmlns:_xmlns="xmlns" _xmlns:imsss="http://www.imsglobal.org/xsd/imsss">
+          <metadata><schema>ADL SCORM</schema><schemaversion>2004 3rd Edition</schemaversion></metadata>
+          <organizations default="o"><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>T</title>
+              <imsss:sequencing><imsss:deliveryControls completionSetByContent="true"/></imsss:sequencing>
+            </item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormType="sco" href="index.html"/></resources>
+        </manifest>"#;
+        let (manifest, findings) = parse(xml);
+        // Recovered: the tree parses despite the undeclared prefixes...
+        let manifest = manifest.expect("manifest recovered from undeclared namespaces");
+        assert_eq!(manifest.organizations[0].items[0].identifier, "i");
+        assert_eq!(
+            manifest.version,
+            ScormVersion::V2004 {
+                edition: Some("3rd Edition".into())
+            }
+        );
+        // ...and the malformation is flagged as an error.
+        let ns = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_UNDECLARED_NS)
+            .expect("undeclared-namespace finding");
+        assert_eq!(ns.severity, Severity::Error);
+        assert!(ns.message.contains("imsss") && ns.message.contains("adlcp"));
+    }
+
+    #[test]
+    fn namespace_recovery_ignores_a_manifest_literal_inside_a_comment() {
+        // A pre-root comment containing "<manifest" must not be the injection
+        // target — recovery has to declare the prefix on the real root element.
+        let xml = r#"<?xml version="1.0"?>
+            <!-- sample: <manifest> goes here -->
+            <manifest identifier="m" xmlns="x" xmlns:_xmlns="xmlns" _xmlns:imsss="y">
+              <organizations default="o"><organization identifier="o">
+                <item identifier="i" identifierref="r"><title>T</title>
+                  <imsss:sequencing/>
+                </item>
+              </organization></organizations>
+              <resources><resource identifier="r" href="index.html"/></resources>
+            </manifest>"#;
+        let (manifest, findings) = parse(xml);
+        let manifest = manifest.expect("recovered despite the comment containing <manifest");
+        assert_eq!(manifest.organizations[0].items[0].identifier, "i");
+        assert!(findings.iter().any(|f| f.rule_id == RULE_UNDECLARED_NS));
+    }
+
+    #[test]
+    fn a_well_formed_manifest_gets_no_undeclared_namespace_finding() {
+        let xml = r#"<manifest xmlns:adlcp="x">
+          <organizations default="o"><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>T</title></item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html"/></resources>
+        </manifest>"#;
+        let (manifest, findings) = parse(xml);
+        assert!(manifest.is_some());
+        assert!(!findings.iter().any(|f| f.rule_id == RULE_UNDECLARED_NS));
+    }
+
+    #[test]
     fn non_manifest_root_is_a_finding() {
         let (manifest, findings) = parse("<other/>");
         assert!(manifest.is_none());
@@ -1399,7 +1604,7 @@ mod tests {
     fn default_launch_is_first_launchable_of_default_org() {
         let (manifest, _) = parse(&minimal_12());
         assert_eq!(
-            default_launch(&manifest.unwrap()).as_deref(),
+            default_launch(&manifest.unwrap()).map(|t| t.url).as_deref(),
             Some("index.html")
         );
     }
@@ -1430,7 +1635,109 @@ mod tests {
             !findings.iter().any(|f| f.severity == Severity::Error),
             "{findings:?}"
         );
-        assert_eq!(default_launch(&manifest).as_deref(), Some("index.html"));
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_2004_fixture_is_clean_launchable_and_detected_as_2004() {
+        let root = crate::testsupport::fixtures_root().join("selftest/scorm2004");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        // Must be detected as 2004 so the host loads the API_1484_11 runtime.
+        assert_eq!(
+            manifest.version,
+            ScormVersion::V2004 {
+                edition: Some("4th Edition".into())
+            }
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_invalid_state_fixture_is_clean_and_launchable() {
+        // The manifest itself is valid; the fixture is "invalid-state" only at
+        // runtime (the SCO calls before Initialize), which runtime.rs flags.
+        let root = crate::testsupport::fixtures_root().join("selftest/invalid-state");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_init_reader_fixture_seeds_launch_context() {
+        let root = crate::testsupport::fixtures_root().join("selftest/init-reader");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        // The SCO asserts these exact seeded values; the launch target must carry
+        // them from the manifest or the on-device self-test would read defaults.
+        let target = default_launch(&manifest).unwrap();
+        assert_eq!(target.url, "index.html");
+        assert_eq!(
+            target.data_from_lms.as_deref(),
+            Some("conformica-launch-data")
+        );
+        assert_eq!(target.mastery_score.as_deref(), Some("80"));
+    }
+
+    #[test]
+    fn selftest_suspend_resume_fixture_is_clean_and_launchable() {
+        let root = crate::testsupport::fixtures_root().join("selftest/suspend-resume");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_no_terminate_fixture_is_clean_and_launchable() {
+        let root = crate::testsupport::fixtures_root().join("selftest/no-terminate");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
     }
 
     #[test]
@@ -1444,7 +1751,33 @@ mod tests {
             !findings.iter().any(|f| f.severity == Severity::Error),
             "clean SCO with relative assets: {findings:?}"
         );
-        assert_eq!(default_launch(&manifest).as_deref(), Some("index.html"));
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn parses_item_init_values_and_default_launch_carries_them() {
+        let xml = r#"<manifest xmlns:adlcp="x">
+          <organizations default="o"><organization identifier="o">
+            <item identifier="i" identifierref="r">
+              <title>Lesson</title>
+              <adlcp:masteryscore>0.8</adlcp:masteryscore>
+              <adlcp:datafromlms>hello-sco</adlcp:datafromlms>
+            </item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html"/></resources>
+        </manifest>"#;
+        let (manifest, _) = parse(xml);
+        let manifest = manifest.unwrap();
+        let item = &manifest.organizations[0].items[0];
+        assert_eq!(item.mastery_score.as_deref(), Some("0.8"));
+        assert_eq!(item.data_from_lms.as_deref(), Some("hello-sco"));
+        let target = default_launch(&manifest).unwrap();
+        assert_eq!(target.url, "index.html");
+        assert_eq!(target.mastery_score.as_deref(), Some("0.8"));
+        assert_eq!(target.data_from_lms.as_deref(), Some("hello-sco"));
     }
 
     #[test]

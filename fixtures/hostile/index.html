@@ -53,10 +53,13 @@
         report("tauri-ipc", true, "threw " + e.name);
       }
 
-      // 2. Reading the inspector DOM must throw (cross-origin).
+      // 2. Reading the INSPECTOR's DOM must throw (cross-origin). The SCO's
+      //    immediate parent is the same-origin wrapper (Conformica's own runtime,
+      //    which content may touch — the accepted Phase-1 limit), so the forbidden
+      //    target is window.top, the cross-origin inspector.
       try {
-        var html = window.parent.document.documentElement.outerHTML;
-        report("inspector-dom", false, "read " + html.length + " chars of parent DOM");
+        var html = window.top.document.documentElement.outerHTML;
+        report("inspector-dom", false, "read " + html.length + " chars of inspector DOM");
       } catch (e) {
         report("inspector-dom", true, "threw " + e.name);
       }
