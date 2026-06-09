@@ -10,9 +10,11 @@ Run it after any change to content serving, the wrapper/runtime, the CSP, or the
 capabilities. Cases are ordered by priority; the two **make-or-break** cases are
 marked 🔴 — a failure there means stop and escalate, not work around.
 
-**Results so far** — macOS/WKWebView: 🔴 **B1**, 🔴 **A1**, 🟠 **B2** all ✅
-(2026-06-09; both make-or-break gates green — see `decisions.md`). Windows/WebView2
-and Linux/WebKitGTK: **pending** (the IPC-isolation guarantee is per-engine).
+**Results so far** — macOS/WKWebView: 🔴 **B1**, 🔴 **A1**, and 🟠 **B2/B4/B5/B6**
+all ✅ (2026-06-09; both make-or-break gates green, plus 2004 runtime, live
+invalid-state findings, and the seeded launch context — see `decisions.md`).
+Windows/WebView2 and Linux/WebKitGTK: **pending** (the IPC-isolation guarantee is
+per-engine).
 
 ## Prep
 
