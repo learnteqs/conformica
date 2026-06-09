@@ -41,6 +41,11 @@ struct ServerState {
 #[derive(Default)]
 struct AppState {
     current: Mutex<Option<ingest::Workspace>>,
+    /// The open package's identity + ingestion findings, cached so the inspector
+    /// can restore the Package view after a webview reload — the extracted
+    /// workspace alone can't recover the original file name or hash. Mirrors
+    /// `current`: set together on a successful load.
+    current_package: Mutex<Option<LoadResult>>,
     /// The canonical session-event store — the spine every transport feeds and
     /// every view reads (FR-SES-01). Survives a webview reload.
     session: Mutex<session::SessionStore>,
@@ -62,8 +67,9 @@ async fn server_health(port: u16) -> bool {
 }
 
 /// What `load_package` returns to the inspector: package identity plus the
-/// ingestion findings.
-#[derive(Serialize)]
+/// ingestion findings. Cloned into `AppState::current_package` so a reload can
+/// restore the Package view.
+#[derive(Serialize, Clone)]
 struct LoadResult {
     name: String,
     sha256: String,
@@ -150,6 +156,9 @@ async fn load_package(
     // must not evict the previously-good package's workspace (FR-ING-02).
     if outcome.workspace.is_some() {
         *state.current.lock().unwrap() = outcome.workspace;
+        // Cache the identity/findings alongside the workspace so a webview reload
+        // can restore the Package view (see `current_package`).
+        *state.current_package.lock().unwrap() = Some(outcome.result.clone());
         // A newly loaded package is a fresh conformance session: drop the prior
         // package's captured calls (and the findings / CMI model derived from
         // them) so they cannot bleed into the new package's verdict or panes
@@ -157,6 +166,15 @@ async fn load_package(
         state.session.lock().unwrap().reset();
     }
     Ok(outcome.result)
+}
+
+/// The currently-open package's identity + ingestion findings, if any. Lets the
+/// inspector restore the Package view after a webview reload: Rust owns the
+/// canonical state and keeps the workspace open across a reload, so the UI just
+/// re-fetches (the session log restores separately via `get_session_events`).
+#[tauri::command]
+fn current_package(state: tauri::State<'_, AppState>) -> Option<LoadResult> {
+    state.current_package.lock().unwrap().clone()
 }
 
 /// The parsed manifest tree plus its validation findings (FR-VAL-*).
@@ -352,6 +370,7 @@ pub fn run() {
             server_port,
             server_health,
             load_package,
+            current_package,
             get_manifest,
             content_origin,
             start_scorm_session,

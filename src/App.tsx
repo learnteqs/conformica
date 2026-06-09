@@ -75,6 +75,21 @@ function App() {
       .catch(() => {});
   }, []);
 
+  // After a webview reload, Rust still holds the open workspace — restore the
+  // Package view (identity + manifest) so the inspector isn't half-empty (the
+  // session log restores in the effect below). We deliberately do NOT relaunch
+  // the SCO: re-running it would record a duplicate session over the one being
+  // reconstructed. Stable setters / hoisted applyManifest; runs once on mount.
+  useEffect(() => {
+    void invoke<LoadResult | null>("current_package")
+      .then((result) => {
+        if (!result) return;
+        setPkg(result);
+        if (result.label?.startsWith("SCORM")) void applyManifest(false).catch(() => {});
+      })
+      .catch(() => {});
+  }, []);
+
   // The capture spine: reconstruct the log after a reload, stream new events
   // live, and relay the wrapper's captured calls (validated by origin) into the
   // canonical Rust store, which re-emits them on "session:events".
@@ -138,16 +153,8 @@ function App() {
       // For SCORM packages, parse + validate the manifest (FR-VAL-*).
       if (result.label?.startsWith("SCORM")) {
         try {
-          const mr = await invoke<ManifestResult>("get_manifest");
-          setManifestFindings(mr.findings);
-          setManifest(mr.manifest);
-          // Auto-launch the default unit into the stage (FR-LCH-03).
-          launchUnit(mr.default_launch);
-          if (mr.manifest) {
-            setManifestSummary(
-              `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
-            );
-          }
+          // Fresh load: auto-launch the default unit into the stage (FR-LCH-03).
+          await applyManifest(true);
         } catch (manifestErr) {
           // The SCORM label means a manifest was detected, so a failure here is
           // real — surface it rather than showing a clean, uninspected manifest.
@@ -165,6 +172,22 @@ function App() {
   function launchUnit(target: LaunchTarget | null) {
     if (target) void invoke("start_scorm_session").catch(() => {});
     setStageTarget(target);
+  }
+
+  // Fetch and apply the open package's manifest. `launch` is true on a fresh
+  // load (auto-launch the default unit, FR-LCH-03); false on reload-restore,
+  // where the prior session is reconstructed from the Rust store and re-running
+  // the SCO would record a duplicate session over it.
+  async function applyManifest(launch: boolean) {
+    const mr = await invoke<ManifestResult>("get_manifest");
+    setManifestFindings(mr.findings);
+    setManifest(mr.manifest);
+    if (launch) launchUnit(mr.default_launch);
+    if (mr.manifest) {
+      setManifestSummary(
+        `${mr.manifest.organizations.length} organization(s), ${mr.manifest.resources.length} resource(s)`,
+      );
+    }
   }
 
   async function pickPackage() {
