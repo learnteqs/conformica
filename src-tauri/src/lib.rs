@@ -50,6 +50,11 @@ struct AppState {
     /// The canonical session-event store — the spine every transport feeds and
     /// every view reads (FR-SES-01). Survives a webview reload.
     session: Mutex<session::SessionStore>,
+    /// The open package's `<adlcp:masteryscore>` (SCORM 1.2), parsed to a number,
+    /// cached when the manifest is parsed so the per-session runtime check can run
+    /// the informational mastery-score analysis (S12-04) without re-reading the
+    /// manifest. `None` until the manifest is parsed, or if absent/unparseable.
+    launch_mastery_score: Mutex<Option<f64>>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -169,6 +174,9 @@ async fn load_package(
         // them) so they cannot bleed into the new package's verdict or panes
         // (Prime Directive 1). Only on success, for the same reason as above.
         state.session.lock().unwrap().reset();
+        // Drop the prior package's masteryscore; the new one's is set when its
+        // manifest is parsed (below), so a stale value can't reach the analysis.
+        *state.launch_mastery_score.lock().unwrap() = None;
     }
     Ok(outcome.result)
 }
@@ -202,9 +210,18 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
     let Some(root) = root else {
         return Err("no package is loaded".to_string());
     };
-    tauri::async_runtime::spawn_blocking(move || parse_manifest_at(&root))
+    let result = tauri::async_runtime::spawn_blocking(move || parse_manifest_at(&root))
         .await
-        .map_err(|err| format!("manifest task failed: {err}"))
+        .map_err(|err| format!("manifest task failed: {err}"))?;
+    // Cache the default unit's masteryscore (SCORM 1.2) for the per-session
+    // mastery-score analysis (S12-04). Parsed leniently — an absent or
+    // non-numeric value simply disables the informational check.
+    *state.launch_mastery_score.lock().unwrap() = result
+        .default_launch
+        .as_ref()
+        .and_then(|t| t.mastery_score.as_deref())
+        .and_then(|s| s.trim().parse::<f64>().ok());
+    Ok(result)
 }
 
 fn parse_manifest_at(root: &Path) -> ManifestResult {
@@ -305,9 +322,11 @@ fn get_session_events_since(
 #[tauri::command]
 fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
     let version = scorm_version(&state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
     rules::attributed(runtime::check(
         state.session.lock().unwrap().events(),
         version,
+        mastery,
     ))
 }
 
@@ -339,9 +358,10 @@ fn get_rules() -> &'static [rules::RuleMeta] {
 #[tauri::command]
 fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let version = scorm_version(&state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
     let store = state.session.lock().unwrap();
     rules::Verdict {
-        tier: rules::verdict_tier(&runtime::check(store.events(), version)),
+        tier: rules::verdict_tier(&runtime::check(store.events(), version, mastery)),
         coverage: coverage::compute_coverage(store.events(), version),
     }
 }

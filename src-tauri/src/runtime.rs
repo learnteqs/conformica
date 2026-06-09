@@ -47,6 +47,10 @@ pub const RULE_NAV_REQUEST: &str = "RT-NAV-REQUEST";
 /// `browse`/`review` or `credit` was `no-credit` — such a session should not be
 /// recorded (S20-04 credit/mode consistency).
 pub const RULE_CREDIT_MODE: &str = "RT-CREDIT-MODE";
+/// Informational (SCORM 1.2): the reported `lesson_status` looks inconsistent with
+/// `cmi.core.score.raw` versus the manifest `masteryscore` (S12-04 mastery-score
+/// analysis). Advisory only — makes no conformance claim, never moves the verdict.
+pub const RULE_MASTERY_SCORE: &str = "RT-MASTERY-SCORE";
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -183,8 +187,10 @@ fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
 
 /// All runtime conformance findings for the current attempt: the lifecycle state
 /// machine plus the data-model/logical rules. `version` (`"12"`/`"2004"`) selects
-/// the suspend_data SPM. Findings are grouped by check, each check deterministic.
-pub fn check(events: &[SessionEvent], version: &str) -> Vec<Finding> {
+/// the suspend_data SPM; `mastery_score` is the manifest's `<adlcp:masteryscore>`
+/// (1.2) for the informational mastery-score analysis, `None` if absent. Findings
+/// are grouped by check, each check deterministic.
+pub fn check(events: &[SessionEvent], version: &str, mastery_score: Option<f64>) -> Vec<Finding> {
     let mut findings = check_session(events);
     findings.extend(check_status_vocab(events));
     findings.extend(check_completion_success(events));
@@ -194,6 +200,7 @@ pub fn check(events: &[SessionEvent], version: &str) -> Vec<Finding> {
     findings.extend(check_interaction_responses(events));
     findings.extend(check_nav_requests(events));
     findings.extend(check_credit_mode(events));
+    findings.extend(check_mastery_score(events, version, mastery_score));
     findings
 }
 
@@ -531,6 +538,66 @@ fn is_tracking(element: &str) -> bool {
         )
 }
 
+/// RT-MASTERY-SCORE (informational, SCORM 1.2 only): surface a possible mismatch
+/// between the content's reported `lesson_status` and its `cmi.core.score.raw`
+/// against the manifest `masteryscore`. Strictly advisory — it states both values
+/// and the assumption that `masteryscore` and `score.raw` share a scale (the 1.2
+/// convention), makes no conformance claim, and is `Info` so it never moves the
+/// verdict. We only flag the unambiguous direction (a pass below mastery or a fail
+/// at/above it); ambiguous statuses are left alone.
+fn check_mastery_score(
+    events: &[SessionEvent],
+    version: &str,
+    mastery_score: Option<f64>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    if version != "12" {
+        return findings;
+    }
+    let Some(mastery) = mastery_score else {
+        return findings;
+    };
+    for (_, events) in by_session(events) {
+        let mut raw: Option<f64> = None;
+        let mut status: Option<(String, u64)> = None;
+        for e in &events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(element) = e.args.first() else {
+                continue;
+            };
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            match element.as_str() {
+                "cmi.core.score.raw" => raw = value.parse::<f64>().ok(),
+                "cmi.core.lesson_status" => status = Some((value.to_string(), e.seq)),
+                _ => {}
+            }
+        }
+        let (Some(raw), Some((status, seq))) = (raw, status) else {
+            continue;
+        };
+        let inconsistent = match status.as_str() {
+            "passed" | "completed" => raw < mastery,
+            "failed" => raw >= mastery,
+            _ => false,
+        };
+        if inconsistent {
+            findings.push(cf(
+                RULE_MASTERY_SCORE,
+                Severity::Info,
+                format!(
+                    "content reported lesson_status='{status}' (seq {seq}) with cmi.core.score.raw={raw} against the manifest masteryscore of {mastery}; review whether the status is intended (assumes score.raw and masteryscore share a scale)"
+                ),
+            ));
+        }
+    }
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,7 +847,19 @@ mod tests {
         let mut store = SessionStore::default();
         store.start_session();
         store.record_scorm(calls);
-        check(store.events(), version)
+        check(store.events(), version, None)
+    }
+
+    /// Like `run`, but with a manifest masteryscore for the mastery-score analysis.
+    fn run_with_mastery(
+        calls: Vec<crate::session::ScormCall>,
+        version: &str,
+        mastery: f64,
+    ) -> Vec<Finding> {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls);
+        check(store.events(), version, Some(mastery))
     }
 
     fn count(findings: &[Finding], rule: &str) -> usize {
@@ -1025,6 +1104,72 @@ mod tests {
                     "2004",
                 ),
                 RULE_CREDIT_MODE,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn mastery_score_flags_an_inconsistent_status_informational_only() {
+        // Passed below mastery → informational finding (Info, doesn't move verdict).
+        let findings = run_with_mastery(
+            vec![
+                set("cmi.core.score.raw", "50", "0"),
+                set("cmi.core.lesson_status", "passed", "0"),
+            ],
+            "12",
+            80.0,
+        );
+        assert_eq!(count(&findings, RULE_MASTERY_SCORE), 1);
+        assert!(findings
+            .iter()
+            .find(|f| f.rule_id == RULE_MASTERY_SCORE)
+            .is_some_and(|f| f.severity == Severity::Info));
+
+        // Failed at/above mastery → also flagged.
+        assert_eq!(
+            count(
+                &run_with_mastery(
+                    vec![
+                        set("cmi.core.score.raw", "90", "0"),
+                        set("cmi.core.lesson_status", "failed", "0"),
+                    ],
+                    "12",
+                    80.0,
+                ),
+                RULE_MASTERY_SCORE,
+            ),
+            1
+        );
+
+        // Consistent (passed at/above mastery) → no finding.
+        assert_eq!(
+            count(
+                &run_with_mastery(
+                    vec![
+                        set("cmi.core.score.raw", "85", "0"),
+                        set("cmi.core.lesson_status", "passed", "0"),
+                    ],
+                    "12",
+                    80.0,
+                ),
+                RULE_MASTERY_SCORE,
+            ),
+            0
+        );
+
+        // Not applicable to 2004 (rule is SCORM 1.2 scoped).
+        assert_eq!(
+            count(
+                &run_with_mastery(
+                    vec![
+                        set("cmi.core.score.raw", "50", "0"),
+                        set("cmi.core.lesson_status", "passed", "0"),
+                    ],
+                    "2004",
+                    80.0,
+                ),
+                RULE_MASTERY_SCORE,
             ),
             0
         );
