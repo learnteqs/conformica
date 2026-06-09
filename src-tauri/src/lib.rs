@@ -304,9 +304,26 @@ fn get_session_events_since(
 /// (FR-S12-02/S20-02): invalid-state calls flagged from the call sequence.
 #[tauri::command]
 fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
-    rules::attributed(runtime::check_session(
+    let version = scorm_version(&state);
+    rules::attributed(runtime::check(
         state.session.lock().unwrap().events(),
+        version,
     ))
+}
+
+/// The open package's SCORM version ("12"/"2004") from its detected label, for
+/// version-specific rules (e.g. the suspend_data SPM). Defaults to "12".
+fn scorm_version(state: &tauri::State<'_, AppState>) -> &'static str {
+    match state
+        .current_package
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|p| p.label.as_deref())
+    {
+        Some(label) if label.starts_with("SCORM 2004") => "2004",
+        _ => "12",
+    }
 }
 
 /// The declared rule set (FR-CNF-01): every rule's id, title, severity, citation,
@@ -321,16 +338,10 @@ fn get_rules() -> &'static [rules::RuleMeta] {
 /// scope folds in with the conformance panel (UI-04).
 #[tauri::command]
 fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
-    let version = {
-        let pkg = state.current_package.lock().unwrap();
-        match pkg.as_ref().and_then(|p| p.label.as_deref()) {
-            Some(label) if label.starts_with("SCORM 2004") => "2004",
-            _ => "12",
-        }
-    };
+    let version = scorm_version(&state);
     let store = state.session.lock().unwrap();
     rules::Verdict {
-        tier: rules::verdict_tier(&runtime::check_session(store.events())),
+        tier: rules::verdict_tier(&runtime::check(store.events(), version)),
         coverage: coverage::compute_coverage(store.events(), version),
     }
 }

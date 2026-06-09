@@ -21,6 +21,17 @@ pub const RULE_CALL_AFTER_TERMINATE: &str = "RT-CALL-AFTER-TERMINATE";
 pub const RULE_ALREADY_INITIALIZED: &str = "RT-ALREADY-INITIALIZED";
 /// A session was initialized but ended without `Terminate`/`LMSFinish`.
 pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
+/// Content attempted to set a status element to an out-of-vocabulary value (the
+/// LMS rejected it). Flagged from the rejected attempt (S12-04/S20-04).
+pub const RULE_STATUS_VOCAB: &str = "RT-STATUS-VOCAB";
+/// Content reported `success_status="passed"` without `completion_status="completed"`
+/// — a logical inconsistency the LMS accepts but the spec forbids (S20-04).
+pub const RULE_COMPLETION_SUCCESS: &str = "RT-COMPLETION-SUCCESS";
+/// Content reused an objective id across indices in one session (S12-04/S20-04).
+pub const RULE_OBJECTIVE_ID_UNIQUE: &str = "RT-OBJECTIVE-ID-UNIQUE";
+/// Content wrote `suspend_data` longer than the spec's SPM (4096 / 64000) — an
+/// interoperability risk: a conformant-minimum LMS may truncate it (S12-04/S20-04).
+pub const RULE_SUSPEND_DATA_SPM: &str = "RT-SUSPEND-DATA-SPM";
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -148,6 +159,184 @@ fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
         format!("'{}' (seq {}) was called {when}", event.function, event.seq),
     )
     .with_citation(RTE)
+}
+
+// ── Data-model & logical conformance rules (S12-04/S20-04) ───────────────────
+// These run alongside the lifecycle state machine. Vocabulary/type rules fire on
+// the content's REJECTED attempt (a spec-correct LMS refuses the bad value);
+// logical rules fire on accepted-but-inconsistent values.
+
+/// All runtime conformance findings for the current attempt: the lifecycle state
+/// machine plus the data-model/logical rules. `version` (`"12"`/`"2004"`) selects
+/// the suspend_data SPM. Findings are grouped by check, each check deterministic.
+pub fn check(events: &[SessionEvent], version: &str) -> Vec<Finding> {
+    let mut findings = check_session(events);
+    findings.extend(check_status_vocab(events));
+    findings.extend(check_completion_success(events));
+    findings.extend(check_objective_ids(events));
+    findings.extend(check_suspend_data_spm(events, version));
+    findings
+}
+
+fn is_set(function: &str) -> bool {
+    function == "LMSSetValue" || function == "SetValue"
+}
+
+/// A conformance finding (non-lifecycle) at a given severity, citing the RTE.
+fn cf(rule: &str, severity: Severity, message: String) -> Finding {
+    Finding::new(rule, severity, message).with_citation(RTE)
+}
+
+/// Group the current attempt's events by session, preserving order.
+fn by_session(events: &[SessionEvent]) -> BTreeMap<u64, Vec<&SessionEvent>> {
+    let mut map: BTreeMap<u64, Vec<&SessionEvent>> = BTreeMap::new();
+    for e in current_attempt(events) {
+        map.entry(e.session_id).or_default().push(e);
+    }
+    map
+}
+
+/// RT-STATUS-VOCAB: a rejected write to a status element is content attempting an
+/// out-of-vocabulary value (the LMS refused it).
+fn check_status_vocab(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in current_attempt(events) {
+        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+            continue;
+        }
+        let Some(element) = e.args.first() else {
+            continue;
+        };
+        let is_status = matches!(
+            element.as_str(),
+            "cmi.core.lesson_status" | "cmi.completion_status" | "cmi.success_status"
+        );
+        if is_status && e.error_code.as_deref().unwrap_or("0") != "0" {
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            findings.push(cf(
+                RULE_STATUS_VOCAB,
+                Severity::Error,
+                format!(
+                    "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    e.seq,
+                    e.error_code.as_deref().unwrap_or("?"),
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-COMPLETION-SUCCESS: `success_status="passed"` while `completion_status`
+/// isn't `"completed"` — a logical inconsistency the LMS accepts (2004). One per
+/// session, fired on the offending accepted write.
+fn check_completion_success(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for events in by_session(events).values() {
+        let mut completion = String::new();
+        for e in events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(element) = e.args.first() else {
+                continue;
+            };
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            match element.as_str() {
+                "cmi.completion_status" => completion = value.to_string(),
+                "cmi.success_status" if value == "passed" && completion != "completed" => {
+                    findings.push(cf(
+                        RULE_COMPLETION_SUCCESS,
+                        Severity::Warning,
+                        format!(
+                            "cmi.success_status set to 'passed' (seq {}) while cmi.completion_status is '{}', not 'completed'",
+                            e.seq,
+                            if completion.is_empty() { "unset" } else { completion.as_str() },
+                        ),
+                    ));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    findings
+}
+
+/// RT-OBJECTIVE-ID-UNIQUE: the same objective id written at two indices in one
+/// session — a likely authoring error (the LMS permits it).
+fn check_objective_ids(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for events in by_session(events).values() {
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new(); // id value -> first index
+        for e in events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(index) = e.args.first().and_then(|el| objective_id_index(el)) else {
+                continue;
+            };
+            let Some(value) = e.args.get(1) else {
+                continue;
+            };
+            match seen.get(value.as_str()) {
+                Some(&first) if first != index => findings.push(cf(
+                    RULE_OBJECTIVE_ID_UNIQUE,
+                    Severity::Warning,
+                    format!(
+                        "objective id '{value}' is reused at cmi.objectives.{first}.id and cmi.objectives.{index}.id (seq {})",
+                        e.seq,
+                    ),
+                )),
+                None => {
+                    seen.insert(value.as_str(), index);
+                }
+                _ => {}
+            }
+        }
+    }
+    findings
+}
+
+/// The array index of a `cmi.objectives.<n>.id` element, or `None`.
+fn objective_id_index(element: &str) -> Option<&str> {
+    element
+        .strip_prefix("cmi.objectives.")
+        .and_then(|rest| rest.strip_suffix(".id"))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// RT-SUSPEND-DATA-SPM: suspend_data longer than the version's SPM — an interop
+/// risk (a conformant-minimum LMS may truncate it).
+fn check_suspend_data_spm(events: &[SessionEvent], version: &str) -> Vec<Finding> {
+    let spm = if version == "2004" { 64_000 } else { 4_096 };
+    let mut findings = Vec::new();
+    for e in current_attempt(events) {
+        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+            continue;
+        }
+        if e.args.first().map(String::as_str) != Some("cmi.suspend_data") {
+            continue;
+        }
+        let len = e.args.get(1).map(|v| v.chars().count()).unwrap_or(0);
+        if len > spm {
+            findings.push(cf(
+                RULE_SUSPEND_DATA_SPM,
+                Severity::Warning,
+                format!(
+                    "cmi.suspend_data is {len} characters (seq {}), exceeding the SCORM {version} SPM of {spm}; a conformant-minimum LMS may truncate it",
+                    e.seq,
+                ),
+            ));
+        }
+    }
+    findings
 }
 
 #[cfg(test)]
@@ -381,5 +570,134 @@ mod tests {
         store.start_session();
         store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
         assert!(check_session(store.events()).is_empty());
+    }
+
+    // ── Data-model / logical rules (S12-04/S20-04) ──────────────────────────
+
+    fn set(element: &str, value: &str, error: &str) -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "LMSSetValue".to_string(),
+            args: vec![element.to_string(), value.to_string()],
+            return_value: Some(if error == "0" { "true" } else { "false" }.to_string()),
+            error_code: Some(error.to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    fn run(calls: Vec<crate::session::ScormCall>, version: &str) -> Vec<Finding> {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls);
+        check(store.events(), version)
+    }
+
+    fn count(findings: &[Finding], rule: &str) -> usize {
+        findings.iter().filter(|f| f.rule_id == rule).count()
+    }
+
+    #[test]
+    fn status_vocab_flags_a_rejected_status_write_only() {
+        // A rejected lesson_status write (the LMS refused the bad value) is flagged.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.lesson_status", "bogus", "405")], "12"),
+                RULE_STATUS_VOCAB
+            ),
+            1
+        );
+        // An accepted status write is not.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.lesson_status", "completed", "0")], "12"),
+                RULE_STATUS_VOCAB
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn completion_success_flags_passed_without_completed() {
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.success_status", "passed", "0")], "2004"),
+                RULE_COMPLETION_SUCCESS
+            ),
+            1
+        );
+        // Completed first → consistent, no finding.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.completion_status", "completed", "0"),
+                        set("cmi.success_status", "passed", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_COMPLETION_SUCCESS,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn objective_id_unique_flags_a_reused_id() {
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.objectives.0.id", "obj1", "0"),
+                        set("cmi.objectives.1.id", "obj1", "0")
+                    ],
+                    "2004",
+                ),
+                RULE_OBJECTIVE_ID_UNIQUE,
+            ),
+            1
+        );
+        // Distinct ids are fine.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.objectives.0.id", "obj1", "0"),
+                        set("cmi.objectives.1.id", "obj2", "0")
+                    ],
+                    "2004",
+                ),
+                RULE_OBJECTIVE_ID_UNIQUE,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn suspend_data_spm_is_version_aware() {
+        let over_12 = "x".repeat(4097);
+        // Over the 1.2 SPM (4096) → flagged for a 1.2 package...
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.suspend_data", &over_12, "0")], "12"),
+                RULE_SUSPEND_DATA_SPM
+            ),
+            1
+        );
+        // ...but well within the 2004 SPM (64000), so not flagged there.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.suspend_data", &over_12, "0")], "2004"),
+                RULE_SUSPEND_DATA_SPM
+            ),
+            0
+        );
+        // Exactly at the 1.2 limit is fine.
+        let at_12 = "x".repeat(4096);
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.suspend_data", &at_12, "0")], "12"),
+                RULE_SUSPEND_DATA_SPM
+            ),
+            0
+        );
     }
 }

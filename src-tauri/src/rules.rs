@@ -288,6 +288,38 @@ pub const RULES: &[RuleMeta] = &[
         RuleArea::Runtime,
         Attribution::Content,
     ),
+    m(
+        runtime::RULE_STATUS_VOCAB,
+        "Content set a status to an invalid vocabulary value",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_COMPLETION_SUCCESS,
+        "success_status='passed' without completion_status='completed'",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_OBJECTIVE_ID_UNIQUE,
+        "Objective id reused across indices in one session",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_SUSPEND_DATA_SPM,
+        "suspend_data exceeds the spec SPM",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
 ];
 
 /// All declared rules (FR-CNF-01 enumeration; backs `--list-rules` / the UI).
@@ -406,11 +438,12 @@ mod tests {
 
     #[test]
     fn registry_covers_every_area_and_is_the_expected_size() {
-        // 28 Phase-1 rules: 10 ING + 14 VAL + 4 RT.
+        // 32 Phase-1 rules: 10 ING + 14 VAL + 8 RT (4 lifecycle + 4 data-model).
         assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
         assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
         assert!(meta(runtime::RULE_CALL_BEFORE_INIT).is_some());
-        assert_eq!(RULES.len(), 28);
+        assert!(meta(runtime::RULE_STATUS_VOCAB).is_some());
+        assert_eq!(RULES.len(), 32);
     }
 
     #[test]
