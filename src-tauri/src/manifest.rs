@@ -168,13 +168,32 @@ fn declare_missing_namespaces(xml: &str) -> (Option<String>, Vec<String>) {
 /// `<manifest>` start tag. The prefix comes from roxmltree (a valid XML name), so
 /// it can't break out of the declaration. `None` if the root tag isn't found.
 fn inject_root_namespace(xml: &str, prefix: &str) -> Option<String> {
-    let at = xml.find("<manifest")? + "<manifest".len();
+    let at = root_manifest_tag_end(xml)?;
     let decl = format!(" xmlns:{prefix}=\"conformica:undeclared-namespace\"");
     let mut out = String::with_capacity(xml.len() + decl.len());
     out.push_str(&xml[..at]);
     out.push_str(&decl);
     out.push_str(&xml[at..]);
     Some(out)
+}
+
+/// Byte offset just after the root `<manifest` tag name, skipping any occurrence
+/// inside a preceding comment (a comment may contain the literal text). Indices
+/// are on ASCII `<manifest`/`<!--`/`-->` boundaries, so slicing stays valid.
+fn root_manifest_tag_end(xml: &str) -> Option<usize> {
+    let mut from = 0;
+    loop {
+        let abs = from + xml[from..].find("<manifest")?;
+        let before = &xml[..abs];
+        // Inside an unclosed comment if the last `<!--` comes after the last `-->`.
+        let in_comment = before
+            .rfind("<!--")
+            .is_some_and(|open| before.rfind("-->").is_none_or(|close| open > close));
+        if !in_comment {
+            return Some(abs + "<manifest".len());
+        }
+        from = abs + "<manifest".len();
+    }
 }
 
 /// Parse `imsmanifest.xml` into a [`Manifest`] tree plus parse-level findings.
@@ -1257,6 +1276,26 @@ mod tests {
             .expect("undeclared-namespace finding");
         assert_eq!(ns.severity, Severity::Error);
         assert!(ns.message.contains("imsss") && ns.message.contains("adlcp"));
+    }
+
+    #[test]
+    fn namespace_recovery_ignores_a_manifest_literal_inside_a_comment() {
+        // A pre-root comment containing "<manifest" must not be the injection
+        // target — recovery has to declare the prefix on the real root element.
+        let xml = r#"<?xml version="1.0"?>
+            <!-- sample: <manifest> goes here -->
+            <manifest identifier="m" xmlns="x" xmlns:_xmlns="xmlns" _xmlns:imsss="y">
+              <organizations default="o"><organization identifier="o">
+                <item identifier="i" identifierref="r"><title>T</title>
+                  <imsss:sequencing/>
+                </item>
+              </organization></organizations>
+              <resources><resource identifier="r" href="index.html"/></resources>
+            </manifest>"#;
+        let (manifest, findings) = parse(xml);
+        let manifest = manifest.expect("recovered despite the comment containing <manifest");
+        assert_eq!(manifest.organizations[0].items[0].identifier, "i");
+        assert!(findings.iter().any(|f| f.rule_id == RULE_UNDECLARED_NS));
     }
 
     #[test]
