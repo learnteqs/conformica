@@ -139,6 +139,9 @@ pub fn total_time(events: &[SessionEvent]) -> Option<TotalTime> {
         let Some(element) = event.args.first() else {
             continue;
         };
+        // A package is a single SCORM version (the wrapper instantiates exactly
+        // one API), so every session_time shares one spelling — the element name
+        // tells us the version; mixing 1.2 and 2004 in an attempt can't arise.
         let v2004 = match element.as_str() {
             "cmi.core.session_time" => false,
             "cmi.session_time" => true,
