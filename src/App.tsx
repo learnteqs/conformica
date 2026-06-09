@@ -33,6 +33,7 @@ function App() {
   // "resume". lastLaunch is the unit to re-run for relaunch/reset after the
   // stage is torn down (terminate/force-kill clear stageTarget but not this).
   const [stageEntry, setStageEntry] = useState<string>("ab-initio");
+  const [stageToken, setStageToken] = useState<string>("");
   const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
@@ -41,9 +42,12 @@ function App() {
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
-  // The prior attempt's suspend_data, handed to the wrapper over the resume
-  // handshake (it can be up to the 64000-char SPM, too large for the URL).
-  const pendingResumeRef = useRef<string>("");
+  // Per-launch resume seeds (suspend_data, up to the 64000-char SPM — too large
+  // for the URL), keyed by a launch token the wrapper echoes in the handshake.
+  // Keyed rather than a single ref so a rapid relaunch can't hand one wrapper
+  // another launch's data; consumed (deleted) when the wrapper claims it.
+  const resumeSeedsRef = useRef<Map<string, string>>(new Map());
+  const launchTokenRef = useRef(0);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -124,14 +128,17 @@ function App() {
       const data = event.data as {
         conformicaScorm?: CapturedCall[];
         conformicaResumeReady?: boolean;
+        conformicaResumeToken?: string;
       };
       // Resume handshake (SES-05): the wrapper asks for the prior attempt's
-      // suspend_data; send it back so it seeds the CMI before the SCO loads.
+      // suspend_data, echoing its launch token; reply with that launch's seed so
+      // it seeds the CMI before the SCO loads. Keyed by token so a rapid relaunch
+      // can't deliver the wrong attempt's data.
       if (data?.conformicaResumeReady) {
-        (event.source as Window).postMessage(
-          { conformicaSuspendData: pendingResumeRef.current },
-          event.origin,
-        );
+        const token = typeof data.conformicaResumeToken === "string" ? data.conformicaResumeToken : "";
+        const suspendData = resumeSeedsRef.current.get(token) ?? "";
+        resumeSeedsRef.current.delete(token);
+        (event.source as Window).postMessage({ conformicaSuspendData: suspendData }, event.origin);
         return;
       }
       if (Array.isArray(data?.conformicaScorm)) {
@@ -198,8 +205,10 @@ function App() {
       return;
     }
     const resume = await invoke<ResumeState | null>("get_resume_state").catch(() => null);
-    pendingResumeRef.current = resume?.suspend_data ?? "";
+    const token = String((launchTokenRef.current += 1));
+    if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
     setStageEntry(resume ? "resume" : "ab-initio");
+    setStageToken(token);
     setLastLaunch(target);
     await invoke("start_scorm_session").catch(() => {});
     setStageTarget(target);
@@ -273,7 +282,7 @@ function App() {
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageTarget
-      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER, stageEntry)
+      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER, stageEntry, stageToken)
       : null;
 
   return (

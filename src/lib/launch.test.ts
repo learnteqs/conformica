@@ -25,8 +25,8 @@ describe("hostUrl", () => {
   const learner = { id: "L1", name: "Ada Lovelace" };
   const query = (url: string) => new URLSearchParams(url.split("?")[1]);
 
-  it("builds the wrapper URL with a root-relative sco, version, learner, and entry", () => {
-    const url = hostUrl("content://localhost", { url: "index.html" }, "12", learner, "ab-initio");
+  it("builds the wrapper URL with a root-relative sco, version, learner, entry, token", () => {
+    const url = hostUrl("content://localhost", { url: "index.html" }, "12", learner, "ab-initio", "1");
     expect(url.startsWith("content://localhost/__conformica__/host.html?")).toBe(true);
     const q = query(url);
     expect(q.get("sco")).toBe("/index.html");
@@ -34,6 +34,7 @@ describe("hostUrl", () => {
     expect(q.get("learnerId")).toBe("L1");
     expect(q.get("learnerName")).toBe("Ada Lovelace");
     expect(q.get("entry")).toBe("ab-initio");
+    expect(q.get("token")).toBe("1");
     expect(q.get("launchData")).toBeNull();
   });
 
@@ -44,10 +45,12 @@ describe("hostUrl", () => {
       "2004",
       learner,
       "resume",
+      "7",
     );
     const q = query(url);
     expect(q.get("sco")).toBe("/sub/a.html?p=1");
     expect(q.get("entry")).toBe("resume");
+    expect(q.get("token")).toBe("7");
     expect(q.get("launchData")).toBe("seed");
     expect(q.get("masteryScore")).toBe("0.8");
   });

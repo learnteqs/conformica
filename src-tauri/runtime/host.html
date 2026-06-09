@@ -36,6 +36,9 @@
       // to the 64000-char SPM, so on a resume the inspector sends it by postMessage
       // (below) instead — it can't truncate the way a URL might.
       const entry = params.get("entry") || "ab-initio";
+      // Per-launch token echoed in the resume request so the inspector returns
+      // THIS launch's suspend_data even if a rapid relaunch moved on.
+      const token = params.get("token") || "";
 
       const METHODS_12 = [
         "LMSInitialize", "LMSFinish", "LMSGetValue", "LMSSetValue",
@@ -107,15 +110,30 @@
         // Ask the inspector for the prior attempt's suspend_data and seed it
         // before the SCO initializes. Only the inspector (our parent) can answer;
         // the not-yet-loaded SCO can't, and a SCO can't impersonate window.parent.
+        let seeded = false;
         window.addEventListener("message", function onSeed(e) {
           if (e.source !== parent) return;
           const data = e.data && e.data.conformicaSuspendData;
           if (typeof data !== "string") return;
+          seeded = true;
           window.removeEventListener("message", onSeed);
           api.cmi.suspend_data = data; // same element path in 1.2 and 2004
           loadSco();
         });
-        parent.postMessage({ conformicaResumeReady: true }, "*");
+        // Echo the launch token so the reply carries THIS launch's data.
+        parent.postMessage({ conformicaResumeReady: true, conformicaResumeToken: token }, "*");
+        // Never hang (Prime Directive 2): if the seed never arrives, surface a
+        // visible error rather than hanging — or loading the SCO with no restored
+        // state, which would be a silent, corrupt resume (Prime Directive 1).
+        setTimeout(function () {
+          if (seeded) return;
+          window.removeEventListener("message", onSeed);
+          document.body.innerHTML =
+            '<p style="font:14px/1.6 system-ui,sans-serif;padding:1rem;color:#c5221f">' +
+            "Conformica could not get the resume data from the inspector, so the " +
+            "SCO was not launched (launching it without the saved state would be a " +
+            "corrupt resume). This is a Conformica bug — please report it.</p>";
+        }, 5000);
       } else {
         loadSco();
       }

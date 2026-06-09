@@ -37,6 +37,8 @@ export const DEFAULT_LEARNER: Learner = {
  * `entry` is the attempt mode (SES-05): `"ab-initio"` for a fresh attempt or
  * `"resume"` after a suspend. It rides the URL (it's tiny); the larger
  * `suspend_data` is delivered by the wrapper's postMessage handshake, not here.
+ * `token` is a per-launch id the wrapper echoes in that handshake, so the reply
+ * carries this launch's data even if a rapid relaunch moved on.
  */
 export function hostUrl(
   origin: string,
@@ -44,6 +46,7 @@ export function hostUrl(
   version: "12" | "2004",
   learner: Learner,
   entry: string,
+  token: string,
 ): string {
   const params = new URLSearchParams({
     sco: `/${target.url.replace(/^\/+/, "")}`,
@@ -51,6 +54,7 @@ export function hostUrl(
     learnerId: learner.id,
     learnerName: learner.name,
     entry,
+    token,
   });
   if (target.data_from_lms != null) params.set("launchData", target.data_from_lms);
   if (target.mastery_score != null) params.set("masteryScore", target.mastery_score);
