@@ -320,6 +320,38 @@ pub const RULES: &[RuleMeta] = &[
         RuleArea::Runtime,
         Attribution::Content,
     ),
+    m(
+        runtime::RULE_EXIT_CONSISTENCY,
+        "exit='suspend' but no suspend_data written",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_INTERACTION_RESPONSE,
+        "Content wrote an invalid interaction value",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_NAV_REQUEST,
+        "Content made an invalid navigation request",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_CREDIT_MODE,
+        "Tracking written in browse/review or no-credit mode",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
 ];
 
 /// All declared rules (FR-CNF-01 enumeration; backs `--list-rules` / the UI).
@@ -438,12 +470,13 @@ mod tests {
 
     #[test]
     fn registry_covers_every_area_and_is_the_expected_size() {
-        // 32 Phase-1 rules: 10 ING + 14 VAL + 8 RT (4 lifecycle + 4 data-model).
+        // 36 Phase-1 rules: 10 ING + 14 VAL + 12 RT (4 lifecycle + 8 data-model).
         assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
         assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
         assert!(meta(runtime::RULE_CALL_BEFORE_INIT).is_some());
         assert!(meta(runtime::RULE_STATUS_VOCAB).is_some());
-        assert_eq!(RULES.len(), 32);
+        assert!(meta(runtime::RULE_INTERACTION_RESPONSE).is_some());
+        assert_eq!(RULES.len(), 36);
     }
 
     #[test]

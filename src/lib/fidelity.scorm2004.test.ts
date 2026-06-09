@@ -126,4 +126,46 @@ describe("SCORM 2004 LMS fidelity", () => {
     expect(api.SetValue("cmi.objectives.0.score.scaled", "0.5")).toBe("true");
     expect(api.GetValue("cmi.objectives.0.score.scaled")).toBe("0.5");
   });
+
+  it("rejects an out-of-vocabulary exit value with error 406", () => {
+    // Backs RT-EXIT-CONSISTENCY's siblings: cmi.exit vocab is enforced.
+    for (const v of ["suspend", "normal", "logout", "time-out", ""])
+      expect(api.SetValue("cmi.exit", v)).toBe("true");
+    expect(api.SetValue("cmi.exit", "bogus")).toBe("false");
+    expect(api.GetLastError()).toBe("406");
+  });
+
+  it("enforces interaction learner_response vs type and result vocabulary", () => {
+    // Backs RT-INTERACTION-RESPONSE — the three ways content can send a bad value.
+    api.SetValue("cmi.interactions.0.id", "q1");
+    api.SetValue("cmi.interactions.0.type", "true-false");
+    expect(api.SetValue("cmi.interactions.0.learner_response", "true")).toBe("true");
+    expect(api.SetValue("cmi.interactions.0.learner_response", "bogus")).toBe("false");
+    expect(api.GetLastError()).toBe("406"); // type/format mismatch
+    expect(api.SetValue("cmi.interactions.0.result", "bogusresult")).toBe("false");
+    expect(api.GetLastError()).toBe("406"); // result vocabulary
+    // learner_response before type is set → dependency not established (408).
+    api.SetValue("cmi.interactions.1.id", "q2");
+    expect(api.SetValue("cmi.interactions.1.learner_response", "x")).toBe("false");
+    expect(api.GetLastError()).toBe("408");
+  });
+
+  it("captures adl.nav.request (write-only) and rejects a bad request with 406", () => {
+    // Backs RT-NAV-REQUEST and S20-06 capture: nav requests are write-only; the LMS
+    // accepts legal requests and refuses out-of-vocabulary ones.
+    expect(api.GetValue("adl.nav.request")).toBe(""); // write-only
+    expect(api.GetLastError()).toBe("405");
+    for (const v of ["continue", "previous", "exit", "exitAll"])
+      expect(api.SetValue("adl.nav.request", v)).toBe("true");
+    expect(api.SetValue("adl.nav.request", "bogus")).toBe("false");
+    expect(api.GetLastError()).toBe("406");
+  });
+
+  it("exposes credit/mode as read-only with normal defaults", () => {
+    // Backs RT-CREDIT-MODE: mode/credit are LMS-set; Phase 1 launches normal+credit.
+    expect(api.GetValue("cmi.mode")).toBe("normal");
+    expect(api.GetValue("cmi.credit")).toBe("credit");
+    expect(api.SetValue("cmi.mode", "browse")).toBe("false");
+    expect(api.GetLastError()).toBe("404");
+  });
 });

@@ -32,6 +32,21 @@ pub const RULE_OBJECTIVE_ID_UNIQUE: &str = "RT-OBJECTIVE-ID-UNIQUE";
 /// Content wrote `suspend_data` longer than the spec's SPM (4096 / 64000) — an
 /// interoperability risk: a conformant-minimum LMS may truncate it (S12-04/S20-04).
 pub const RULE_SUSPEND_DATA_SPM: &str = "RT-SUSPEND-DATA-SPM";
+/// Content set `exit`/`cmi.core.exit` to `"suspend"` but wrote no `suspend_data`
+/// in that session — there is nothing to restore on resume (S12-04 exit/entry
+/// consistency). A logical inconsistency the LMS accepts.
+pub const RULE_EXIT_CONSISTENCY: &str = "RT-EXIT-CONSISTENCY";
+/// Content wrote an invalid `cmi.interactions.*` value the LMS rejected — a
+/// `learner_response`/`student_response` not matching the interaction `type`, an
+/// out-of-vocabulary `result`, or a write before `type` was set (S20-04).
+pub const RULE_INTERACTION_RESPONSE: &str = "RT-INTERACTION-RESPONSE";
+/// Content set `adl.nav.request` to a value the LMS rejected — not a legal
+/// navigation request (S20-04 / S20-06).
+pub const RULE_NAV_REQUEST: &str = "RT-NAV-REQUEST";
+/// Content wrote tracking data (score/status) while the launch `mode` was
+/// `browse`/`review` or `credit` was `no-credit` — such a session should not be
+/// recorded (S20-04 credit/mode consistency).
+pub const RULE_CREDIT_MODE: &str = "RT-CREDIT-MODE";
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -175,6 +190,10 @@ pub fn check(events: &[SessionEvent], version: &str) -> Vec<Finding> {
     findings.extend(check_completion_success(events));
     findings.extend(check_objective_ids(events));
     findings.extend(check_suspend_data_spm(events, version));
+    findings.extend(check_exit_consistency(events));
+    findings.extend(check_interaction_responses(events));
+    findings.extend(check_nav_requests(events));
+    findings.extend(check_credit_mode(events));
     findings
 }
 
@@ -337,6 +356,179 @@ fn check_suspend_data_spm(events: &[SessionEvent], version: &str) -> Vec<Finding
         }
     }
     findings
+}
+
+/// RT-EXIT-CONSISTENCY: per session, content's final accepted `exit` value is
+/// `"suspend"` but it wrote no `suspend_data` — on resume there is nothing to
+/// restore. A logical inconsistency the LMS accepts.
+fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (_, events) in by_session(events) {
+        let mut last_exit: Option<String> = None;
+        let mut wrote_suspend_data = false;
+        let mut exit_seq = 0;
+        for e in &events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(element) = e.args.first() else {
+                continue;
+            };
+            match element.as_str() {
+                "cmi.core.exit" | "cmi.exit" => {
+                    last_exit = e.args.get(1).cloned();
+                    exit_seq = e.seq;
+                }
+                "cmi.suspend_data" => wrote_suspend_data = true,
+                _ => {}
+            }
+        }
+        if last_exit.as_deref() == Some("suspend") && !wrote_suspend_data {
+            findings.push(cf(
+                RULE_EXIT_CONSISTENCY,
+                Severity::Warning,
+                format!(
+                    "content set exit to 'suspend' (seq {exit_seq}) but wrote no cmi.suspend_data; there is nothing to restore on resume"
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-INTERACTION-RESPONSE: a rejected write to a `cmi.interactions.*` element —
+/// content sent an interaction value the LMS refused (type/response mismatch,
+/// out-of-vocabulary result, or a write before `type` was set).
+fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in current_attempt(events) {
+        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+            continue;
+        }
+        let Some(element) = e.args.first() else {
+            continue;
+        };
+        if !element.starts_with("cmi.interactions.") {
+            continue;
+        }
+        if e.error_code.as_deref().unwrap_or("0") != "0" {
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            findings.push(cf(
+                RULE_INTERACTION_RESPONSE,
+                Severity::Error,
+                format!(
+                    "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    e.seq,
+                    e.error_code.as_deref().unwrap_or("?"),
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-NAV-REQUEST: a rejected write to `adl.nav.request` — content asked for a
+/// navigation request the LMS refused as not legal.
+fn check_nav_requests(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in current_attempt(events) {
+        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+            continue;
+        }
+        if e.args.first().map(String::as_str) != Some("adl.nav.request") {
+            continue;
+        }
+        if e.error_code.as_deref().unwrap_or("0") != "0" {
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            findings.push(cf(
+                RULE_NAV_REQUEST,
+                Severity::Error,
+                format!(
+                    "content set adl.nav.request to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    e.seq,
+                    e.error_code.as_deref().unwrap_or("?"),
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-CREDIT-MODE: per session, content wrote tracking data (score/status) while
+/// the launch `mode` was `browse`/`review` or `credit` was `no-credit` — such a
+/// session should not be recorded. `mode`/`credit` are read-only and LMS-set, so
+/// we learn their values from the content's own reads of them.
+///
+/// Phase 1 always launches in `normal` mode with `credit`, so the precondition
+/// never holds in practice (see `docs/decisions.md`); the rule is correct and
+/// ready for when a launch-mode selector lands, and fires under test by seeding
+/// the read. It produces no false negatives meanwhile — there is no browse/review
+/// session to miss.
+fn check_credit_mode(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (_, events) in by_session(events) {
+        // The mode/credit the content observed, from its most recent read of each.
+        let mut mode = String::from("normal");
+        let mut credit = String::from("credit");
+        for e in &events {
+            if e.kind != EventKind::ScormCall {
+                continue;
+            }
+            if e.function.contains("GetValue") {
+                if let (Some(element), Some(value)) = (e.args.first(), e.return_value.as_deref()) {
+                    match element.as_str() {
+                        "cmi.core.lesson_mode" | "cmi.mode" => mode = value.to_string(),
+                        "cmi.core.credit" | "cmi.credit" => credit = value.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let untracked = matches!(mode.as_str(), "browse" | "review") || credit == "no-credit";
+        if !untracked {
+            continue;
+        }
+        for e in &events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            if e.args.first().is_some_and(|el| is_tracking(el)) {
+                let reason = if credit == "no-credit" {
+                    "credit is 'no-credit'".to_string()
+                } else {
+                    format!("mode is '{mode}'")
+                };
+                findings.push(cf(
+                    RULE_CREDIT_MODE,
+                    Severity::Warning,
+                    format!(
+                        "content wrote tracking data {} (seq {}) while {reason}; this session should not be recorded",
+                        e.args.first().map(String::as_str).unwrap_or(""),
+                        e.seq,
+                    ),
+                ));
+                break; // one finding per session is enough to flag the issue
+            }
+        }
+    }
+    findings
+}
+
+/// Whether an element is recordable tracking data (score or completion/success
+/// status) — what a `browse`/`review`/`no-credit` session should not write.
+fn is_tracking(element: &str) -> bool {
+    element.starts_with("cmi.core.score.")
+        || element.starts_with("cmi.score.")
+        || matches!(
+            element,
+            "cmi.core.lesson_status" | "cmi.completion_status" | "cmi.success_status"
+        )
 }
 
 #[cfg(test)]
@@ -696,6 +888,143 @@ mod tests {
             count(
                 &run(vec![set("cmi.suspend_data", &at_12, "0")], "12"),
                 RULE_SUSPEND_DATA_SPM
+            ),
+            0
+        );
+    }
+
+    /// An accepted GetValue with a return value — used to seed mode/credit reads.
+    fn got(element: &str, value: &str) -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "GetValue".to_string(),
+            args: vec![element.to_string()],
+            return_value: Some(value.to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    #[test]
+    fn exit_consistency_flags_suspend_without_suspend_data() {
+        // Final exit is 'suspend' but no suspend_data written → flagged.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.exit", "suspend", "0")], "12"),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            1
+        );
+        // Suspend with suspend_data written → consistent, no finding.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.suspend_data", "state", "0"),
+                        set("cmi.exit", "suspend", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            0
+        );
+        // A non-suspend exit is fine.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.exit", "logout", "0")], "12"),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn interaction_response_flags_a_rejected_interaction_write() {
+        // A learner_response the LMS rejected (type mismatch) → flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![set("cmi.interactions.0.learner_response", "bogus", "406")],
+                    "2004",
+                ),
+                RULE_INTERACTION_RESPONSE,
+            ),
+            1
+        );
+        // An accepted interaction write is not flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![set("cmi.interactions.0.learner_response", "true", "0")],
+                    "2004",
+                ),
+                RULE_INTERACTION_RESPONSE,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn nav_request_flags_a_rejected_navigation_request() {
+        assert_eq!(
+            count(
+                &run(vec![set("adl.nav.request", "bogus", "406")], "2004"),
+                RULE_NAV_REQUEST,
+            ),
+            1
+        );
+        // A legal, accepted navigation request is not flagged.
+        assert_eq!(
+            count(
+                &run(vec![set("adl.nav.request", "continue", "0")], "2004"),
+                RULE_NAV_REQUEST,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn credit_mode_flags_tracking_writes_in_browse_mode() {
+        // Content read mode='browse' then wrote a score → flagged once.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        got("cmi.mode", "browse"),
+                        set("cmi.score.scaled", "0.9", "0"),
+                        set("cmi.completion_status", "completed", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_CREDIT_MODE,
+            ),
+            1 // one per session, not per tracking write
+        );
+        // no-credit likewise.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        got("cmi.core.credit", "no-credit"),
+                        set("cmi.core.lesson_status", "passed", "0"),
+                    ],
+                    "12",
+                ),
+                RULE_CREDIT_MODE,
+            ),
+            1
+        );
+        // The Phase-1 reality: normal mode + credit → never flagged (dormant rule).
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        got("cmi.mode", "normal"),
+                        set("cmi.score.scaled", "0.9", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_CREDIT_MODE,
             ),
             0
         );

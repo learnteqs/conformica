@@ -132,4 +132,25 @@ describe("SCORM 1.2 LMS fidelity", () => {
     expect(seeded.LMSGetValue("cmi.launch_data")).toBe("seed-data");
     expect(seeded.LMSGetValue("cmi.student_data.mastery_score")).toBe("0.8");
   });
+
+  it("rejects an out-of-vocabulary exit value with error 405", () => {
+    // Backs RT-EXIT-CONSISTENCY's siblings: the LMS refuses a bad exit value, so a
+    // rejected exit write is a real content fault (1.2 uses 405 for vocabulary).
+    for (const v of ["suspend", "logout", "time-out", ""])
+      expect(api.LMSSetValue("cmi.core.exit", v)).toBe("true");
+    expect(api.LMSSetValue("cmi.core.exit", "bogus")).toBe("false");
+    expect(api.LMSGetLastError()).toBe("405");
+  });
+
+  it("rejects an out-of-vocabulary interaction result with error 405", () => {
+    // Backs RT-INTERACTION-RESPONSE: a bad result vocabulary is refused.
+    expect(api.LMSSetValue("cmi.interactions.0.result", "correct")).toBe("true");
+    expect(api.LMSSetValue("cmi.interactions.0.result", "bogus")).toBe("false");
+    expect(api.LMSGetLastError()).toBe("405");
+  });
+
+  it("defaults lesson_mode to normal and credit (read-only)", () => {
+    // Backs RT-CREDIT-MODE: Phase 1 launches normal; lesson_mode/credit are LMS-set.
+    expect(api.LMSGetValue("cmi.core.lesson_mode")).toBe("normal");
+  });
 });
