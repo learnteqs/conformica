@@ -125,6 +125,13 @@ function App() {
     setManifestSummary(null);
     setStageTarget(null);
     setManifest(null);
+    // Drop the prior package's captured calls and derived views so they don't
+    // linger until the new SCO streams its first event. The canonical Rust store
+    // is reset in load_package; this keeps the UI in lockstep (and avoids a
+    // seq-space collision in the merge-by-seq reconciliation).
+    setEvents([]);
+    setSessionFindings([]);
+    setCmiModel([]);
     try {
       const result = await invoke<LoadResult>("load_package", { path });
       setPkg(result);

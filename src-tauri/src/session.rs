@@ -97,6 +97,15 @@ impl SessionStore {
         let start = self.events.partition_point(|event| event.seq < since);
         &self.events[start..]
     }
+
+    /// Clear the store for a freshly loaded package. The canonical store is
+    /// per-package: one package's captured calls (and the findings / CMI model
+    /// derived from them) must never bleed into the next, so a new load starts
+    /// from an empty log with session and seq numbering reset. Sessions *within*
+    /// one package still accumulate — see [`start_session`](Self::start_session).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 #[cfg(test)]
@@ -149,6 +158,26 @@ mod tests {
         assert_eq!(store.events()[1].session_id, 2);
         // seq stays monotonic across sessions.
         assert_eq!(store.events()[1].seq, 1);
+    }
+
+    #[test]
+    fn reset_clears_the_log_and_restarts_numbering() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![call("LMSInitialize", 1), call("LMSFinish", 2)]);
+        assert!(!store.events().is_empty());
+
+        store.reset();
+        assert!(store.events().is_empty());
+
+        // A newly loaded package numbers sessions and seqs from the start again,
+        // so the prior package's seq-space can't collide with the new one (which
+        // would corrupt the UI's merge-by-seq reconciliation).
+        let sid = store.start_session();
+        assert_eq!(sid, 1);
+        let stored = store.record_scorm(vec![call("LMSInitialize", 3)]);
+        assert_eq!(stored[0].seq, 0);
+        assert_eq!(stored[0].session_id, 1);
     }
 
     #[test]

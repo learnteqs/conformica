@@ -150,6 +150,11 @@ async fn load_package(
     // must not evict the previously-good package's workspace (FR-ING-02).
     if outcome.workspace.is_some() {
         *state.current.lock().unwrap() = outcome.workspace;
+        // A newly loaded package is a fresh conformance session: drop the prior
+        // package's captured calls (and the findings / CMI model derived from
+        // them) so they cannot bleed into the new package's verdict or panes
+        // (Prime Directive 1). Only on success, for the same reason as above.
+        state.session.lock().unwrap().reset();
     }
     Ok(outcome.result)
 }
