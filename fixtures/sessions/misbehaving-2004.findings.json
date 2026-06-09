@@ -1,9 +1,9 @@
 [
   {
     "rule_id": "RT-COMPLETION-SUCCESS",
-    "severity": "warning",
+    "severity": "info",
     "attribution": "content",
-    "message": "cmi.success_status set to 'passed' (seq 1) while cmi.completion_status is 'unset', not 'completed'",
+    "message": "cmi.success_status is 'passed' (seq 1) while cmi.completion_status is 'unset', not 'completed'",
     "citation": "[SCORM12]/[SCORM2004] RTE",
     "event_seq": 1
   },

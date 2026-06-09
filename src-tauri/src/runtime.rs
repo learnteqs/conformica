@@ -24,8 +24,9 @@ pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
 /// Content attempted to set a status element to an out-of-vocabulary value (the
 /// LMS rejected it). Flagged from the rejected attempt (S12-04/S20-04).
 pub const RULE_STATUS_VOCAB: &str = "RT-STATUS-VOCAB";
-/// Content reported `success_status="passed"` without `completion_status="completed"`
-/// — a logical inconsistency the LMS accepts but the spec forbids (S20-04).
+/// The session ended with `success_status="passed"` but `completion_status` not
+/// `"completed"` — informational (the 2004 spec treats the two as orthogonal, so
+/// this is an observation to review, not a violation) (S20-04).
 pub const RULE_COMPLETION_SUCCESS: &str = "RT-COMPLETION-SUCCESS";
 /// Content reused an objective id across indices in one session (S12-04/S20-04).
 pub const RULE_OBJECTIVE_ID_UNIQUE: &str = "RT-OBJECTIVE-ID-UNIQUE";
@@ -258,13 +259,17 @@ fn check_status_vocab(events: &[SessionEvent]) -> Vec<Finding> {
     findings
 }
 
-/// RT-COMPLETION-SUCCESS: `success_status="passed"` while `completion_status`
-/// isn't `"completed"` — a logical inconsistency the LMS accepts (2004). One per
-/// session, fired on the offending accepted write.
+/// RT-COMPLETION-SUCCESS: the session's *final* `success_status="passed"` while
+/// its *final* `completion_status` isn't `"completed"`. Informational (the spec
+/// treats the two as orthogonal — passing an assessment without completing the
+/// content is legal), so this never moves the verdict. Evaluated on the final
+/// values, not streaming, so a legal write order (`success` before `completion`)
+/// is not falsely flagged.
 fn check_completion_success(events: &[SessionEvent]) -> Vec<Finding> {
     let mut findings = Vec::new();
     for events in by_session(events).values() {
-        let mut completion = String::new();
+        let mut completion: Option<String> = None;
+        let mut success: Option<(String, u64)> = None;
         for e in events {
             if e.kind != EventKind::ScormCall
                 || !is_set(&e.function)
@@ -277,21 +282,23 @@ fn check_completion_success(events: &[SessionEvent]) -> Vec<Finding> {
             };
             let value = e.args.get(1).map(String::as_str).unwrap_or("");
             match element.as_str() {
-                "cmi.completion_status" => completion = value.to_string(),
-                "cmi.success_status" if value == "passed" && completion != "completed" => {
-                    findings.push(cf(
-                        RULE_COMPLETION_SUCCESS,
-                        Severity::Warning,
-                        e.seq,
-                        format!(
-                            "cmi.success_status set to 'passed' (seq {}) while cmi.completion_status is '{}', not 'completed'",
-                            e.seq,
-                            if completion.is_empty() { "unset" } else { completion.as_str() },
-                        ),
-                    ));
-                    break;
-                }
+                // Last accepted write wins — we judge the session's final state.
+                "cmi.completion_status" => completion = Some(value.to_string()),
+                "cmi.success_status" => success = Some((value.to_string(), e.seq)),
                 _ => {}
+            }
+        }
+        if let Some((success, seq)) = success {
+            if success == "passed" && completion.as_deref() != Some("completed") {
+                findings.push(cf(
+                    RULE_COMPLETION_SUCCESS,
+                    Severity::Info,
+                    seq,
+                    format!(
+                        "cmi.success_status is 'passed' (seq {seq}) while cmi.completion_status is '{}', not 'completed'",
+                        completion.as_deref().unwrap_or("unset"),
+                    ),
+                ));
             }
         }
     }
@@ -901,13 +908,14 @@ mod tests {
 
     #[test]
     fn completion_success_flags_passed_without_completed() {
-        assert_eq!(
-            count(
-                &run(vec![set("cmi.success_status", "passed", "0")], "2004"),
-                RULE_COMPLETION_SUCCESS
-            ),
-            1
-        );
+        // Passed with completion left unset → informational finding (Info).
+        let findings = run(vec![set("cmi.success_status", "passed", "0")], "2004");
+        assert_eq!(count(&findings, RULE_COMPLETION_SUCCESS), 1);
+        assert!(findings
+            .iter()
+            .find(|f| f.rule_id == RULE_COMPLETION_SUCCESS)
+            .is_some_and(|f| f.severity == Severity::Info));
+
         // Completed first → consistent, no finding.
         assert_eq!(
             count(
@@ -915,6 +923,23 @@ mod tests {
                     vec![
                         set("cmi.completion_status", "completed", "0"),
                         set("cmi.success_status", "passed", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_COMPLETION_SUCCESS,
+            ),
+            0
+        );
+
+        // Regression: the *reverse* (and equally legal) order — passed THEN
+        // completed — is a consistent final state and must NOT be flagged. The
+        // old streaming check fired here (it saw passed before completed).
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.success_status", "passed", "0"),
+                        set("cmi.completion_status", "completed", "0"),
                     ],
                     "2004",
                 ),

@@ -299,7 +299,7 @@ pub const RULES: &[RuleMeta] = &[
     m(
         runtime::RULE_COMPLETION_SUCCESS,
         "success_status='passed' without completion_status='completed'",
-        Severity::Warning,
+        Severity::Info,
         RTE,
         RuleArea::Runtime,
         Attribution::Content,

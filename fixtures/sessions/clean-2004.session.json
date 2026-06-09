@@ -5,8 +5,8 @@
     {
       "session": [
         { "function": "Initialize", "args": [""], "return_value": "true", "error_code": "0", "timestamp_ms": 1000 },
-        { "function": "SetValue", "args": ["cmi.completion_status", "completed"], "return_value": "true", "error_code": "0", "timestamp_ms": 1100 },
-        { "function": "SetValue", "args": ["cmi.success_status", "passed"], "return_value": "true", "error_code": "0", "timestamp_ms": 1150 },
+        { "function": "SetValue", "args": ["cmi.success_status", "passed"], "return_value": "true", "error_code": "0", "timestamp_ms": 1100 },
+        { "function": "SetValue", "args": ["cmi.completion_status", "completed"], "return_value": "true", "error_code": "0", "timestamp_ms": 1150 },
         { "function": "SetValue", "args": ["cmi.score.scaled", "0.9"], "return_value": "true", "error_code": "0", "timestamp_ms": 1200 },
         { "function": "Commit", "args": [""], "return_value": "true", "error_code": "0", "timestamp_ms": 1300 },
         { "function": "Terminate", "args": [""], "return_value": "true", "error_code": "0", "timestamp_ms": 1400 }
