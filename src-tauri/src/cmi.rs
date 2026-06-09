@@ -65,6 +65,43 @@ pub fn project(events: &[SessionEvent]) -> Vec<CmiElement> {
     by_element.into_values().collect()
 }
 
+/// What to seed into the next launch when the last attempt suspended (SES-05).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResumeState {
+    /// `cmi.core.entry` / `cmi.entry` for the next launch (always `"resume"` here).
+    pub entry: String,
+    /// `cmi.suspend_data` to restore from the suspended attempt.
+    pub suspend_data: String,
+}
+
+/// The resume state for the *next* launch, derived from the most recent session:
+/// `Some` only if that session suspended (`cmi.core.exit`/`cmi.exit` = `"suspend"`),
+/// in which case the saved `suspend_data` is restored with `entry = "resume"`.
+/// `None` means start a fresh attempt. Both spec spellings handled.
+pub fn resume_state(events: &[SessionEvent]) -> Option<ResumeState> {
+    let last_session = events.iter().map(|e| e.session_id).max()?;
+    let mut exit = String::new();
+    let mut suspend_data = String::new();
+    for event in events.iter().filter(|e| e.session_id == last_session) {
+        if !is_set(&event.function) || event.error_code.as_deref().unwrap_or("0") != "0" {
+            continue;
+        }
+        let Some(element) = event.args.first() else {
+            continue;
+        };
+        let value = event.args.get(1).cloned().unwrap_or_default();
+        match element.as_str() {
+            "cmi.core.exit" | "cmi.exit" => exit = value,
+            "cmi.suspend_data" => suspend_data = value,
+            _ => {}
+        }
+    }
+    (exit == "suspend").then_some(ResumeState {
+        entry: "resume".to_string(),
+        suspend_data,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +162,41 @@ mod tests {
     #[test]
     fn an_empty_stream_projects_nothing() {
         assert!(project(&[]).is_empty());
+    }
+
+    fn events_of(calls: Vec<ScormCall>) -> Vec<SessionEvent> {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls);
+        store.events().to_vec()
+    }
+
+    #[test]
+    fn resume_state_is_set_when_the_attempt_suspended() {
+        let resume = resume_state(&events_of(vec![
+            set("cmi.suspend_data", "page-3", "0"),
+            set("cmi.core.exit", "suspend", "0"),
+        ]))
+        .unwrap();
+        assert_eq!(resume.entry, "resume");
+        assert_eq!(resume.suspend_data, "page-3");
+    }
+
+    #[test]
+    fn no_resume_state_for_a_normal_exit() {
+        let events = events_of(vec![
+            set("cmi.suspend_data", "x", "0"),
+            set("cmi.core.exit", "logout", "0"),
+        ]);
+        assert!(resume_state(&events).is_none());
+    }
+
+    #[test]
+    fn resume_state_handles_the_2004_exit_element() {
+        let events = events_of(vec![
+            set("cmi.suspend_data", "loc", "0"),
+            set("cmi.exit", "suspend", "0"),
+        ]);
+        assert_eq!(resume_state(&events).unwrap().suspend_data, "loc");
     }
 }

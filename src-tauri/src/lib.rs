@@ -263,6 +263,13 @@ fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
     cmi::project(state.session.lock().unwrap().events())
 }
 
+/// Resume state to seed the next launch if the last attempt suspended (SES-05),
+/// or `None` for a fresh attempt.
+#[tauri::command]
+fn get_resume_state(state: tauri::State<'_, AppState>) -> Option<cmi::ResumeState> {
+    cmi::resume_state(state.session.lock().unwrap().events())
+}
+
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
 /// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
 /// never a panic (Prime Directive 2).
@@ -347,7 +354,8 @@ pub fn run() {
             get_session_events,
             get_session_events_since,
             get_session_findings,
-            get_cmi_model
+            get_cmi_model,
+            get_resume_state
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
