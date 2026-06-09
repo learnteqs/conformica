@@ -11,6 +11,7 @@ pub mod ingest;
 pub mod manifest;
 mod report;
 mod rules;
+mod runtime;
 mod server;
 mod session;
 
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use findings::{Finding, Location, Severity};
 use ingest::Format;
@@ -39,6 +40,9 @@ struct ServerState {
 #[derive(Default)]
 struct AppState {
     current: Mutex<Option<ingest::Workspace>>,
+    /// The canonical session-event store — the spine every transport feeds and
+    /// every view reads (FR-SES-01). Survives a webview reload.
+    session: Mutex<session::SessionStore>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -209,6 +213,49 @@ fn content_origin() -> String {
     }
 }
 
+/// Begin a new SCORM session (the inspector calls this when a SCO launches).
+#[tauri::command]
+fn start_scorm_session(state: tauri::State<'_, AppState>) -> u64 {
+    state.session.lock().unwrap().start_session()
+}
+
+/// Record a batch of captured SCORM API calls and stream the stored events to
+/// the UI (FR-SES-01/02). The inspector relays these from the content frame's
+/// `postMessage` bridge; ordering is preserved by the store's monotonic seq.
+#[tauri::command]
+fn record_scorm_events(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    calls: Vec<session::ScormCall>,
+) -> Result<(), String> {
+    let stored = state.session.lock().unwrap().record_scorm(calls);
+    app.emit("session:events", &stored)
+        .map_err(|err| err.to_string())
+}
+
+/// The full ordered event log — fetched on first load and after a webview reload.
+#[tauri::command]
+fn get_session_events(state: tauri::State<'_, AppState>) -> Vec<session::SessionEvent> {
+    state.session.lock().unwrap().events().to_vec()
+}
+
+/// Events at or after `since` (a seq) — an incremental catch-up after a missed
+/// stream update, cheaper than re-fetching the whole log.
+#[tauri::command]
+fn get_session_events_since(
+    state: tauri::State<'_, AppState>,
+    since: u64,
+) -> Vec<session::SessionEvent> {
+    state.session.lock().unwrap().events_since(since).to_vec()
+}
+
+/// SCORM runtime conformance findings over the captured session stream
+/// (FR-S12-02/S20-02): invalid-state calls flagged from the call sequence.
+#[tauri::command]
+fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
+    runtime::check_session(state.session.lock().unwrap().events())
+}
+
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
 /// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
 /// never a panic (Prime Directive 2).
@@ -287,7 +334,12 @@ pub fn run() {
             server_health,
             load_package,
             get_manifest,
-            content_origin
+            content_origin,
+            start_scorm_session,
+            record_scorm_events,
+            get_session_events,
+            get_session_events_since,
+            get_session_findings
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

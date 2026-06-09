@@ -1,0 +1,227 @@
+//! SCORM runtime (RTE) conformance over the captured session stream
+//! (FR-S12-02 / FR-S20-02): flag API calls made in an invalid state — before
+//! `Initialize`, after `Terminate`/`LMSFinish`, or a redundant second
+//! `Initialize`. `scorm-again` answers each with the spec-correct error code; the
+//! finding here is Conformica observing that the *content* called in a bad state,
+//! detected from the call sequence (independent of the returned code). The session
+//! store stays transport-agnostic; the SCORM-specific checks live here.
+
+use std::collections::BTreeMap;
+
+use crate::findings::{Finding, Severity};
+use crate::session::SessionEvent;
+
+const RTE: &str = "[SCORM12]/[SCORM2004] RTE";
+
+/// A state-dependent API call made before `Initialize`.
+pub const RULE_CALL_BEFORE_INIT: &str = "RT-CALL-BEFORE-INIT";
+/// An API call made after `Terminate`/`LMSFinish`.
+pub const RULE_CALL_AFTER_TERMINATE: &str = "RT-CALL-AFTER-TERMINATE";
+/// `Initialize` called when the API was already initialized.
+pub const RULE_ALREADY_INITIALIZED: &str = "RT-ALREADY-INITIALIZED";
+
+#[derive(Clone, Copy)]
+enum Role {
+    Init,
+    Terminate,
+    StateDependent,
+    /// `GetLastError`/`GetErrorString`/`GetDiagnostic` — valid in any state.
+    AlwaysOk,
+    Unknown,
+}
+
+fn role(function: &str) -> Role {
+    match function {
+        "LMSInitialize" | "Initialize" => Role::Init,
+        "LMSFinish" | "Terminate" => Role::Terminate,
+        "LMSGetValue" | "LMSSetValue" | "LMSCommit" | "GetValue" | "SetValue" | "Commit" => {
+            Role::StateDependent
+        }
+        "LMSGetLastError" | "LMSGetErrorString" | "LMSGetDiagnostic" | "GetLastError"
+        | "GetErrorString" | "GetDiagnostic" => Role::AlwaysOk,
+        _ => Role::Unknown,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    NotInitialized,
+    Initialized,
+    Terminated,
+}
+
+/// Conformance findings for invalid-state calls across the session stream — one
+/// state machine per session, emitted in stable order (FR-VAL-07).
+pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut by_session: BTreeMap<u64, Vec<&SessionEvent>> = BTreeMap::new();
+    for event in events {
+        by_session.entry(event.session_id).or_default().push(event);
+    }
+    let mut findings = Vec::new();
+    for session_events in by_session.values() {
+        check_one(session_events, &mut findings);
+    }
+    findings
+}
+
+fn check_one(events: &[&SessionEvent], findings: &mut Vec<Finding>) {
+    let mut state = State::NotInitialized;
+    for event in events {
+        match role(&event.function) {
+            Role::Init => match state {
+                // We treat any Initialize as a transition; scorm-again's first
+                // Initialize always returns "true" and Phase 1 has no replay path,
+                // so a failed Initialize isn't reachable here (revisit if it is).
+                State::NotInitialized => state = State::Initialized,
+                State::Initialized => findings.push(rt(
+                    RULE_ALREADY_INITIALIZED,
+                    event,
+                    "when already initialized",
+                )),
+                State::Terminated => {
+                    findings.push(rt(RULE_CALL_AFTER_TERMINATE, event, "after termination"))
+                }
+            },
+            Role::Terminate => match state {
+                State::Initialized => state = State::Terminated,
+                State::NotInitialized => {
+                    findings.push(rt(RULE_CALL_BEFORE_INIT, event, "before initialization"))
+                }
+                State::Terminated => {
+                    findings.push(rt(RULE_CALL_AFTER_TERMINATE, event, "after termination"))
+                }
+            },
+            Role::StateDependent => match state {
+                State::Initialized => {}
+                State::NotInitialized => {
+                    findings.push(rt(RULE_CALL_BEFORE_INIT, event, "before initialization"))
+                }
+                State::Terminated => {
+                    findings.push(rt(RULE_CALL_AFTER_TERMINATE, event, "after termination"))
+                }
+            },
+            Role::AlwaysOk | Role::Unknown => {}
+        }
+    }
+}
+
+fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
+    Finding::new(
+        rule,
+        Severity::Error,
+        format!("'{}' (seq {}) was called {when}", event.function, event.seq),
+    )
+    .with_citation(RTE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::SessionStore;
+
+    /// Build a one-session stream from a list of function names, via the real store.
+    fn session(funcs: &[&str]) -> Vec<SessionEvent> {
+        use crate::session::ScormCall;
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(
+            funcs
+                .iter()
+                .map(|f| ScormCall {
+                    function: f.to_string(),
+                    args: Vec::new(),
+                    return_value: None,
+                    error_code: None,
+                    timestamp_ms: 0,
+                })
+                .collect(),
+        );
+        store.events().to_vec()
+    }
+
+    #[test]
+    fn a_valid_12_session_has_no_findings() {
+        let events = session(&[
+            "LMSInitialize",
+            "LMSSetValue",
+            "LMSGetValue",
+            "LMSCommit",
+            "LMSFinish",
+        ]);
+        assert!(check_session(&events).is_empty());
+    }
+
+    #[test]
+    fn a_valid_2004_session_has_no_findings() {
+        let events = session(&["Initialize", "SetValue", "GetValue", "Commit", "Terminate"]);
+        assert!(check_session(&events).is_empty());
+    }
+
+    #[test]
+    fn get_before_initialize_is_flagged() {
+        let events = session(&["LMSGetValue", "LMSInitialize", "LMSFinish"]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
+        assert!(findings[0].message.contains("LMSGetValue"));
+    }
+
+    #[test]
+    fn terminate_before_initialize_is_flagged() {
+        let events = session(&["Terminate"]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
+    }
+
+    #[test]
+    fn call_after_terminate_is_flagged() {
+        let events = session(&["LMSInitialize", "LMSFinish", "LMSSetValue"]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_CALL_AFTER_TERMINATE);
+    }
+
+    #[test]
+    fn redundant_initialize_is_flagged() {
+        let events = session(&["LMSInitialize", "LMSInitialize", "LMSFinish"]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_ALREADY_INITIALIZED);
+    }
+
+    #[test]
+    fn initialize_after_terminate_is_after_termination_not_already_init() {
+        let events = session(&["LMSInitialize", "LMSFinish", "LMSInitialize"]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_CALL_AFTER_TERMINATE);
+    }
+
+    #[test]
+    fn get_last_error_before_init_is_allowed() {
+        let events = session(&["LMSGetLastError", "LMSInitialize", "LMSFinish"]);
+        assert!(check_session(&events).is_empty());
+    }
+
+    #[test]
+    fn each_session_runs_its_own_state_machine() {
+        // Session 1 valid; session 2 calls GetValue before its own Initialize.
+        let mut store = SessionStore::default();
+        use crate::session::ScormCall;
+        let call = |f: &str| ScormCall {
+            function: f.to_string(),
+            args: Vec::new(),
+            return_value: None,
+            error_code: None,
+            timestamp_ms: 0,
+        };
+        store.start_session();
+        store.record_scorm(vec![call("LMSInitialize"), call("LMSFinish")]);
+        store.start_session();
+        store.record_scorm(vec![call("LMSGetValue")]);
+        let findings = check_session(store.events());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
+    }
+}

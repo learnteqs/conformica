@@ -11,15 +11,17 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "verify": "npm run verify:web && npm run build && npm run verify:rust",
+    "verify": "npm run verify:web && npm run verify:runtime && npm run build && npm run verify:rust",
     "verify:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
+    "verify:runtime": "node scripts/check-runtime.mjs",
     "verify:web": "npm run typecheck && npm run lint && npm run test"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-dialog": "^2"
+    "scorm-again": "3.0.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
