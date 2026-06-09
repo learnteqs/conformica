@@ -445,7 +445,11 @@ function App() {
               title={`LMS-accumulated across ${totalTime.sessions} session(s)`}
             >
               <span className="cmi__path">{totalTime.element}</span>
-              <span className="cmi__val">{totalTime.value}</span>
+              {/* key re-mounts the value so the flash animation replays on change */}
+              <span className="cmi__val" key={totalTime.sessions}>
+                {totalTime.value}
+              </span>
+              <span className="cmi__perm cmi__perm--ro">ro</span>
               <span className="cmi__hist">{totalTime.sessions}×</span>
             </div>
           )}
@@ -453,7 +457,12 @@ function App() {
             {cmiModel.map((el) => (
               <li key={el.element} className="cmi__el">
                 <span className="cmi__path">{el.element}</span>
-                <span className="cmi__val">{el.value || "—"}</span>
+                {/* key by write count: a new write re-mounts the value, replaying
+                    the change-flash; unchanged rows don't re-mount (FR-UI-03). */}
+                <span className="cmi__val" key={el.writes.length}>
+                  {el.value || "—"}
+                </span>
+                <span className={`cmi__perm cmi__perm--${el.permission}`}>{el.permission}</span>
                 {el.writes.length > 1 && (
                   <span className="cmi__hist" title={`${el.writes.length} writes`}>
                     {el.writes.length}×

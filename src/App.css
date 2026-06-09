@@ -233,6 +233,35 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* Change-flash (FR-UI-03): a fresh value span (re-keyed on each write) fades a
+     highlight to transparent, so an updated element briefly lights up. */
+  animation: cmi-flash 0.7s ease-out;
+  border-radius: 3px;
+}
+
+@keyframes cmi-flash {
+  from {
+    background: rgba(120, 160, 255, 0.45);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+/* Per-element content permission (FR-UI-03): rw / wo (and ro for total_time). */
+.cmi__perm {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  padding: 0 0.3rem;
+  border-radius: 3px;
+  background: #2a2f3a;
+  color: #aebbd6;
+}
+
+.cmi__perm--wo {
+  background: #3a341f;
+  color: #d4c06f;
 }
 
 .cmi__hist {

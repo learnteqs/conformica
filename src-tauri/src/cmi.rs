@@ -24,12 +24,27 @@ pub struct CmiElement {
     pub element: String,
     /// Current value — the most recent successful write.
     pub value: String,
+    /// The element's content-side permission: `"wo"` (write-only) or `"rw"`
+    /// (read/write). Read-only elements never appear here — content can't write
+    /// them, so they produce no accepted `SetValue` (FR-UI-03 permission display).
+    pub permission: &'static str,
     pub writes: Vec<CmiWrite>,
 }
 
 /// `Set` is the only call that writes data; both spec spellings.
 fn is_set(function: &str) -> bool {
     function == "LMSSetValue" || function == "SetValue"
+}
+
+/// Content-side permission of a data-model element. Only `session_time` and
+/// `exit` are write-only (content sets them but can't read them back — error
+/// 404/405); everything content can successfully set is read/write. (Read-only
+/// elements are unreachable here; a write to one is rejected, so it's never data.)
+fn permission(element: &str) -> &'static str {
+    match element {
+        "cmi.core.session_time" | "cmi.session_time" | "cmi.core.exit" | "cmi.exit" => "wo",
+        _ => "rw",
+    }
 }
 
 /// Project successful `SetValue` calls into the data-model tree: one entry per
@@ -57,6 +72,7 @@ pub fn project(events: &[SessionEvent]) -> Vec<CmiElement> {
             .or_insert_with(|| CmiElement {
                 element: element.clone(),
                 value: String::new(),
+                permission: permission(element),
                 writes: Vec::new(),
             });
         entry.value = value.clone();
@@ -340,6 +356,19 @@ mod tests {
     #[test]
     fn an_empty_stream_projects_nothing() {
         assert!(project(&[]).is_empty());
+    }
+
+    #[test]
+    fn projects_each_elements_content_permission() {
+        let model = project_of(vec![
+            set("cmi.core.lesson_status", "completed", "0"),
+            set("cmi.core.session_time", "00:10:00", "0"),
+            set("cmi.core.exit", "suspend", "0"),
+        ]);
+        let perm = |el: &str| model.iter().find(|e| e.element == el).unwrap().permission;
+        assert_eq!(perm("cmi.core.lesson_status"), "rw");
+        assert_eq!(perm("cmi.core.session_time"), "wo"); // write-only
+        assert_eq!(perm("cmi.core.exit"), "wo"); // write-only
     }
 
     fn events_of(calls: Vec<ScormCall>) -> Vec<SessionEvent> {

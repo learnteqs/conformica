@@ -8,6 +8,8 @@ export interface CmiWrite {
 export interface CmiElement {
   element: string;
   value: string;
+  /** Content-side permission: "wo" (write-only) or "rw" (read/write). */
+  permission: string;
   writes: CmiWrite[];
 }
 
