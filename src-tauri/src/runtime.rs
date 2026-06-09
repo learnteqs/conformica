@@ -19,6 +19,8 @@ pub const RULE_CALL_BEFORE_INIT: &str = "RT-CALL-BEFORE-INIT";
 pub const RULE_CALL_AFTER_TERMINATE: &str = "RT-CALL-AFTER-TERMINATE";
 /// `Initialize` called when the API was already initialized.
 pub const RULE_ALREADY_INITIALIZED: &str = "RT-ALREADY-INITIALIZED";
+/// A session was initialized but ended without `Terminate`/`LMSFinish`.
+pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -57,14 +59,15 @@ pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
     for event in events {
         by_session.entry(event.session_id).or_default().push(event);
     }
+    let last = by_session.keys().next_back().copied();
     let mut findings = Vec::new();
-    for session_events in by_session.values() {
-        check_one(session_events, &mut findings);
+    for (session_id, session_events) in &by_session {
+        check_one(session_events, Some(*session_id) == last, &mut findings);
     }
     findings
 }
 
-fn check_one(events: &[&SessionEvent], findings: &mut Vec<Finding>) {
+fn check_one(events: &[&SessionEvent], is_last: bool, findings: &mut Vec<Finding>) {
     let mut state = State::NotInitialized;
     for event in events {
         match role(&event.function) {
@@ -103,6 +106,19 @@ fn check_one(events: &[&SessionEvent], findings: &mut Vec<Finding>) {
             Role::AlwaysOk | Role::Unknown => {}
         }
     }
+    // Content must terminate. A session that initialized but is over (a later
+    // session superseded it) yet never called Terminate/LMSFinish ended
+    // abnormally (LCH-04). The current session may still be running, so skip it.
+    if !is_last && state == State::Initialized {
+        findings.push(session_finding(
+            RULE_NEVER_TERMINATED,
+            "the session was initialized but never terminated (no Terminate/LMSFinish)".to_string(),
+        ));
+    }
+}
+
+fn session_finding(rule: &str, message: String) -> Finding {
+    Finding::new(rule, Severity::Error, message).with_citation(RTE)
 }
 
 fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
@@ -223,5 +239,56 @@ mod tests {
         let findings = check_session(store.events());
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
+    }
+
+    fn calls(funcs: &[&str]) -> Vec<crate::session::ScormCall> {
+        funcs
+            .iter()
+            .map(|f| crate::session::ScormCall {
+                function: f.to_string(),
+                args: Vec::new(),
+                return_value: None,
+                error_code: None,
+                timestamp_ms: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_superseded_session_that_never_terminated_is_flagged() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls(&["LMSInitialize", "LMSSetValue"])); // no Finish
+        store.start_session();
+        store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
+        let findings = check_session(store.events());
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|f| f.rule_id == RULE_NEVER_TERMINATED)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_current_session_is_not_flagged_never_terminated() {
+        // A single, still-current session that hasn't terminated yet is fine.
+        let events = session(&["LMSInitialize", "LMSSetValue"]);
+        assert!(check_session(&events)
+            .iter()
+            .all(|f| f.rule_id != RULE_NEVER_TERMINATED));
+    }
+
+    #[test]
+    fn a_superseded_never_initialized_session_is_not_never_terminated() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls(&["LMSGetLastError"])); // never initialized
+        store.start_session();
+        store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
+        assert!(check_session(store.events())
+            .iter()
+            .all(|f| f.rule_id != RULE_NEVER_TERMINATED));
     }
 }
