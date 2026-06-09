@@ -127,14 +127,14 @@
 **Goal:** findings become verdicts: the rule engine with coverage honesty, plus the full SCORM rule sets.
 **FRs:** CNF-01..05, S12-04, S20-04, S20-06, UI-04.
 
-- [ ] Rule engine in Rust: rules as declared units (stable id `<SPEC>-<area>-<nnn>`, title, severity, citation), enumerable registry, dev `--list-rules` surface (CNF-01).
-- [ ] Severity/verdict model as a pure function over findings+coverage; truth-table unit tests (CNF-02).
-- [ ] Coverage tracking: which rule areas ran, which data-model elements were exercised, what wasn't (CNF-03 — verdicts are always coverage-qualified).
-- [ ] Attribution: content vs package vs environment findings; uncertain → warning with both-sided wording (CNF-04); fixture review of every rule's attribution.
-- [ ] Replay determinism: recorded session → engine → byte-identical findings, run in CI (CNF-05).
-- [ ] SCORM 1.2 rule set per FSD S12-04 (lifecycle legality, status vocabulary, exit/entry consistency, SPM overruns, mastery-score analysis) — one passing + one failing fixture each.
-- [ ] SCORM 2004 rule set per FSD S20-04 + navigation request capture and truthful `request_valid` answers (S20-06).
-- [ ] Conformance panel UI: grouped findings, jump-links to triggering events, live verdict header, explicit zero-findings state (UI-04).
+- [x] Rule engine in Rust: rules as declared units (title, severity, citation), enumerable registry, dev `--list-rules` surface (CNF-01). _Ids keep the shipped descriptive `RT-*`/`VAL-*`/`ING-*` convention, not the FSD's `<SPEC>-<area>-<nnn>` sketch — CNF-01 forbids re-meaning a shipped id (see `decisions.md`)._
+- [x] Severity/verdict model as a pure function over findings+coverage; truth-table unit tests (CNF-02).
+- [x] Coverage tracking: which rule areas ran, which data-model elements were exercised, what wasn't (CNF-03 — verdicts are always coverage-qualified).
+- [x] Attribution: content vs package vs environment findings; uncertain → warning with both-sided wording (CNF-04); fixture review of every rule's attribution (the replay goldens carry each finding's attribution).
+- [x] Replay determinism: recorded session → engine → byte-identical findings, run in CI (CNF-05).
+- [x] SCORM 1.2 rule set per FSD S12-04 (lifecycle legality, status vocabulary, exit/entry consistency, SPM overruns, mastery-score analysis) — per-rule passing+failing in the runtime unit tests + end-to-end recorded-session fixtures.
+- [x] SCORM 2004 rule set per FSD S20-04 + navigation request capture (S20-06). _`request_valid.*` reads stay scorm-again's flow-only default in Phase 1 (not faked); the truthful answers for the real nav model land with multi-SCO flow in Sprint 7 (S20-07)._
+- [x] Conformance panel UI: grouped findings, jump-links to triggering events, live verdict header, explicit zero-findings state (UI-04).
 
 **Exit:** full rule corpus green; clean reference SCOs yield zero error findings; determinism test in CI.
 
