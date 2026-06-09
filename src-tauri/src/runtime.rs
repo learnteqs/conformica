@@ -183,6 +183,24 @@ mod tests {
     }
 
     #[test]
+    fn invalid_state_fixture_sequence_yields_one_before_init_finding() {
+        // The exact sequence the fixtures/selftest/invalid-state SCO drives: a
+        // read before Initialize (the SCO also calls LMSGetLastError to check the
+        // 301), then a well-formed Initialize/Finish. Exactly one finding, so the
+        // fixture's promised single RT-CALL-BEFORE-INIT is verified, not assumed.
+        let events = session(&[
+            "LMSGetValue",
+            "LMSGetLastError",
+            "LMSInitialize",
+            "LMSFinish",
+        ]);
+        let findings = check_session(&events);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
+        assert!(findings[0].message.contains("LMSGetValue"));
+    }
+
+    #[test]
     fn terminate_before_initialize_is_flagged() {
         let events = session(&["Terminate"]);
         let findings = check_session(&events);

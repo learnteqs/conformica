@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica init-reader self-test (1.2)</title>
+    <style>
+      body {
+        font: 14px/1.6 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.ok {
+        color: #137333;
+      }
+      li.bad {
+        color: #c5221f;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica init-reader self-test (SCORM 1.2)</h1>
+    <p>After <code>LMSInitialize</code>, reads back the launch context the LMS
+      seeded: the simulated learner identity (LCH-05) and the manifest's
+      <code>datafromlms</code> / <code>masteryscore</code> (S12-05). Every line
+      should be green.</p>
+    <ul id="log"></ul>
+    <script>
+      function findAPI(win) {
+        var n = 0;
+        while (win.API == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        li.className = ok ? "ok" : "bad";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 1.2 API not found via the parent walk", false);
+      } else {
+        var init = API.LMSInitialize("");
+        line("LMSInitialize → " + init, init === "true");
+        var id = API.LMSGetValue("cmi.core.student_id");
+        line("student_id → '" + id + "'", id === "conformica-learner");
+        var name = API.LMSGetValue("cmi.core.student_name");
+        line("student_name → '" + name + "'", name === "Conformica Learner");
+        var data = API.LMSGetValue("cmi.launch_data");
+        line("launch_data → '" + data + "'", data === "conformica-launch-data");
+        var mastery = API.LMSGetValue("cmi.student_data.mastery_score");
+        line("mastery_score → '" + mastery + "'", mastery === "80");
+        var finish = API.LMSFinish("");
+        line("LMSFinish → " + finish, finish === "true");
+      }
+    </script>
+  </body>
+</html>

@@ -25,7 +25,8 @@ and Linux/WebKitGTK: **pending** (the IPC-isolation guarantee is per-engine).
 
 ```bash
 # macOS / Linux
-for d in selftest/scorm12 hostile scorm12/relative-assets scorm12/minimal scorm2004/minimal; do
+for d in selftest/scorm12 selftest/scorm2004 selftest/invalid-state selftest/init-reader \
+         hostile scorm12/relative-assets scorm12/minimal scorm2004/minimal; do
   (cd "fixtures/$d" && zip -qr "/tmp/$(echo "$d" | tr / -).zip" .)
 done
 ```
@@ -80,6 +81,41 @@ Same run as B1: the **Data model** list (right pane, under Findings) shows
 After B1, reload the webview (Cmd/Ctrl-R). The call log and data model
 **repopulate** from the Rust store rather than going empty.
 
+### 🟠 B4 — 2004 runtime end-to-end (FR-S20-02)
+
+Load `selftest-scorm2004.zip`. The stage's self-test page shows **all lines
+green**: `Initialize → true`, `SetValue(completion_status, completed) → true`,
+`GetValue(completion_status) → completed`, `SetValue(score.scaled, 0.5) → true`,
+`GetValue(score.scaled) → 0.5`, `Commit → true`, `Terminate → true`. The **API
+calls** log populates with the `Initialize/SetValue/GetValue/Commit/Terminate`
+names (no `LMS` prefix), and the **Data model** shows `cmi.completion_status` =
+`completed` and `cmi.score.scaled` = `0.5`.
+
+FAIL = API not found (the 2004 `API_1484_11` path differs from 1.2) or a red line
+→ same escalation as B1.
+
+### 🟠 B5 — Invalid-state finding, live (FR-S12-02)
+
+Load `selftest-invalid-state.zip`. The SCO calls `LMSGetValue` **before**
+`LMSInitialize`. Expect:
+
+- The self-test page is **all green** — the LMS correctly returned `''` + error
+  `301` for the premature read, then the well-formed `Initialize`/`Finish` ran.
+- The **Findings** pane shows **exactly one** finding: `RT-CALL-BEFORE-INIT`
+  naming `LMSGetValue`. No `RT-NEVER-TERMINATED`, no other findings.
+
+FAIL = zero findings (Conformica missed a real conformance violation → it would
+lie clean, Prime Directive 1) or a red self-test line.
+
+### 🟠 B6 — Seeded launch context read back (FR-S12-05 / LCH-05)
+
+Load `selftest-init-reader.zip`. After `LMSInitialize`, the SCO reads the seeded
+context; expect **all green**: `student_id → conformica-learner`, `student_name
+→ Conformica Learner` (the default learner), `launch_data →
+conformica-launch-data` and `mastery_score → 80` (from the manifest's
+`datafromlms` / `masteryscore`). A red line means the seed path (manifest → Rust
+→ wrapper → cmi) broke somewhere.
+
 ### 🟠 A2 — Static SCO renders (Sprint 3)
 
 Load `scorm12-relative-assets.zip`. The SCO renders **styled** (blue heading from
@@ -99,9 +135,8 @@ version are shown, zero error findings.
 
 ## Not yet covered (need new self-test SCOs)
 
-These Sprint-4/5 behaviors are headless-tested but have no on-device fixture yet:
+These behaviors are headless-tested but have no on-device fixture yet:
 
-- **2004 runtime** end-to-end (only a 1.2 self-test SCO exists)
-- **Invalid-state findings** live (a SCO calling `GetValue` before `Initialize`)
-- **Seeded init values** visible (a SCO reading back `student_id` / `launch_data`)
 - **Suspend/resume** (a SCO setting `exit=suspend` + `suspend_data`, then relaunch)
+  — blocked on the LCH-04 relaunch flow, which isn't built yet; the fixture lands
+  with that feature.

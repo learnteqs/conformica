@@ -1467,6 +1467,71 @@ mod tests {
     }
 
     #[test]
+    fn selftest_2004_fixture_is_clean_launchable_and_detected_as_2004() {
+        let root = crate::testsupport::fixtures_root().join("selftest/scorm2004");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        // Must be detected as 2004 so the host loads the API_1484_11 runtime.
+        assert_eq!(
+            manifest.version,
+            ScormVersion::V2004 {
+                edition: Some("4th Edition".into())
+            }
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_invalid_state_fixture_is_clean_and_launchable() {
+        // The manifest itself is valid; the fixture is "invalid-state" only at
+        // runtime (the SCO calls before Initialize), which runtime.rs flags.
+        let root = crate::testsupport::fixtures_root().join("selftest/invalid-state");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert_eq!(
+            default_launch(&manifest).map(|t| t.url).as_deref(),
+            Some("index.html")
+        );
+    }
+
+    #[test]
+    fn selftest_init_reader_fixture_seeds_launch_context() {
+        let root = crate::testsupport::fixtures_root().join("selftest/init-reader");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        // The SCO asserts these exact seeded values; the launch target must carry
+        // them from the manifest or the on-device self-test would read defaults.
+        let target = default_launch(&manifest).unwrap();
+        assert_eq!(target.url, "index.html");
+        assert_eq!(
+            target.data_from_lms.as_deref(),
+            Some("conformica-launch-data")
+        );
+        assert_eq!(target.mastery_score.as_deref(), Some("80"));
+    }
+
+    #[test]
     fn relative_assets_fixture_is_clean_and_launchable() {
         let root = crate::testsupport::fixtures_root().join("scorm12/relative-assets");
         let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();

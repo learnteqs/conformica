@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica self-test SCO (2004)</title>
+    <style>
+      body {
+        font: 14px/1.6 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.ok {
+        color: #137333;
+      }
+      li.bad {
+        color: #c5221f;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica self-test SCO (SCORM 2004)</h1>
+    <p>Drives a scripted Initialize → Terminate sequence so the capture spine can
+      be verified on the 2004 runtime. Every line should be green.</p>
+    <ul id="log"></ul>
+    <script>
+      // The SCORM 2004 spec parent/opener walk for the API object.
+      function findAPI(win) {
+        var n = 0;
+        while (win.API_1484_11 == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API_1484_11;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        li.className = ok ? "ok" : "bad";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 2004 API (API_1484_11) not found via the parent walk", false);
+      } else {
+        var init = API.Initialize("");
+        line("Initialize → " + init, init === "true");
+        var set = API.SetValue("cmi.completion_status", "completed");
+        line("SetValue(completion_status, completed) → " + set, set === "true");
+        var got = API.GetValue("cmi.completion_status");
+        line("GetValue(completion_status) → " + got, got === "completed");
+        var setScore = API.SetValue("cmi.score.scaled", "0.5");
+        line("SetValue(score.scaled, 0.5) → " + setScore, setScore === "true");
+        var gotScore = API.GetValue("cmi.score.scaled");
+        line("GetValue(score.scaled) → " + gotScore, gotScore === "0.5");
+        var commit = API.Commit("");
+        line("Commit → " + commit, commit === "true");
+        var term = API.Terminate("");
+        line("Terminate → " + term, term === "true");
+      }
+    </script>
+  </body>
+</html>
