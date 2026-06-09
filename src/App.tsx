@@ -10,6 +10,7 @@ import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import type { CapturedCall } from "./lib/capture";
+import type { CmiElement } from "./lib/cmi";
 import "./App.css";
 
 interface ManifestResult {
@@ -31,6 +32,7 @@ function App() {
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
+  const [cmiModel, setCmiModel] = useState<CmiElement[]>([]);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -77,18 +79,19 @@ function App() {
   // live, and relay the wrapper's captured calls (validated by origin) into the
   // canonical Rust store, which re-emits them on "session:events".
   useEffect(() => {
-    const refreshFindings = () => {
+    const refreshDerived = () => {
       void invoke<Finding[]>("get_session_findings").then(setSessionFindings).catch(() => {});
+      void invoke<CmiElement[]>("get_cmi_model").then(setCmiModel).catch(() => {});
     };
     // Reconstruct after a reload, then stream live — merged by seq so the
     // snapshot and the stream can't drop or double-render entries.
     void invoke<SessionEvent[]>("get_session_events")
       .then((evs) => setEvents((prev) => mergeEventsBySeq(prev, evs)))
       .catch(() => {});
-    refreshFindings();
+    refreshDerived();
     const unlisten = listen<SessionEvent[]>("session:events", (event) => {
       setEvents((prev) => mergeEventsBySeq(prev, event.payload));
-      refreshFindings();
+      refreshDerived();
     });
     const onMessage = (event: MessageEvent) => {
       // Accept only the wrapper frame (the stage iframe), not the nested SCO —
@@ -292,6 +295,22 @@ function App() {
                   <span className="finding__loc">
                     {finding.location.file}
                     {finding.location.line != null ? `:${finding.location.line}` : ""}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <h2 className="pane__title">
+            Data model{cmiModel.length ? ` — ${cmiModel.length}` : ""}
+          </h2>
+          <ul className="cmi">
+            {cmiModel.map((el) => (
+              <li key={el.element} className="cmi__el">
+                <span className="cmi__path">{el.element}</span>
+                <span className="cmi__val">{el.value || "—"}</span>
+                {el.writes.length > 1 && (
+                  <span className="cmi__hist" title={`${el.writes.length} writes`}>
+                    {el.writes.length}×
                   </span>
                 )}
               </li>

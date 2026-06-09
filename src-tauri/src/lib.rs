@@ -5,6 +5,7 @@
 //! only jobs are to stand up the window, bind the embedded loopback server, and
 //! expose IPC commands.
 
+mod cmi;
 mod content;
 pub mod findings;
 pub mod ingest;
@@ -256,6 +257,12 @@ fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
     runtime::check_session(state.session.lock().unwrap().events())
 }
 
+/// The CMI data-model tree projected from the captured calls (FR-UI-03).
+#[tauri::command]
+fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
+    cmi::project(state.session.lock().unwrap().events())
+}
+
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
 /// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
 /// never a panic (Prime Directive 2).
@@ -339,7 +346,8 @@ pub fn run() {
             record_scorm_events,
             get_session_events,
             get_session_events_since,
-            get_session_findings
+            get_session_findings,
+            get_cmi_model
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

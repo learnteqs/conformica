@@ -160,6 +160,41 @@ body {
   flex-shrink: 0;
 }
 
+.cmi {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  font-size: 0.8rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cmi__el {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  padding: 0.12rem 0.25rem;
+}
+
+.cmi__path {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cmi__val {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmi__hist {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
 .tree {
   display: flex;
   flex-direction: column;
