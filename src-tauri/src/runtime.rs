@@ -33,9 +33,9 @@ pub const RULE_OBJECTIVE_ID_UNIQUE: &str = "RT-OBJECTIVE-ID-UNIQUE";
 /// Content wrote `suspend_data` longer than the spec's SPM (4096 / 64000) — an
 /// interoperability risk: a conformant-minimum LMS may truncate it (S12-04/S20-04).
 pub const RULE_SUSPEND_DATA_SPM: &str = "RT-SUSPEND-DATA-SPM";
-/// Content set `exit`/`cmi.core.exit` to `"suspend"` but wrote no `suspend_data`
-/// in that session — there is nothing to restore on resume (S12-04 exit/entry
-/// consistency). A logical inconsistency the LMS accepts.
+/// Content's final `exit`/`cmi.core.exit` is `"suspend"` but its final
+/// `suspend_data` is empty/unset — there is nothing to restore on resume (S12-04
+/// exit/entry consistency). A logical inconsistency the LMS accepts.
 pub const RULE_EXIT_CONSISTENCY: &str = "RT-EXIT-CONSISTENCY";
 /// Content wrote an invalid `cmi.interactions.*` value the LMS rejected — a
 /// `learner_response`/`student_response` not matching the interaction `type`, an
@@ -381,13 +381,15 @@ fn check_suspend_data_spm(events: &[SessionEvent], version: &str) -> Vec<Finding
 }
 
 /// RT-EXIT-CONSISTENCY: per session, content's final accepted `exit` value is
-/// `"suspend"` but it wrote no `suspend_data` — on resume there is nothing to
-/// restore. A logical inconsistency the LMS accepts.
+/// `"suspend"` but its final `suspend_data` is empty/unset — on resume there is
+/// nothing to restore. A logical inconsistency the LMS accepts. Judged on final
+/// values (last write wins), so an empty `suspend_data` write, or one later
+/// cleared, is caught just like never writing it.
 fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (_, events) in by_session(events) {
         let mut last_exit: Option<String> = None;
-        let mut wrote_suspend_data = false;
+        let mut suspend_data: Option<String> = None;
         let mut exit_seq = 0;
         for e in &events {
             if e.kind != EventKind::ScormCall
@@ -404,17 +406,20 @@ fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
                     last_exit = e.args.get(1).cloned();
                     exit_seq = e.seq;
                 }
-                "cmi.suspend_data" => wrote_suspend_data = true,
+                "cmi.suspend_data" => {
+                    suspend_data = Some(e.args.get(1).cloned().unwrap_or_default())
+                }
                 _ => {}
             }
         }
-        if last_exit.as_deref() == Some("suspend") && !wrote_suspend_data {
+        let has_state = suspend_data.as_deref().is_some_and(|d| !d.is_empty());
+        if last_exit.as_deref() == Some("suspend") && !has_state {
             findings.push(cf(
                 RULE_EXIT_CONSISTENCY,
                 Severity::Warning,
                 exit_seq,
                 format!(
-                    "content set exit to 'suspend' (seq {exit_seq}) but wrote no cmi.suspend_data; there is nothing to restore on resume"
+                    "content set exit to 'suspend' (seq {exit_seq}) but its cmi.suspend_data is empty; there is nothing to restore on resume"
                 ),
             ));
         }
@@ -1052,6 +1057,35 @@ mod tests {
                 RULE_EXIT_CONSISTENCY,
             ),
             0
+        );
+        // Suspend with an EMPTY suspend_data → still nothing to restore → flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.suspend_data", "", "0"),
+                        set("cmi.exit", "suspend", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            1
+        );
+        // Suspend with state that is later cleared → final is empty → flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.exit", "suspend", "0"),
+                        set("cmi.suspend_data", "state", "0"),
+                        set("cmi.suspend_data", "", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            1
         );
     }
 

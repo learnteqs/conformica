@@ -19,7 +19,7 @@
     "rule_id": "RT-EXIT-CONSISTENCY",
     "severity": "warning",
     "attribution": "content",
-    "message": "content set exit to 'suspend' (seq 8) but wrote no cmi.suspend_data; there is nothing to restore on resume",
+    "message": "content set exit to 'suspend' (seq 8) but its cmi.suspend_data is empty; there is nothing to restore on resume",
     "citation": "[SCORM12]/[SCORM2004] RTE",
     "event_seq": 8
   },

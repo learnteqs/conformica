@@ -46,6 +46,9 @@ function App() {
   // and the call seq the conformance panel last jump-linked to, to flash it.
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
+  // Timer that re-applies the jump-link flash; lets a repeated click on the same
+  // finding replay the flash (clear-then-reapply on the next tick).
+  const flashTimer = useRef<number | undefined>(undefined);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -261,11 +264,14 @@ function App() {
   }
 
   // The conformance panel's jump-link: scroll the triggering API call into view
-  // and flash it (FR-UI-04). The flash clears after the row re-mounts via its key.
+  // and flash it (FR-UI-04). Clear then re-apply on the next tick so clicking the
+  // same finding again replays the flash (a no-op setState wouldn't re-render).
   function jumpToEvent(seq: number) {
     const row = document.getElementById(`call-${seq}`);
     row?.scrollIntoView({ behavior: "smooth", block: "center" });
-    setHighlightedSeq(seq);
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    setHighlightedSeq(null);
+    flashTimer.current = window.setTimeout(() => setHighlightedSeq(seq), 0);
   }
 
   // Fetch and apply the open package's manifest. `launch` is true on a fresh
