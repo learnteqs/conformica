@@ -25,26 +25,29 @@ describe("hostUrl", () => {
   const learner = { id: "L1", name: "Ada Lovelace" };
   const query = (url: string) => new URLSearchParams(url.split("?")[1]);
 
-  it("builds the wrapper URL with a root-relative sco, version, and learner", () => {
-    const url = hostUrl("content://localhost", { url: "index.html" }, "12", learner);
+  it("builds the wrapper URL with a root-relative sco, version, learner, and entry", () => {
+    const url = hostUrl("content://localhost", { url: "index.html" }, "12", learner, "ab-initio");
     expect(url.startsWith("content://localhost/__conformica__/host.html?")).toBe(true);
     const q = query(url);
     expect(q.get("sco")).toBe("/index.html");
     expect(q.get("version")).toBe("12");
     expect(q.get("learnerId")).toBe("L1");
     expect(q.get("learnerName")).toBe("Ada Lovelace");
+    expect(q.get("entry")).toBe("ab-initio");
     expect(q.get("launchData")).toBeNull();
   });
 
-  it("includes manifest launch_data and mastery_score when present", () => {
+  it("includes manifest launch_data and mastery_score when present, and a resume entry", () => {
     const url = hostUrl(
       "http://content.localhost",
       { url: "/sub/a.html?p=1", data_from_lms: "seed", mastery_score: "0.8" },
       "2004",
       learner,
+      "resume",
     );
     const q = query(url);
     expect(q.get("sco")).toBe("/sub/a.html?p=1");
+    expect(q.get("entry")).toBe("resume");
     expect(q.get("launchData")).toBe("seed");
     expect(q.get("masteryScore")).toBe("0.8");
   });

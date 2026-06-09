@@ -6,6 +6,7 @@ function ev(seq: number): SessionEvent {
     seq,
     session_id: 1,
     transport: "scorm",
+    kind: "scorm-call",
     timestamp_ms: seq,
     function: "LMSSetValue",
     args: [],

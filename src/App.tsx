@@ -10,7 +10,7 @@ import { ManifestTree } from "./components/ManifestTree";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import type { CapturedCall } from "./lib/capture";
-import type { CmiElement } from "./lib/cmi";
+import type { CmiElement, ResumeState } from "./lib/cmi";
 import "./App.css";
 
 interface ManifestResult {
@@ -29,6 +29,11 @@ function App() {
   const [manifestSummary, setManifestSummary] = useState<string | null>(null);
   const [contentOrigin, setContentOrigin] = useState<string | null>(null);
   const [stageTarget, setStageTarget] = useState<LaunchTarget | null>(null);
+  // The attempt mode seeded into the next launch (SES-05): "ab-initio" or
+  // "resume". lastLaunch is the unit to re-run for relaunch/reset after the
+  // stage is torn down (terminate/force-kill clear stageTarget but not this).
+  const [stageEntry, setStageEntry] = useState<string>("ab-initio");
+  const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
@@ -36,6 +41,9 @@ function App() {
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
+  // The prior attempt's suspend_data, handed to the wrapper over the resume
+  // handshake (it can be up to the 64000-char SPM, too large for the URL).
+  const pendingResumeRef = useRef<string>("");
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -113,7 +121,19 @@ function App() {
       // both share the content origin, so the origin check alone is forgeable.
       if (event.source !== stageIframeRef.current?.contentWindow) return;
       if (event.origin !== contentOriginRef.current) return;
-      const data = event.data as { conformicaScorm?: CapturedCall[] };
+      const data = event.data as {
+        conformicaScorm?: CapturedCall[];
+        conformicaResumeReady?: boolean;
+      };
+      // Resume handshake (SES-05): the wrapper asks for the prior attempt's
+      // suspend_data; send it back so it seeds the CMI before the SCO loads.
+      if (data?.conformicaResumeReady) {
+        (event.source as Window).postMessage(
+          { conformicaSuspendData: pendingResumeRef.current },
+          event.origin,
+        );
+        return;
+      }
       if (Array.isArray(data?.conformicaScorm)) {
         void invoke("record_scorm_events", { calls: data.conformicaScorm }).catch(() => {});
       }
@@ -168,10 +188,42 @@ function App() {
     }
   }
 
-  // Launch a unit: start a new session, then point the stage at the wrapper.
-  function launchUnit(target: LaunchTarget | null) {
-    if (target) void invoke("start_scorm_session").catch(() => {});
+  // Launch a unit: derive the attempt mode from the canonical store (resume if
+  // the prior attempt suspended, else ab-initio), start a new session, then point
+  // the stage at the wrapper. suspend_data (which can be large) is handed over by
+  // the resume handshake, not the URL — pendingResumeRef holds it for that reply.
+  async function launchUnit(target: LaunchTarget | null) {
+    if (!target) {
+      setStageTarget(null);
+      return;
+    }
+    const resume = await invoke<ResumeState | null>("get_resume_state").catch(() => null);
+    pendingResumeRef.current = resume?.suspend_data ?? "";
+    setStageEntry(resume ? "resume" : "ab-initio");
+    setLastLaunch(target);
+    await invoke("start_scorm_session").catch(() => {});
     setStageTarget(target);
+  }
+
+  // Lifecycle controls (LCH-04). Relaunch re-runs the last unit (resuming if it
+  // suspended); reset records an attempt boundary then relaunches ab-initio;
+  // terminate is a graceful close (the content is expected to have called Finish);
+  // force-kill records an abnormal-termination marker so an un-terminated session
+  // is flagged immediately, then tears the stage down.
+  function relaunch() {
+    if (lastLaunch) void launchUnit(lastLaunch);
+  }
+  async function resetAttempt() {
+    if (!lastLaunch) return;
+    await invoke("reset_session").catch(() => {});
+    await launchUnit(lastLaunch);
+  }
+  function terminate() {
+    setStageTarget(null);
+  }
+  async function forceKill() {
+    await invoke("force_kill").catch(() => {});
+    setStageTarget(null);
   }
 
   // Fetch and apply the open package's manifest. `launch` is true on a fresh
@@ -221,7 +273,7 @@ function App() {
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageTarget
-      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER)
+      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER, stageEntry)
       : null;
 
   return (
@@ -275,6 +327,30 @@ function App() {
         </section>
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
+          {lastLaunch && (
+            <div className="controls" role="group" aria-label="Session controls">
+              <button className="controls__btn" onClick={relaunch} disabled={loading}>
+                Relaunch
+              </button>
+              <button
+                className="controls__btn"
+                onClick={() => void resetAttempt()}
+                disabled={loading}
+              >
+                Reset
+              </button>
+              <button className="controls__btn" onClick={terminate} disabled={!stageTarget}>
+                Terminate
+              </button>
+              <button
+                className="controls__btn controls__btn--danger"
+                onClick={() => void forceKill()}
+                disabled={!stageTarget}
+              >
+                Force-kill
+              </button>
+            </div>
+          )}
           {stageSrc ? (
             // The wrapper (cross-origin `content` scheme) hosts scorm-again and
             // nests the SCO; isolation is the origin boundary + CSP (FR-LCH-02).
@@ -292,6 +368,15 @@ function App() {
           </h2>
           <ul className="calls">
             {events.map((event) => {
+              // Lifecycle markers (reset / force-kill) are events too — render
+              // them as a distinct boundary row, not a SCORM call.
+              if (event.kind !== "scorm-call") {
+                return (
+                  <li key={event.seq} className={`call call--marker call--${event.kind}`}>
+                    <span className="call__fn">{event.function}</span>
+                  </li>
+                );
+              }
               const isError = event.error_code != null && event.error_code !== "0";
               return (
                 <li key={event.seq} className={`call${isError ? " call--error" : ""}`}>

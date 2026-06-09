@@ -160,6 +160,51 @@ body {
   flex-shrink: 0;
 }
 
+/* Lifecycle markers (reset / force-kill) in the call log — a boundary row. */
+.call--marker {
+  color: var(--warn);
+  font-style: italic;
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+}
+
+.call--force-kill {
+  color: #e5534b;
+}
+
+/* Session lifecycle controls (LCH-04). */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.controls__btn {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.controls__btn:hover:not(:disabled) {
+  border-color: #5a6680;
+}
+
+.controls__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.controls__btn--danger {
+  color: #e5534b;
+  border-color: #5a3a3a;
+}
+
 .cmi {
   list-style: none;
   margin: 0 0 0.5rem;

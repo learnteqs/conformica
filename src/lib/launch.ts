@@ -34,18 +34,23 @@ export const DEFAULT_LEARNER: Learner = {
  * scorm-again and nests the SCO. The SCO is passed as a root-relative `sco`
  * param so the wrapper resolves it against the package root; the learner and the
  * manifest's launch_data / mastery_score seed the initial CMI (S12-05/S20-05).
+ * `entry` is the attempt mode (SES-05): `"ab-initio"` for a fresh attempt or
+ * `"resume"` after a suspend. It rides the URL (it's tiny); the larger
+ * `suspend_data` is delivered by the wrapper's postMessage handshake, not here.
  */
 export function hostUrl(
   origin: string,
   target: LaunchTarget,
   version: "12" | "2004",
   learner: Learner,
+  entry: string,
 ): string {
   const params = new URLSearchParams({
     sco: `/${target.url.replace(/^\/+/, "")}`,
     version,
     learnerId: learner.id,
     learnerName: learner.name,
+    entry,
   });
   if (target.data_from_lms != null) params.set("launchData", target.data_from_lms);
   if (target.mastery_score != null) params.set("masteryScore", target.mastery_score);
