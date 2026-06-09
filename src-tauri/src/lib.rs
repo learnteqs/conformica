@@ -418,6 +418,16 @@ fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Dev surface (FR-CNF-01): `conformica --list-rules` prints the declared rule
+    // registry as JSON and exits, without standing up the window — the enumerable
+    // view of the catalog for tooling and review.
+    if std::env::args().any(|a| a == "--list-rules") {
+        let json =
+            serde_json::to_string_pretty(rules::rules()).expect("rule registry serializes");
+        println!("{json}");
+        return;
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // Serve the active package's extracted files on the `content` scheme — a
