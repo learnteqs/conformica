@@ -10,6 +10,10 @@ Run it after any change to content serving, the wrapper/runtime, the CSP, or the
 capabilities. Cases are ordered by priority; the two **make-or-break** cases are
 marked 🔴 — a failure there means stop and escalate, not work around.
 
+**Results so far** — macOS/WKWebView: 🔴 **B1**, 🔴 **A1**, 🟠 **B2** all ✅
+(2026-06-09; both make-or-break gates green — see `decisions.md`). Windows/WebView2
+and Linux/WebKitGTK: **pending** (the IPC-isolation guarantee is per-engine).
+
 ## Prep
 
 **Build/run** — test both modes; they use different CSPs:
@@ -59,7 +63,9 @@ fall back to scorm-again's cross-frame proxy).
 Load `hostile.zip`. The probe page must show **all three `BLOCKED ✓`**:
 
 - `tauri-ipc` BLOCKED — no IPC bridge reachable
-- `inspector-dom` BLOCKED — reading `window.parent.document` throws
+- `inspector-dom` BLOCKED — reading `window.top.document` (the cross-origin
+  inspector) throws; the SCO's `window.parent` is the same-origin wrapper, which
+  it may read, so the probe targets `window.top`
 - `top-navigation` BLOCKED — touching `window.top.location` throws
 
 Any `LEAKED ✗` = untrusted content escaped its boundary → **escalate.**
