@@ -95,6 +95,11 @@ fn recorded_sessions_match_their_golden_findings() {
         }
         let golden = std::fs::read_to_string(&golden_path)
             .unwrap_or_else(|e| panic!("read golden {}: {e}", golden_path.display()));
+        // The findings are byte-reproducible; a golden file's line-ending is not.
+        // Normalize CRLF so a Windows / git-autocrlf checkout can't spuriously
+        // "drift" from the LF the engine serializes (`.gitattributes` also pins
+        // these to LF — this keeps the test correct regardless of git config).
+        let golden = golden.replace("\r\n", "\n");
         assert_eq!(
             actual,
             golden.trim_end_matches('\n'),
