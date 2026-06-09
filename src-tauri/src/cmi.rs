@@ -174,6 +174,13 @@ pub fn total_time(events: &[SessionEvent]) -> Option<TotalTime> {
     for value in by_session.values() {
         total += parse_duration_seconds(value, is_2004)?;
     }
+    // Report no total rather than a saturated/garbage one if the sum can't be
+    // represented (an absurd-large or non-finite value from a malformed duration
+    // scorm-again happened to accept) — consistent with not fabricating a total,
+    // and keeps the centisecond cast in range (Prime Directives 2 & 4).
+    if !total.is_finite() || total * 100.0 >= u64::MAX as f64 {
+        return None;
+    }
     Some(TotalTime {
         element: if is_2004 {
             "cmi.total_time"
@@ -527,6 +534,18 @@ mod tests {
             set("cmi.core.session_time", "00:10:00", "0"), // accepted
         ]]);
         assert_eq!(total_time(store.events()).unwrap().value, "00:10:00");
+    }
+
+    #[test]
+    fn total_time_refuses_a_non_representable_sum() {
+        // An absurd duration scorm-again somehow accepted — report no total rather
+        // than a saturated/garbage value (no crash, no UB; the cast saturates).
+        let store = store_with(&[vec![set(
+            "cmi.core.session_time",
+            "999999999999999999999:00:00",
+            "0",
+        )]]);
+        assert!(total_time(store.events()).is_none());
     }
 
     #[test]

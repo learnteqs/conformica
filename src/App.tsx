@@ -101,6 +101,8 @@ function App() {
         if (result.label?.startsWith("SCORM")) void applyManifest(false).catch(() => {});
       })
       .catch(() => {});
+    // applyManifest reads only stable setters/refs; this restores once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The capture spine: reconstruct the log after a reload, stream new events
@@ -285,6 +287,7 @@ function App() {
       void unlisten.then((stop) => stop());
     };
     // loadPath reads refs/stable setters; register the listener once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const allFindings = [
