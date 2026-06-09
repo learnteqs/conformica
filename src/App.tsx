@@ -174,6 +174,9 @@ function App() {
     setEvents([]);
     setSessionFindings([]);
     setCmiModel([]);
+    // Drop any pending resume seeds too — they're per-package and must not carry
+    // one package's suspend_data into the next.
+    resumeSeedsRef.current.clear();
     try {
       const result = await invoke<LoadResult>("load_package", { path });
       setPkg(result);
@@ -198,7 +201,8 @@ function App() {
   // Launch a unit: derive the attempt mode from the canonical store (resume if
   // the prior attempt suspended, else ab-initio), start a new session, then point
   // the stage at the wrapper. suspend_data (which can be large) is handed over by
-  // the resume handshake, not the URL — pendingResumeRef holds it for that reply.
+  // the resume handshake keyed by a per-launch token, not the URL — resumeSeedsRef
+  // holds it for that reply.
   async function launchUnit(target: LaunchTarget | null) {
     if (!target) {
       setStageTarget(null);
