@@ -57,6 +57,13 @@ struct AppState {
     /// the informational mastery-score analysis (S12-04) without re-reading the
     /// manifest. `None` until the manifest is parsed, or if absent/unparseable.
     launch_mastery_score: Mutex<Option<f64>>,
+    /// The open package's static (manifest validation) findings, cached when the
+    /// manifest is parsed so the headline verdict (`get_verdict`) folds them in
+    /// without re-parsing — otherwise a clean runtime session would headline
+    /// "conformant" while a package error sat unmentioned (Prime Directive 1).
+    /// Empty until the manifest is parsed; the ingest findings live in
+    /// `current_package`.
+    manifest_findings: Mutex<Vec<Finding>>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -179,6 +186,10 @@ async fn load_package(
         // Drop the prior package's masteryscore; the new one's is set when its
         // manifest is parsed (below), so a stale value can't reach the analysis.
         *state.launch_mastery_score.lock().unwrap() = None;
+        // Likewise drop the prior package's static findings; the new one's are
+        // cached when its manifest is parsed (Prime Directive 1: no cross-package
+        // bleed into the verdict).
+        state.manifest_findings.lock().unwrap().clear();
     }
     Ok(outcome.result)
 }
@@ -223,6 +234,9 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
         .as_ref()
         .and_then(|t| t.mastery_score.as_deref())
         .and_then(|s| s.trim().parse::<f64>().ok());
+    // Cache the static findings so the headline verdict folds them in (see
+    // `manifest_findings`).
+    *state.manifest_findings.lock().unwrap() = result.findings.clone();
     Ok(result)
 }
 
@@ -361,9 +375,22 @@ fn get_rules() -> &'static [rules::RuleMeta] {
 fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let version = scorm_version(&state);
     let mastery = *state.launch_mastery_score.lock().unwrap();
+    // The headline tier is over every finding observed — static (ingest +
+    // manifest) and runtime — so it can't headline "conformant" while a package
+    // error goes unmentioned (Prime Directive 1). Coverage stays runtime-scoped:
+    // it describes what the *session* exercised.
+    let mut all: Vec<Finding> = state
+        .current_package
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|p| p.findings.clone())
+        .unwrap_or_default();
+    all.extend(state.manifest_findings.lock().unwrap().iter().cloned());
     let store = state.session.lock().unwrap();
+    all.extend(runtime::check(store.events(), version, mastery));
     rules::Verdict {
-        tier: rules::verdict_tier(&runtime::check(store.events(), version, mastery)),
+        tier: rules::verdict_tier(&all),
         coverage: coverage::compute_coverage(store.events(), version),
     }
 }

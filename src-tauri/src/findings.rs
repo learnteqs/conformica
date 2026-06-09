@@ -82,6 +82,13 @@ pub struct Finding {
     /// manifest-level findings with no single owning node.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
+    /// The `seq` of the session event that triggered this finding, so the
+    /// conformance panel and report can jump-link to the offending API call
+    /// (FR-UI-04). `None` for static (manifest/ingest) findings and for
+    /// session-level findings with no single triggering call (e.g. a session that
+    /// never terminated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_seq: Option<u64>,
 }
 
 impl Finding {
@@ -96,12 +103,20 @@ impl Finding {
             location: None,
             citation: None,
             node: None,
+            event_seq: None,
         }
     }
 
     /// Set the fault attribution (FR-CNF-04).
     pub fn with_attribution(mut self, attribution: Attribution) -> Self {
         self.attribution = attribution;
+        self
+    }
+
+    /// Link this finding to the session event (`seq`) that triggered it, for the
+    /// conformance panel's jump-link to the offending API call (FR-UI-04).
+    pub fn with_event(mut self, seq: u64) -> Self {
+        self.event_seq = Some(seq);
         self
     }
 

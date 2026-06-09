@@ -4,34 +4,39 @@
     "severity": "warning",
     "attribution": "content",
     "message": "cmi.success_status set to 'passed' (seq 1) while cmi.completion_status is 'unset', not 'completed'",
-    "citation": "[SCORM12]/[SCORM2004] RTE"
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 1
   },
   {
     "rule_id": "RT-OBJECTIVE-ID-UNIQUE",
     "severity": "warning",
     "attribution": "content",
     "message": "objective id 'obj1' is reused at cmi.objectives.0.id and cmi.objectives.1.id (seq 6)",
-    "citation": "[SCORM12]/[SCORM2004] RTE"
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 6
   },
   {
     "rule_id": "RT-EXIT-CONSISTENCY",
     "severity": "warning",
     "attribution": "content",
     "message": "content set exit to 'suspend' (seq 8) but wrote no cmi.suspend_data; there is nothing to restore on resume",
-    "citation": "[SCORM12]/[SCORM2004] RTE"
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 8
   },
   {
     "rule_id": "RT-INTERACTION-RESPONSE",
     "severity": "error",
     "attribution": "content",
     "message": "content set cmi.interactions.0.learner_response to the invalid value 'bogus' (seq 4); the LMS rejected it with error 406",
-    "citation": "[SCORM12]/[SCORM2004] RTE"
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 4
   },
   {
     "rule_id": "RT-NAV-REQUEST",
     "severity": "error",
     "attribution": "content",
     "message": "content set adl.nav.request to the invalid value 'bogus' (seq 7); the LMS rejected it with error 406",
-    "citation": "[SCORM12]/[SCORM2004] RTE"
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 7
   }
 ]

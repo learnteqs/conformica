@@ -489,3 +489,183 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.72rem;
 }
+
+/* FR-UI-04 conformance panel: verdict header, grouped findings, coverage. */
+.conformance {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.verdict {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 5px;
+  border-left: 4px solid var(--muted);
+  background: #2c2c32;
+}
+
+.verdict__tier {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.verdict__counts {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.verdict--conformant {
+  border-left-color: var(--ok);
+}
+
+.verdict--conformant-with-warnings {
+  border-left-color: var(--warn);
+}
+
+.verdict--non-conformant {
+  border-left-color: #e06c6c;
+}
+
+.conformance__clean {
+  color: var(--ok);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.conformance__group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.conformance__grouptitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.conformance__grouptitle--error {
+  color: #e06c6c;
+}
+.conformance__grouptitle--warning {
+  color: var(--warn);
+}
+
+/* The panel's findings carry more than the flat list, so override the grid. */
+.conformance .finding {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.finding__head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.finding__area {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: #3a3a42;
+  color: var(--muted);
+}
+
+.finding__area--runtime {
+  color: #c8b8e8;
+}
+.finding__area--manifest {
+  color: #9fc8e0;
+}
+.finding__area--ingestion {
+  color: #d8c08a;
+}
+
+.finding__jump {
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
+  cursor: pointer;
+}
+
+.finding__jump:hover {
+  border-color: var(--muted);
+}
+
+.finding__cite {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.coverage {
+  border-top: 1px solid var(--border);
+  padding-top: 0.55rem;
+}
+
+.coverage__title {
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.coverage__list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.15rem 0.6rem;
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.coverage__list dt {
+  color: var(--muted);
+}
+
+.coverage__list dd {
+  margin: 0;
+}
+
+.coverage__notices {
+  margin: 0.45rem 0 0;
+  padding-left: 1rem;
+  color: var(--muted);
+  font-size: 0.74rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+/* The jump-link target flashes when navigated to (FR-UI-04). */
+.call--jumped {
+  animation: call-flash 1.2s ease-out;
+}
+
+@keyframes call-flash {
+  0%,
+  30% {
+    background: rgba(124, 156, 232, 0.35);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.verdict--pending {
+  border-left-color: var(--muted);
+}

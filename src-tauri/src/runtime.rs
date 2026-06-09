@@ -178,6 +178,7 @@ fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
         format!("'{}' (seq {}) was called {when}", event.function, event.seq),
     )
     .with_citation(RTE)
+    .with_event(event.seq)
 }
 
 // ── Data-model & logical conformance rules (S12-04/S20-04) ───────────────────
@@ -208,9 +209,12 @@ fn is_set(function: &str) -> bool {
     function == "LMSSetValue" || function == "SetValue"
 }
 
-/// A conformance finding (non-lifecycle) at a given severity, citing the RTE.
-fn cf(rule: &str, severity: Severity, message: String) -> Finding {
-    Finding::new(rule, severity, message).with_citation(RTE)
+/// A conformance finding (non-lifecycle) at a given severity, citing the RTE and
+/// linked to the `seq` of the call that triggered it (for the UI-04 jump-link).
+fn cf(rule: &str, severity: Severity, seq: u64, message: String) -> Finding {
+    Finding::new(rule, severity, message)
+        .with_citation(RTE)
+        .with_event(seq)
 }
 
 /// Group the current attempt's events by session, preserving order.
@@ -242,6 +246,7 @@ fn check_status_vocab(events: &[SessionEvent]) -> Vec<Finding> {
             findings.push(cf(
                 RULE_STATUS_VOCAB,
                 Severity::Error,
+                e.seq,
                 format!(
                     "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
                     e.seq,
@@ -277,6 +282,7 @@ fn check_completion_success(events: &[SessionEvent]) -> Vec<Finding> {
                     findings.push(cf(
                         RULE_COMPLETION_SUCCESS,
                         Severity::Warning,
+                        e.seq,
                         format!(
                             "cmi.success_status set to 'passed' (seq {}) while cmi.completion_status is '{}', not 'completed'",
                             e.seq,
@@ -315,6 +321,7 @@ fn check_objective_ids(events: &[SessionEvent]) -> Vec<Finding> {
                 Some(&first) if first != index => findings.push(cf(
                     RULE_OBJECTIVE_ID_UNIQUE,
                     Severity::Warning,
+                    e.seq,
                     format!(
                         "objective id '{value}' is reused at cmi.objectives.{first}.id and cmi.objectives.{index}.id (seq {})",
                         e.seq,
@@ -355,6 +362,7 @@ fn check_suspend_data_spm(events: &[SessionEvent], version: &str) -> Vec<Finding
             findings.push(cf(
                 RULE_SUSPEND_DATA_SPM,
                 Severity::Warning,
+                e.seq,
                 format!(
                     "cmi.suspend_data is {len} characters (seq {}), exceeding the SCORM {version} SPM of {spm}; a conformant-minimum LMS may truncate it",
                     e.seq,
@@ -397,6 +405,7 @@ fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
             findings.push(cf(
                 RULE_EXIT_CONSISTENCY,
                 Severity::Warning,
+                exit_seq,
                 format!(
                     "content set exit to 'suspend' (seq {exit_seq}) but wrote no cmi.suspend_data; there is nothing to restore on resume"
                 ),
@@ -426,6 +435,7 @@ fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
             findings.push(cf(
                 RULE_INTERACTION_RESPONSE,
                 Severity::Error,
+                e.seq,
                 format!(
                     "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
                     e.seq,
@@ -453,6 +463,7 @@ fn check_nav_requests(events: &[SessionEvent]) -> Vec<Finding> {
             findings.push(cf(
                 RULE_NAV_REQUEST,
                 Severity::Error,
+                e.seq,
                 format!(
                     "content set adl.nav.request to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
                     e.seq,
@@ -514,6 +525,7 @@ fn check_credit_mode(events: &[SessionEvent]) -> Vec<Finding> {
                 findings.push(cf(
                     RULE_CREDIT_MODE,
                     Severity::Warning,
+                    e.seq,
                     format!(
                         "content wrote tracking data {} (seq {}) while {reason}; this session should not be recorded",
                         e.args.first().map(String::as_str).unwrap_or(""),
@@ -589,6 +601,7 @@ fn check_mastery_score(
             findings.push(cf(
                 RULE_MASTERY_SCORE,
                 Severity::Info,
+                seq,
                 format!(
                     "content reported lesson_status='{status}' (seq {seq}) with cmi.core.score.raw={raw} against the manifest masteryscore of {mastery}; review whether the status is intended (assumes score.raw and masteryscore share a scale)"
                 ),
