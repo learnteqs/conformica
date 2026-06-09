@@ -7,6 +7,7 @@
 
 mod cmi;
 mod content;
+mod coverage;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
@@ -315,13 +316,23 @@ fn get_rules() -> &'static [rules::RuleMeta] {
     rules::rules()
 }
 
-/// The conformance verdict tier over the current session's runtime findings
-/// (FR-CNF-02, per-session scope). The coverage statement that qualifies it, and
-/// the package-static scope, join this in the next increment.
+/// The coverage-qualified conformance verdict over the current session's runtime
+/// findings (FR-CNF-02 per-session scope + CNF-03 coverage). The package-static
+/// scope folds in with the conformance panel (UI-04).
 #[tauri::command]
-fn get_verdict(state: tauri::State<'_, AppState>) -> rules::VerdictTier {
-    let findings = runtime::check_session(state.session.lock().unwrap().events());
-    rules::verdict_tier(&findings)
+fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
+    let version = {
+        let pkg = state.current_package.lock().unwrap();
+        match pkg.as_ref().and_then(|p| p.label.as_deref()) {
+            Some(label) if label.starts_with("SCORM 2004") => "2004",
+            _ => "12",
+        }
+    };
+    let store = state.session.lock().unwrap();
+    rules::Verdict {
+        tier: rules::verdict_tier(&runtime::check_session(store.events())),
+        coverage: coverage::compute_coverage(store.events(), version),
+    }
 }
 
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).

@@ -9,6 +9,7 @@
 
 use serde::Serialize;
 
+use crate::coverage::Coverage;
 use crate::findings::{Attribution, Finding, Severity};
 use crate::{ingest, manifest, runtime};
 
@@ -319,6 +320,15 @@ pub enum VerdictTier {
     NonConformant,
     ConformantWithWarnings,
     Conformant,
+}
+
+/// A coverage-qualified verdict for a scope (FR-CNF-02 + CNF-03): the tier plus
+/// the coverage statement that says what the tier is based on — so it's never a
+/// blanket "conformant".
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Verdict {
+    pub tier: VerdictTier,
+    pub coverage: Coverage,
 }
 
 /// Pure verdict tier over a finding set (FR-CNF-02): any error → non-conformant;

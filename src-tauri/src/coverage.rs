@@ -1,0 +1,177 @@
+//! Coverage statement (FR-CNF-03): every verdict is qualified by what was
+//! actually exercised versus not, so a verdict is never a blanket "conformant".
+//! Feature-level granularity — which rule areas ran, which major CMI data-model
+//! groups the content touched, and honest notices about what wasn't. Derived
+//! deterministically (sorted) for byte-reproducibility (FR-VAL-07 / CNF-05).
+
+use std::collections::BTreeSet;
+
+use serde::Serialize;
+
+use crate::session::{current_attempt, EventKind, SessionEvent};
+
+/// Major optional CMI groups whose (non-)use we report at feature granularity.
+/// `core` is mandatory, so it's reported as exercised, never as untested.
+const OPTIONAL_GROUPS: &[&str] = &["comments", "interactions", "objectives"];
+
+/// What a verdict's scope actually exercised (FR-CNF-03).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Coverage {
+    /// Rule areas evaluated (e.g. "manifest validation", "SCORM 2004 runtime").
+    pub areas_run: Vec<String>,
+    /// Major data-model groups the content exercised (read or wrote).
+    pub groups_exercised: Vec<String>,
+    /// Major optional groups available but not exercised — the honest "untested".
+    pub groups_untested: Vec<String>,
+    /// Notices about what wasn't exercised or doesn't apply.
+    pub notices: Vec<String>,
+    /// Sessions (launches) in the current attempt.
+    pub session_count: usize,
+}
+
+/// Feature-level coverage for the current attempt (FR-CNF-03). `version` is
+/// `"12"` or `"2004"`. Manifest validation always ran (a package is loaded); the
+/// SCORM runtime counts as exercised only if the content made API calls — so a
+/// SCO that only calls Initialize/Terminate shows an untouched data model.
+pub fn compute_coverage(events: &[SessionEvent], version: &str) -> Coverage {
+    let events = current_attempt(events);
+    let calls: Vec<&SessionEvent> = events
+        .iter()
+        .filter(|e| e.kind == EventKind::ScormCall)
+        .collect();
+
+    let mut areas_run = vec!["manifest validation".to_string()];
+    if !calls.is_empty() {
+        areas_run.push(format!("SCORM {version} runtime"));
+    }
+
+    let mut exercised: BTreeSet<&'static str> = BTreeSet::new();
+    for e in &calls {
+        if let Some(group) = e.args.first().and_then(|el| group_of(el)) {
+            exercised.insert(group);
+        }
+    }
+    let groups_exercised: Vec<String> = exercised.iter().map(|g| g.to_string()).collect();
+    let groups_untested: Vec<String> = OPTIONAL_GROUPS
+        .iter()
+        .filter(|g| !exercised.contains(*g))
+        .map(|g| g.to_string())
+        .collect();
+
+    let mut notices = Vec::new();
+    if calls.is_empty() {
+        notices.push("no runtime session captured — the content made no API calls".to_string());
+    } else if exercised.is_empty() {
+        notices.push("the content made API calls but exercised no data model".to_string());
+    }
+    notices.push("cmi5, xAPI, and AICC are not applicable to a SCORM package".to_string());
+
+    let session_count = calls
+        .iter()
+        .map(|e| e.session_id)
+        .collect::<BTreeSet<_>>()
+        .len();
+
+    Coverage {
+        areas_run,
+        groups_exercised,
+        groups_untested,
+        notices,
+        session_count,
+    }
+}
+
+/// The major data-model group an element belongs to (feature granularity).
+/// `None` for non-CMI args (e.g. an empty-string element).
+fn group_of(element: &str) -> Option<&'static str> {
+    if element.starts_with("cmi.interactions") {
+        Some("interactions")
+    } else if element.starts_with("cmi.objectives") {
+        Some("objectives")
+    } else if element.starts_with("cmi.comments") {
+        Some("comments")
+    } else if element.starts_with("cmi.") {
+        Some("core")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::{ScormCall, SessionStore};
+
+    fn set(element: &str) -> ScormCall {
+        ScormCall {
+            function: "LMSSetValue".to_string(),
+            args: vec![element.to_string(), "x".to_string()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    fn coverage_of(calls: Vec<ScormCall>, version: &str) -> Coverage {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls);
+        compute_coverage(store.events(), version)
+    }
+
+    #[test]
+    fn a_core_only_session_marks_optional_groups_untested() {
+        let c = coverage_of(
+            vec![set("cmi.core.lesson_status"), set("cmi.core.score.raw")],
+            "12",
+        );
+        assert_eq!(c.areas_run, vec!["manifest validation", "SCORM 12 runtime"]);
+        assert_eq!(c.groups_exercised, vec!["core"]);
+        assert_eq!(
+            c.groups_untested,
+            vec!["comments", "interactions", "objectives"]
+        );
+        assert_eq!(c.session_count, 1);
+    }
+
+    #[test]
+    fn exercised_groups_are_detected_and_dropped_from_untested() {
+        let c = coverage_of(
+            vec![
+                set("cmi.interactions.0.id"),
+                set("cmi.objectives.0.id"),
+                set("cmi.completion_status"),
+            ],
+            "2004",
+        );
+        assert_eq!(
+            c.groups_exercised,
+            vec!["core", "interactions", "objectives"]
+        );
+        assert_eq!(c.groups_untested, vec!["comments"]);
+        assert!(c.areas_run.contains(&"SCORM 2004 runtime".to_string()));
+    }
+
+    #[test]
+    fn no_session_shows_an_untouched_data_model() {
+        let c = compute_coverage(&[], "12");
+        assert_eq!(c.areas_run, vec!["manifest validation"]); // runtime not exercised
+        assert!(c.groups_exercised.is_empty());
+        assert_eq!(c.session_count, 0);
+        assert!(c.notices.iter().any(|n| n.contains("no runtime session")));
+    }
+
+    #[test]
+    fn coverage_scopes_to_the_current_attempt() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![set("cmi.interactions.0.id")]); // pre-reset
+        store.record_reset();
+        store.start_session();
+        store.record_scorm(vec![set("cmi.core.lesson_status")]); // post-reset
+        let c = compute_coverage(store.events(), "12");
+        // The pre-reset interactions use is not counted in the fresh attempt.
+        assert_eq!(c.groups_exercised, vec!["core"]);
+        assert!(c.groups_untested.contains(&"interactions".to_string()));
+    }
+}
