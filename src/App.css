@@ -669,3 +669,42 @@ body {
 .verdict--pending {
   border-left-color: var(--muted);
 }
+
+/* Report export toolbar (FR-REP-03 / UI-07). */
+.export {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin: 0.6rem 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.export__btn {
+  font-size: 0.78rem;
+  color: var(--text);
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
+.export__btn:hover {
+  border-color: var(--muted);
+}
+
+.export__opt {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.export__status {
+  font-size: 0.74rem;
+  color: var(--ok);
+  margin-left: auto;
+}

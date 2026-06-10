@@ -480,6 +480,26 @@ fn export_report_html(
     Ok(report::render_html(&report_from_state(&state, request)?))
 }
 
+/// Write the report to a user-chosen path (FR-REP-03). The path comes from the
+/// save dialog the inspector opened, so this command's authority is bounded to
+/// "write a report where the user just pointed" — no general file-write surface,
+/// and no `fs` plugin. `format` is `"html"` or (default) `"json"`.
+#[tauri::command]
+fn save_report(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    format: String,
+    request: Option<report::ScopeRequest>,
+) -> Result<(), String> {
+    let report = report_from_state(&state, request)?;
+    let contents = if format == "html" {
+        report::render_html(&report)
+    } else {
+        serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?
+    };
+    std::fs::write(&path, contents).map_err(|err| format!("could not write {path}: {err}"))
+}
+
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
 #[tauri::command]
 fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
@@ -602,7 +622,8 @@ pub fn run() {
             get_total_time,
             get_resume_state,
             export_report_json,
-            export_report_html
+            export_report_html,
+            save_report
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

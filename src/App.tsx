@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { type Finding, type LoadResult } from "./lib/findings";
@@ -49,6 +49,9 @@ function App() {
   // Timer that re-applies the jump-link flash; lets a repeated click on the same
   // finding replay the flash (clear-then-reapply on the next tick).
   const flashTimer = useRef<number | undefined>(undefined);
+  // Report export scope (FR-REP-03): embed the full event logs, or summaries only.
+  const [includeEventLogs, setIncludeEventLogs] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -274,6 +277,43 @@ function App() {
     flashTimer.current = window.setTimeout(() => setHighlightedSeq(seq), 0);
   }
 
+  // Export the conformance report (FR-REP-01/02/03): pick a path, then Rust builds
+  // and writes it. `includeEventLogs` is the FR-REP-03 scope toggle.
+  async function exportReport(format: "json" | "html") {
+    if (!pkg) return;
+    const ext = format === "html" ? "html" : "json";
+    const base = pkg.name.replace(/\.zip$/i, "");
+    try {
+      const path = await save({
+        defaultPath: `${base}.report.${ext}`,
+        filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+      });
+      if (!path) return; // user cancelled
+      await invoke("save_report", {
+        path,
+        format,
+        request: { include_event_logs: includeEventLogs },
+      });
+      setExportStatus(`Saved ${format.toUpperCase()} report`);
+    } catch (err) {
+      setExportStatus(`Export failed: ${String(err)}`);
+    }
+  }
+
+  // Copy the JSON report to the clipboard (FR-UI-07) via the webview clipboard API.
+  async function copyReportJson() {
+    if (!pkg) return;
+    try {
+      const json = await invoke<string>("export_report_json", {
+        request: { include_event_logs: includeEventLogs },
+      });
+      await navigator.clipboard.writeText(json);
+      setExportStatus("Copied JSON to clipboard");
+    } catch (err) {
+      setExportStatus(`Copy failed: ${String(err)}`);
+    }
+  }
+
   // Fetch and apply the open package's manifest. `launch` is true on a fresh
   // load (auto-launch the default unit, FR-LCH-03); false on reload-restore,
   // where the prior session is reconstructed from the Rust store and re-running
@@ -460,6 +500,28 @@ function App() {
             hasPackage={!!pkg}
             onJumpToEvent={jumpToEvent}
           />
+          {pkg && (
+            <div className="export" role="group" aria-label="Export report">
+              <button className="export__btn" onClick={() => void exportReport("json")}>
+                Export JSON
+              </button>
+              <button className="export__btn" onClick={() => void exportReport("html")}>
+                Export HTML
+              </button>
+              <button className="export__btn" onClick={() => void copyReportJson()}>
+                Copy JSON
+              </button>
+              <label className="export__opt" title="Embed the full event logs (FR-REP-03)">
+                <input
+                  type="checkbox"
+                  checked={includeEventLogs}
+                  onChange={(e) => setIncludeEventLogs(e.target.checked)}
+                />
+                full logs
+              </label>
+              {exportStatus && <span className="export__status">{exportStatus}</span>}
+            </div>
+          )}
           <h2 className="pane__title">
             Data model{cmiModel.length ? ` — ${cmiModel.length}` : ""}
           </h2>

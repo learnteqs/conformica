@@ -918,4 +918,24 @@ mod tests {
             assert_eq!(render_html(&report), render_html(&report));
         }
     }
+
+    /// FR-REP-03 acceptance: the scope selection is reflected accurately, and the
+    /// default is the current attempt + static findings with no embedded logs.
+    #[test]
+    fn scope_selection_is_reflected_accurately() {
+        let default = build_report(&clean_inputs(), PINNED); // ScopeRequest::default()
+        assert!(!default.scope.include_event_logs);
+        assert!(matches!(default.scope.sessions, SessionScope::Current));
+        assert!(
+            default.sessions[0].events.is_none(),
+            "no log embedded by default"
+        );
+
+        let with_logs = build_report(&rich_inputs(), PINNED); // include_event_logs = true
+        assert!(with_logs.scope.include_event_logs);
+        assert!(
+            with_logs.sessions[0].events.is_some(),
+            "the full log is embedded when requested"
+        );
+    }
 }
