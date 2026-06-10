@@ -14,6 +14,21 @@ use crate::session::{current_attempt, EventKind, SessionEvent};
 /// `core` is mandatory, so it's reported as exercised, never as untested.
 const OPTIONAL_GROUPS: &[&str] = &["comments", "interactions", "objectives"];
 
+/// The verbatim FR-S20-08 honesty notice. Phase 1 does not execute IMS Simple
+/// Sequencing (rollup, limit conditions, rule evaluation), so a package that
+/// *declares* sequencing is told its sequencing was not exercised — navigation is
+/// tested flow-only. The exact text is part of the contract (a test asserts it).
+pub const SEQUENCING_NOTICE: &str =
+    "sequencing declared but not exercised — navigation tested in flow-only mode";
+
+/// Add the sequencing-not-exercised notice (FR-S20-08) to a coverage statement, for
+/// a package that declares IMS Simple Sequencing. Kept out of `compute_coverage`
+/// because that takes only the event stream; the declaration comes from the
+/// manifest, known to the caller.
+pub fn note_sequencing(coverage: &mut Coverage) {
+    coverage.notices.push(SEQUENCING_NOTICE.to_string());
+}
+
 /// What a verdict's scope actually exercised (FR-CNF-03).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Coverage {
@@ -220,5 +235,19 @@ mod tests {
         assert_eq!(c.groups_exercised, vec!["core", "objectives"]);
         assert!(c.groups_untested.contains(&"interactions".to_string()));
         assert!(c.groups_untested.contains(&"comments".to_string()));
+    }
+
+    #[test]
+    fn sequencing_notice_is_the_exact_fsd_text() {
+        // FR-S20-08: the notice text is part of the contract.
+        assert_eq!(
+            SEQUENCING_NOTICE,
+            "sequencing declared but not exercised — navigation tested in flow-only mode"
+        );
+        let mut c = compute_coverage(&[], "12");
+        let before = c.notices.len();
+        note_sequencing(&mut c);
+        assert_eq!(c.notices.len(), before + 1);
+        assert_eq!(c.notices.last().unwrap(), SEQUENCING_NOTICE);
     }
 }

@@ -70,6 +70,10 @@ struct AppState {
     /// would list its `ING-*` error in the panel while the header read "conformant"
     /// (Prime Directive 1). On success these equal `current_package`'s findings.
     load_findings: Mutex<Vec<Finding>>,
+    /// Whether the open package declares IMS Simple Sequencing (FR-S20-08), cached
+    /// when the manifest is parsed so the coverage statement can carry the honest
+    /// "not exercised" notice. Phase 1 never executes sequencing.
+    declares_sequencing: Mutex<bool>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -201,6 +205,7 @@ async fn load_package(
         // cached when its manifest is parsed (Prime Directive 1: no cross-package
         // bleed into the verdict).
         state.manifest_findings.lock().unwrap().clear();
+        *state.declares_sequencing.lock().unwrap() = false;
     }
     Ok(outcome.result)
 }
@@ -262,6 +267,12 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
     // Cache the static findings so the headline verdict folds them in (see
     // `manifest_findings`).
     *state.manifest_findings.lock().unwrap() = result.findings.clone();
+    // Cache whether the package declares sequencing, for the FR-S20-08 notice.
+    *state.declares_sequencing.lock().unwrap() = result
+        .manifest
+        .as_ref()
+        .map(manifest::declares_sequencing)
+        .unwrap_or(false);
     Ok(result)
 }
 
@@ -402,9 +413,13 @@ fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let mastery = *state.launch_mastery_score.lock().unwrap();
     let load = state.load_findings.lock().unwrap().clone();
     let manifest = state.manifest_findings.lock().unwrap().clone();
+    let declares_sequencing = *state.declares_sequencing.lock().unwrap();
     let store = state.session.lock().unwrap();
     let runtime = runtime::check(store.events(), version, mastery);
-    let coverage = coverage::compute_coverage(store.events(), version);
+    let mut coverage = coverage::compute_coverage(store.events(), version);
+    if declares_sequencing {
+        coverage::note_sequencing(&mut coverage); // FR-S20-08
+    }
     verdict_for(load, manifest, runtime, coverage)
 }
 
@@ -443,6 +458,7 @@ fn report_from_state(
         return Err("no package is loaded".to_string());
     };
     let manifest_findings = state.manifest_findings.lock().unwrap().clone();
+    let declares_sequencing = *state.declares_sequencing.lock().unwrap();
     let events = state.session.lock().unwrap().events().to_vec();
     let inputs = report::ReportInputs {
         package,
@@ -450,6 +466,7 @@ fn report_from_state(
         events,
         version,
         mastery,
+        declares_sequencing,
         request: request.unwrap_or_default(),
     };
     let now = time::OffsetDateTime::now_utc()

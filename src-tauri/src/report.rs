@@ -215,6 +215,8 @@ pub struct ReportInputs {
     pub events: Vec<SessionEvent>,
     pub version: &'static str,
     pub mastery: Option<f64>,
+    /// Whether the package declares IMS Simple Sequencing (FR-S20-08 notice).
+    pub declares_sequencing: bool,
     pub request: ScopeRequest,
 }
 
@@ -227,7 +229,10 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
     // findings.runtime: the SAME single call `get_session_findings` makes (which
     // re-scopes to current_attempt + groups by session internally), attributed.
     let runtime = rules::attributed(runtime::check(&scoped, inp.version, inp.mastery));
-    let coverage = coverage::compute_coverage(&scoped, inp.version);
+    let mut coverage = coverage::compute_coverage(&scoped, inp.version);
+    if inp.declares_sequencing {
+        coverage::note_sequencing(&mut coverage); // FR-S20-08
+    }
 
     let in_session = scoped.iter().any(|e| e.kind == EventKind::ScormCall);
     let (mode, verdict_scope) = if in_session {
@@ -708,6 +713,7 @@ mod tests {
             events: store.events().to_vec(),
             version: "2004",
             mastery: None,
+            declares_sequencing: false,
             request: ScopeRequest::default(),
         }
     }
@@ -747,6 +753,7 @@ mod tests {
             events: store.events().to_vec(),
             version: "12",
             mastery: None,
+            declares_sequencing: false,
             request: ScopeRequest {
                 sessions: SessionScope::Current,
                 include_event_logs: true,
@@ -917,6 +924,30 @@ mod tests {
             let report = build_report(&build(), PINNED);
             assert_eq!(render_html(&report), render_html(&report));
         }
+    }
+
+    /// FR-S20-08: a package that declares sequencing carries the verbatim notice in
+    /// the report's coverage (JSON + HTML); one that doesn't, does not.
+    #[test]
+    fn sequencing_notice_appears_only_when_declared() {
+        let notice = "sequencing declared but not exercised — navigation tested in flow-only mode";
+
+        let mut inputs = clean_inputs();
+        inputs.declares_sequencing = true;
+        let report = build_report(&inputs, PINNED);
+        assert!(report.coverage.notices.iter().any(|n| n == notice));
+        assert!(render_html(&report).contains(notice));
+
+        // No sequencing rule exists, so no verdict claims sequencing conformance
+        // either way (FR-S20-08) — the report carries the notice, not a verdict.
+        assert!(!report
+            .ruleset
+            .rules
+            .iter()
+            .any(|r| r.id.to_lowercase().contains("sequenc")));
+
+        let without = build_report(&clean_inputs(), PINNED);
+        assert!(!without.coverage.notices.iter().any(|n| n == notice));
     }
 
     /// FR-REP-03 acceptance: the scope selection is reflected accurately, and the
