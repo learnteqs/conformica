@@ -82,15 +82,18 @@ jobs:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
           releaseBody: |
-            **Early-adopter preview — Phase 1 in progress.**
+            **Early-adopter preview — Phase 1 (SCORM) in progress.**
 
-            This build covers **Sprint 1: package ingestion & format detection**. You can:
-            - drag a SCORM `.zip` onto the window (or use **Load package…**),
-            - see it safely extracted (zip-slip / decompression-bomb defended),
-            - get its detected format + version and SHA-256, and
-            - read the ingestion findings.
+            Conformica is a local-first conformance lab for e-learning content — load a course package, watch every conversation it has with the LMS, and see exactly where it conforms. This preview covers the **SCORM 1.2 / 2004** inspection loop:
+            - drag a SCORM `.zip` onto the window (or use **Load package…**) — safely extracted (zip-slip / decompression-bomb defended), with detected format + version and SHA-256;
+            - browse the **manifest tree** and its validation findings;
+            - **launch** a SCO into the embedded LMS, with an editable simulated learner;
+            - watch the **live API-call log** (filter / search / copy), the **CMI data-model browser** (live values, per-element write history and permissions), and the **conformance panel** — a coverage-qualified verdict with findings grouped by severity that jump back to the call that triggered them;
+            - **export a report** — a self-describing, versioned JSON plus a single-file offline HTML — and reopen **recent packages**.
 
-            Not yet wired up (later Phase-1 sprints): launching content, the live API-call log, the CMI data-model browser, conformance verdicts, and report export.
+            Verdicts are computed in Rust over the real captured session and are byte-reproducible; the tool will not claim conformance it didn't verify.
+
+            **Not yet in this build:** multi-SCO course navigation, multi-session history, and the xAPI / cmi5 / AICC specs (later phases). Release hardening (hostile/fuzz-package suite, packet-capture egress test, performance checks) is still in progress.
 
             **Unsigned build** — your OS will warn on first open (macOS: right-click → Open; Windows: "More info" → "Run anyway"). Nothing is uploaded; everything runs locally.
           releaseDraft: true
