@@ -1,11 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { type Finding, type LoadResult } from "./lib/findings";
-import { DEFAULT_LEARNER, hostUrl, type LaunchTarget } from "./lib/launch";
+import { DEFAULT_LEARNER, hostUrl, type LaunchTarget, type Learner } from "./lib/launch";
 import { ManifestTree } from "./components/ManifestTree";
 import ConformancePanel from "./components/ConformancePanel";
 import type { Verdict } from "./lib/verdict";
@@ -39,6 +45,18 @@ function App() {
   const [stageEntry, setStageEntry] = useState<string>("ab-initio");
   const [stageToken, setStageToken] = useState<string>("");
   const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
+  // The simulated learner (FR-LCH-05): `learner` is the editable identity; it is
+  // frozen into `stageLearner` at launch so editing it can never mutate a running
+  // session — only the next launch picks up a change.
+  const [learner, setLearner] = useState<Learner>(DEFAULT_LEARNER);
+  const [stageLearner, setStageLearner] = useState<Learner>(DEFAULT_LEARNER);
+  // Resizable inspector panes (FR-UI-05): the left and right column widths (px);
+  // the middle stage flexes. A pointer-captured gutter drag adjusts them.
+  const [leftW, setLeftW] = useState(280);
+  const [rightW, setRightW] = useState(320);
+  const resizeRef = useRef<{ which: "left" | "right"; startX: number; startW: number } | null>(
+    null,
+  );
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [events, setEvents] = useState<SessionEvent[]>([]);
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
@@ -275,6 +293,7 @@ function App() {
     if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
     setStageEntry(resume ? "resume" : "ab-initio");
     setStageToken(token);
+    setStageLearner(learner); // freeze the identity for this session (LCH-05)
     setLastLaunch(target);
     await invoke("start_scorm_session").catch(() => {});
     setStageTarget(target);
@@ -352,6 +371,26 @@ function App() {
     } catch (err) {
       setExportStatus(`Copy failed: ${String(err)}`);
     }
+  }
+
+  // Resizable panes (FR-UI-05): pointer-capture the gutter so the drag tracks even
+  // off the thin handle; clamp the adjacent column width.
+  function startResize(which: "left" | "right", e: ReactPointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizeRef.current = { which, startX: e.clientX, startW: which === "left" ? leftW : rightW };
+  }
+  function onResizeMove(e: ReactPointerEvent<HTMLDivElement>) {
+    const d = resizeRef.current;
+    if (!d) return;
+    const delta = d.which === "left" ? e.clientX - d.startX : d.startX - e.clientX;
+    const next = Math.max(180, Math.min(640, d.startW + delta));
+    if (d.which === "left") setLeftW(next);
+    else setRightW(next);
+  }
+  function endResize(e: ReactPointerEvent<HTMLDivElement>) {
+    resizeRef.current = null;
+    e.currentTarget.releasePointerCapture(e.pointerId);
   }
 
   // Copy any panel's current (filtered) view as JSON (FR-UI-07).
@@ -432,7 +471,7 @@ function App() {
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageTarget
-      ? hostUrl(contentOrigin, stageTarget, scormVersion, DEFAULT_LEARNER, stageEntry, stageToken)
+      ? hostUrl(contentOrigin, stageTarget, scormVersion, stageLearner, stageEntry, stageToken)
       : null;
 
   return (
@@ -456,7 +495,10 @@ function App() {
           {formatServerStatus(health, port)}
         </span>
       </header>
-      <main className="inspector">
+      <main
+        className="inspector"
+        style={{ gridTemplateColumns: `${leftW}px 6px minmax(0, 1fr) 6px ${rightW}px` }}
+      >
         <section className="pane pane--tree" aria-label="Package">
           <h2 className="pane__title">Package</h2>
           {pkg ? (
@@ -518,6 +560,15 @@ function App() {
             </>
           )}
         </section>
+        <div
+          className="gutter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize package pane"
+          onPointerDown={(e) => startResize("left", e)}
+          onPointerMove={onResizeMove}
+          onPointerUp={endResize}
+        />
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
           {lastLaunch && (
@@ -542,6 +593,30 @@ function App() {
               >
                 Force-kill
               </button>
+            </div>
+          )}
+          {pkg?.label?.startsWith("SCORM") && (
+            <div className="learner" role="group" aria-label="Learner identity">
+              <span className="learner__label">Learner</span>
+              <input
+                className="learner__input"
+                value={learner.id}
+                onChange={(e) => setLearner((l) => ({ ...l, id: e.target.value }))}
+                disabled={!!stageTarget}
+                aria-label="Learner id"
+                placeholder="id"
+              />
+              <input
+                className="learner__input"
+                value={learner.name}
+                onChange={(e) => setLearner((l) => ({ ...l, name: e.target.value }))}
+                disabled={!!stageTarget}
+                aria-label="Learner name"
+                placeholder="name"
+              />
+              <span className="learner__note">
+                {stageTarget ? "locked during a session" : "applies to the next launch"}
+              </span>
             </div>
           )}
           {stageSrc ? (
@@ -673,6 +748,15 @@ function App() {
             })}
           </ul>
         </section>
+        <div
+          className="gutter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize conformance pane"
+          onPointerDown={(e) => startResize("right", e)}
+          onPointerMove={onResizeMove}
+          onPointerUp={endResize}
+        />
         <section className="pane pane--log" aria-label="Conformance">
           <h2 className="pane__title">Conformance</h2>
           {error && <p className="finding finding--error">{error}</p>}

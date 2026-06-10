@@ -23,7 +23,8 @@ export interface Learner {
   name: string;
 }
 
-/** Default learner until an editable identity UI lands (LCH-05 follow-up). */
+/** The initial simulated learner; the inspector's learner editor lets the user
+ * change it between sessions (FR-LCH-05). */
 export const DEFAULT_LEARNER: Learner = {
   id: "conformica-learner",
   name: "Conformica Learner",

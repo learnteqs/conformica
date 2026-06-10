@@ -69,8 +69,21 @@ body {
 .inspector {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(320px, 2fr) minmax(260px, 1fr);
+  /* Columns are driven by an inline style (resizable, FR-UI-05); this is a fallback. */
+  grid-template-columns: 280px 6px minmax(0, 1fr) 6px 320px;
   min-height: 0;
+}
+
+/* Draggable divider between panes (FR-UI-05). */
+.gutter {
+  cursor: col-resize;
+  background: var(--border);
+  touch-action: none;
+  transition: background 0.15s;
+}
+
+.gutter:hover {
+  background: var(--muted);
 }
 
 .pane {
@@ -849,5 +862,42 @@ body {
 
 .recent__meta {
   font-size: 0.72rem;
+  color: var(--muted);
+}
+
+/* Learner identity editor (FR-LCH-05). */
+.learner {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.learner__label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.learner__input {
+  flex: 1;
+  min-width: 6rem;
+  font-size: 0.8rem;
+  padding: 0.2rem 0.4rem;
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.learner__input:disabled {
+  opacity: 0.5;
+}
+
+.learner__note {
+  width: 100%;
+  font-size: 0.7rem;
   color: var(--muted);
 }
