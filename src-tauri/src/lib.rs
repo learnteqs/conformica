@@ -62,8 +62,14 @@ struct AppState {
     /// without re-parsing — otherwise a clean runtime session would headline
     /// "conformant" while a package error sat unmentioned (Prime Directive 1).
     /// Empty until the manifest is parsed; the ingest findings live in
-    /// `current_package`.
+    /// `load_findings`.
     manifest_findings: Mutex<Vec<Finding>>,
+    /// The most recent load's ingestion findings — set on *every* load, success or
+    /// failure. The verdict folds these in so a failed extraction (which does not
+    /// update `current_package`) still drives the headline: otherwise a corrupt zip
+    /// would list its `ING-*` error in the panel while the header read "conformant"
+    /// (Prime Directive 1). On success these equal `current_package`'s findings.
+    load_findings: Mutex<Vec<Finding>>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -171,6 +177,11 @@ async fn load_package(
     // Attribute findings from the rule registry (FR-CNF-04) before caching/return,
     // so the Package view and a reload-restore see consistent attribution.
     outcome.result.findings = rules::attributed(outcome.result.findings);
+    // Record this load's findings for the verdict on EVERY load — including a
+    // failed extraction, which doesn't update `current_package` but whose ING-*
+    // error the panel still shows. Without this the header could read "conformant"
+    // over a corrupt package (Prime Directive 1).
+    *state.load_findings.lock().unwrap() = outcome.result.findings.clone();
     // Replace the open package only on a successful extraction — a failed load
     // must not evict the previously-good package's workspace (FR-ING-02).
     if outcome.workspace.is_some() {
@@ -200,7 +211,14 @@ async fn load_package(
 /// re-fetches (the session log restores separately via `get_session_events`).
 #[tauri::command]
 fn current_package(state: tauri::State<'_, AppState>) -> Option<LoadResult> {
-    state.current_package.lock().unwrap().clone()
+    let pkg = state.current_package.lock().unwrap().clone();
+    // Reload-restore makes this package the one shown again, so realign the verdict's
+    // load findings to it — otherwise a verdict after a reload could still reflect a
+    // since-superseded *failed* load's error over a clean restored package.
+    if let Some(p) = &pkg {
+        *state.load_findings.lock().unwrap() = p.findings.clone();
+    }
+    pkg
 }
 
 /// The parsed manifest tree plus its validation findings (FR-VAL-*).
@@ -375,23 +393,31 @@ fn get_rules() -> &'static [rules::RuleMeta] {
 fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let version = scorm_version(&state);
     let mastery = *state.launch_mastery_score.lock().unwrap();
-    // The headline tier is over every finding observed — static (ingest +
-    // manifest) and runtime — so it can't headline "conformant" while a package
-    // error goes unmentioned (Prime Directive 1). Coverage stays runtime-scoped:
-    // it describes what the *session* exercised.
-    let mut all: Vec<Finding> = state
-        .current_package
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|p| p.findings.clone())
-        .unwrap_or_default();
-    all.extend(state.manifest_findings.lock().unwrap().iter().cloned());
+    let load = state.load_findings.lock().unwrap().clone();
+    let manifest = state.manifest_findings.lock().unwrap().clone();
     let store = state.session.lock().unwrap();
-    all.extend(runtime::check(store.events(), version, mastery));
+    let runtime = runtime::check(store.events(), version, mastery);
+    let coverage = coverage::compute_coverage(store.events(), version);
+    verdict_for(load, manifest, runtime, coverage)
+}
+
+/// Assemble the coverage-qualified verdict. The tier is over every finding
+/// observed — static (ingest + manifest) AND runtime — so it can never headline
+/// "conformant" while any error goes unmentioned in the panel, including an ingest
+/// error on a failed extraction (Prime Directive 1). Coverage stays runtime-scoped:
+/// it describes what the *session* exercised. Pure, so it is unit-tested directly.
+fn verdict_for(
+    load_findings: Vec<Finding>,
+    manifest_findings: Vec<Finding>,
+    runtime_findings: Vec<Finding>,
+    coverage: coverage::Coverage,
+) -> rules::Verdict {
+    let mut all = load_findings;
+    all.extend(manifest_findings);
+    all.extend(runtime_findings);
     rules::Verdict {
         tier: rules::verdict_tier(&all),
-        coverage: coverage::compute_coverage(store.events(), version),
+        coverage,
     }
 }
 
@@ -534,6 +560,49 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verdict_folds_load_findings_so_a_failed_extraction_is_non_conformant() {
+        // The verdict tier must include the load's ingest findings, so a corrupt
+        // package (which never updates current_package) can't headline "conformant"
+        // while its ING-* error is shown (Prime Directive 1).
+        let load = vec![Finding::new(
+            ingest::RULE_ARCHIVE_CORRUPT,
+            Severity::Error,
+            "corrupt zip",
+        )];
+        let coverage = coverage::compute_coverage(&[], "12");
+        let verdict = verdict_for(load, Vec::new(), Vec::new(), coverage);
+        assert_eq!(verdict.tier, rules::VerdictTier::NonConformant);
+
+        // And with nothing wrong anywhere, it is conformant.
+        let clean = verdict_for(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            coverage::compute_coverage(&[], "12"),
+        );
+        assert_eq!(clean.tier, rules::VerdictTier::Conformant);
+    }
+
+    #[test]
+    fn a_failed_extraction_records_an_error_finding_for_the_verdict() {
+        // End-to-end: a non-zip input fails extraction and yields an Error finding —
+        // exactly what load_findings folds into the verdict above.
+        let dir = std::env::temp_dir().join(format!("conformica-failtest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("not-a-zip.zip");
+        std::fs::write(&path, b"definitely not a zip archive").unwrap();
+        let outcome = ingest_package(path);
+        assert!(outcome.workspace.is_none(), "extraction must fail");
+        let findings = rules::attributed(outcome.result.findings);
+        assert!(findings.iter().any(|f| f.severity == Severity::Error));
+        assert_eq!(
+            rules::verdict_tier(&findings),
+            rules::VerdictTier::NonConformant
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ingest_package_loads_a_clean_scorm_fixture() {
