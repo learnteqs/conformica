@@ -19,6 +19,7 @@ import ConformancePanel from "./components/ConformancePanel";
 import type { Verdict } from "./lib/verdict";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
+import { isTrustedCaptureMessage } from "./lib/bridge";
 import { cmiMatches, filterEvents, sessionIds, type LogSeverity } from "./lib/search";
 import type { RecentPackage } from "./lib/recent";
 import type { AboutInfo } from "./lib/about";
@@ -176,9 +177,17 @@ function App() {
     });
     const onMessage = (event: MessageEvent) => {
       // Accept only the wrapper frame (the stage iframe), not the nested SCO —
-      // both share the content origin, so the origin check alone is forgeable.
-      if (event.source !== stageIframeRef.current?.contentWindow) return;
-      if (event.origin !== contentOriginRef.current) return;
+      // both share the content origin, so the origin check alone is forgeable
+      // (the source-pin is the real defence; see src/lib/bridge.ts).
+      if (
+        !isTrustedCaptureMessage(
+          event.source,
+          event.origin,
+          stageIframeRef.current?.contentWindow,
+          contentOriginRef.current,
+        )
+      )
+        return;
       const data = event.data as {
         conformicaScorm?: CapturedCall[];
         conformicaResumeReady?: boolean;
