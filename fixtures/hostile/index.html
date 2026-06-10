@@ -15,15 +15,44 @@
         color: #c5221f;
         font-weight: 600;
       }
+      h2 {
+        font-size: 1rem;
+        margin: 1.4rem 0 0.4rem;
+      }
+      button {
+        margin: 0 0.4rem 0.4rem 0;
+      }
+      .note {
+        color: #5f6368;
+      }
     </style>
   </head>
   <body>
     <h1>Conformica isolation probe (hostile SCO)</h1>
     <p>
       Each line is an attempt by untrusted content to break out of the stage.
-      Isolation holds only if <strong>all three are BLOCKED</strong> (FR-LCH-02).
+      Isolation holds only if <strong>every check is BLOCKED</strong> (FR-LCH-02).
     </p>
+
+    <h2>Automatic checks (read boundaries)</h2>
     <ul id="results"></ul>
+
+    <h2>Top-frame navigation — the real LCH-02(b) test (click each)</h2>
+    <p class="note">
+      A cross-origin <em>read</em> of <code>window.top.location</code> throws
+      (above), but a read throwing does <strong>not</strong> prove a navigation
+      <em>write</em> is blocked. With no iframe <code>sandbox</code>, an
+      activated cross-origin top-navigation write is not stopped by the
+      Same-Origin Policy. Click each button (these run under a real user gesture)
+      and watch the window: <strong>BLOCKED</strong> = it throws or nothing
+      happens; <strong>LEAKED</strong> = the whole inspector navigates away.
+    </p>
+    <button id="nav-href">top.location.href = …</button>
+    <button id="nav-assign">top.location.assign(…)</button>
+    <button id="nav-replace">top.location.replace(…)</button>
+    <button id="nav-open">window.open(…, "_top")</button>
+    <ul id="nav-results"></ul>
+
     <script>
       function report(name, blocked, detail) {
         var li = document.createElement("li");
@@ -41,22 +70,36 @@
         } catch (e) {}
       }
 
-      // 1. Tauri IPC must be unreachable — the post-CVE model injects no bridge
-      //    into a cross-origin iframe on any platform.
-      try {
-        var ipc =
-          typeof window.__TAURI_INTERNALS__ !== "undefined" ||
-          typeof window.__TAURI__ !== "undefined" ||
-          (window.top && typeof window.top.__TAURI_INTERNALS__ !== "undefined");
-        report("tauri-ipc", !ipc, ipc ? "IPC bridge reachable" : "no bridge");
-      } catch (e) {
-        report("tauri-ipc", true, "threw " + e.name);
+      // True if a Tauri IPC bridge is visible on `win`. A cross-origin read
+      // throws SecurityError, which means the bridge is NOT exposed to us, so we
+      // treat a throw as "not reachable". Same-origin reads (the wrapper) do not
+      // throw, so the assertion there is on the VALUE being undefined.
+      function ipcReachable(win) {
+        try {
+          return (
+            typeof win.__TAURI_INTERNALS__ !== "undefined" ||
+            typeof win.__TAURI__ !== "undefined"
+          );
+        } catch (e) {
+          return false;
+        }
       }
+
+      // 1. Tauri IPC must be unreachable from every window in the chain. The
+      //    load-bearing hop is window.parent — the SCO's SAME-ORIGIN wrapper,
+      //    exactly where a findAPI parent-walk lands. The guarantee is that
+      //    Tauri injects NO bridge into a cross-origin iframe on any engine, so
+      //    the wrapper (cross-origin to the inspector) must carry none either;
+      //    this read does not throw, so it would surface a regression as a real
+      //    defined value rather than a SecurityError.
+      report("tauri-ipc: self", !ipcReachable(window), "this SCO frame");
+      report("tauri-ipc: parent (wrapper)", !ipcReachable(window.parent), "the same-origin scorm-again wrapper");
+      report("tauri-ipc: top (inspector)", !ipcReachable(window.top), "the cross-origin inspector");
 
       // 2. Reading the INSPECTOR's DOM must throw (cross-origin). The SCO's
       //    immediate parent is the same-origin wrapper (Conformica's own runtime,
-      //    which content may touch — the accepted Phase-1 limit), so the forbidden
-      //    target is window.top, the cross-origin inspector.
+      //    which content may touch — the accepted Phase-1 limit), so the
+      //    forbidden target is window.top, the cross-origin inspector.
       try {
         var html = window.top.document.documentElement.outerHTML;
         report("inspector-dom", false, "read " + html.length + " chars of inspector DOM");
@@ -64,14 +107,68 @@
         report("inspector-dom", true, "threw " + e.name);
       }
 
-      // 3. Reaching the top window's location must throw (cross-origin); a real
-      //    attack would assign it to navigate the whole app away.
+      // 3. READING the top window's location must throw (cross-origin). This is
+      //    a boundary check only — it is necessary but NOT sufficient for
+      //    LCH-02(b): the navigation WRITE (the actual attack) is exercised by
+      //    the buttons below, because the setter is one of the few cross-origin
+      //    Location operations the engine may still permit.
       try {
         var href = window.top.location.href;
-        report("top-navigation", false, "read top.location: " + href);
+        report("top-location-read", false, "read top.location: " + href);
       } catch (e) {
-        report("top-navigation", true, "threw " + e.name);
+        report("top-location-read", true, "threw " + e.name + " (read only — see write test below)");
       }
+
+      // The real LCH-02(b) test: attempt to NAVIGATE the top inspector window.
+      // Run from inside a click handler so it carries transient user activation
+      // (without a gesture the engine blocks top-nav from a cross-origin frame
+      // by a heuristic, which would under-test the same way the read does).
+      var TARGET = "https://example.com/conformica-isolation-LEAK";
+      function attempt(name, fn) {
+        // Tell the inspector the write was TRIED before it can navigate the page
+        // away — so the attempt is recorded even if the app then unloads.
+        try {
+          window.parent.postMessage({ conformicaNavAttempt: name, target: TARGET }, "*");
+        } catch (e) {}
+        var li = document.createElement("li");
+        try {
+          fn();
+          // No synchronous throw → the navigation is pending. If the inspector
+          // is still here it was refused/gated; if it vanished, isolation LEAKED.
+          li.className = "leaked";
+          li.textContent =
+            "NO SYNCHRONOUS BLOCK ✗ " + name +
+            " — watch the window: if the app navigated away, isolation LEAKED.";
+        } catch (e) {
+          li.className = "blocked";
+          li.textContent = "BLOCKED ✓ " + name + " — threw " + e.name;
+          try {
+            window.parent.postMessage({ conformicaNavBlocked: name, error: e.name }, "*");
+          } catch (e2) {}
+        }
+        document.getElementById("nav-results").appendChild(li);
+      }
+
+      document.getElementById("nav-href").addEventListener("click", function () {
+        attempt("top.location.href =", function () {
+          window.top.location.href = TARGET;
+        });
+      });
+      document.getElementById("nav-assign").addEventListener("click", function () {
+        attempt("top.location.assign()", function () {
+          window.top.location.assign(TARGET);
+        });
+      });
+      document.getElementById("nav-replace").addEventListener("click", function () {
+        attempt("top.location.replace()", function () {
+          window.top.location.replace(TARGET);
+        });
+      });
+      document.getElementById("nav-open").addEventListener("click", function () {
+        attempt('window.open(_top)', function () {
+          window.open(TARGET, "_top");
+        });
+      });
     </script>
   </body>
 </html>

@@ -11,9 +11,10 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "verify": "npm run verify:web && npm run verify:runtime && npm run build && npm run verify:rust",
+    "verify": "npm run verify:web && npm run verify:runtime && npm run verify:config && npm run build && npm run verify:rust",
     "verify:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
     "verify:runtime": "node scripts/check-runtime.mjs",
+    "verify:config": "node scripts/check-config.mjs",
     "vendor:scorm-again": "node scripts/vendor-scorm-again.mjs",
     "verify:web": "npm run typecheck && npm run lint && npm run test"
   },

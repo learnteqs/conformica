@@ -428,6 +428,15 @@ mod tests {
             header_str(&resp, header::CONTENT_LENGTH).as_deref(),
             Some("4")
         );
+        // The nosniff + egress-bounding guards must ride the 206 path too, not
+        // just whole-file responses (a media SCO is still untrusted content).
+        assert_eq!(
+            header_str(&resp, header::X_CONTENT_TYPE_OPTIONS).as_deref(),
+            Some("nosniff")
+        );
+        assert!(header_str(&resp, header::CONTENT_SECURITY_POLICY)
+            .unwrap_or_default()
+            .contains("connect-src 'none'"));
     }
 
     #[test]
@@ -487,6 +496,15 @@ mod tests {
             Some("text/html; charset=utf-8")
         );
         assert!(String::from_utf8_lossy(host.body()).contains("API_1484_11"));
+        // The embedded runtime is served from the content origin like package
+        // files, so it carries the same nosniff + egress-bounding CSP.
+        assert_eq!(
+            header_str(&host, header::X_CONTENT_TYPE_OPTIONS).as_deref(),
+            Some("nosniff")
+        );
+        assert!(header_str(&host, header::CONTENT_SECURITY_POLICY)
+            .unwrap_or_default()
+            .contains("connect-src 'none'"));
         let lib = serve(dir.path(), &req("/__conformica__/scorm-again.min.js"));
         assert_eq!(lib.status(), StatusCode::OK);
         assert!(header_str(&lib, header::CONTENT_TYPE)
