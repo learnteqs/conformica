@@ -11,6 +11,7 @@ mod coverage;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
+mod nav;
 mod recent;
 mod report;
 mod rules;
@@ -670,6 +671,13 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Refuse navigations that would replace the inspector with an external
+        // origin — the activated cross-origin top-nav write a hostile SCO could
+        // otherwise perform (FR-LCH-02b; see nav.rs and the 2026-06-10 entry in
+        // docs/decisions.md). The handler fires for the top document and child
+        // frames alike, so the content origin is allowed (the content iframe
+        // loads the wrapper/SCO/assets from it); only foreign origins are cut.
+        .plugin(nav::guard())
         // Serve the active package's extracted files on the `content` scheme — a
         // distinct origin from the inspector's `tauri://` (FR-LCH-01; see the
         // 2026-06-08 SPIKE in docs/decisions.md). Reads happen off the UI thread.
