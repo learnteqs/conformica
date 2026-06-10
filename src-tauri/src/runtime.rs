@@ -227,12 +227,47 @@ fn by_session(events: &[SessionEvent]) -> BTreeMap<u64, Vec<&SessionEvent>> {
     map
 }
 
-/// RT-STATUS-VOCAB: a rejected write to a status element is content attempting an
-/// out-of-vocabulary value (the LMS refused it).
+/// The `ScormCall` events that occurred while their session was Initialized (after
+/// `Initialize`, before `Terminate`). The vocabulary/type/legality rules consider
+/// only these: a write rejected OUTSIDE the initialized window failed for a
+/// lifecycle-state reason (owned by [`check_session`]) — its value was never the
+/// problem, so reporting it as an "invalid value" would lie (Prime Directive 1)
+/// and duplicate the lifecycle finding. Returned in seq order for determinism.
+fn calls_while_initialized(events: &[SessionEvent]) -> Vec<&SessionEvent> {
+    let mut out = Vec::new();
+    for session_events in by_session(events).into_values() {
+        let mut state = State::NotInitialized;
+        for e in session_events {
+            match role(&e.function) {
+                Role::Init => {
+                    if state == State::NotInitialized {
+                        state = State::Initialized;
+                    }
+                }
+                Role::Terminate => {
+                    if state == State::Initialized {
+                        state = State::Terminated;
+                    }
+                }
+                _ => {
+                    if state == State::Initialized && e.kind == EventKind::ScormCall {
+                        out.push(e);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// RT-STATUS-VOCAB: a write to a status element rejected *while initialized* is
+/// content attempting an out-of-vocabulary value (the LMS refused the value). A
+/// rejection outside the initialized window is a lifecycle-state error, not a bad
+/// value — [`calls_while_initialized`] excludes it so the lifecycle rule owns it.
 fn check_status_vocab(events: &[SessionEvent]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    for e in current_attempt(events) {
-        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
             continue;
         }
         let Some(element) = e.args.first() else {
@@ -432,8 +467,8 @@ fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
 /// out-of-vocabulary result, or a write before `type` was set).
 fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    for e in current_attempt(events) {
-        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
             continue;
         }
         let Some(element) = e.args.first() else {
@@ -463,8 +498,8 @@ fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
 /// navigation request the LMS refused as not legal.
 fn check_nav_requests(events: &[SessionEvent]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    for e in current_attempt(events) {
-        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
             continue;
         }
         if e.args.first().map(String::as_str) != Some("adl.nav.request") {
@@ -868,10 +903,26 @@ mod tests {
         }
     }
 
+    /// An accepted `Initialize`, so `run`'s calls land in the initialized window
+    /// the vocabulary/type rules require.
+    fn init_call() -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "LMSInitialize".to_string(),
+            args: vec![String::new()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
     fn run(calls: Vec<crate::session::ScormCall>, version: &str) -> Vec<Finding> {
         let mut store = SessionStore::default();
         store.start_session();
-        store.record_scorm(calls);
+        // Prepend Initialize: the data-model rules consider only calls made while
+        // initialized, which is the realistic state for these writes.
+        let mut seq = vec![init_call()];
+        seq.extend(calls);
+        store.record_scorm(seq);
         check(store.events(), version, None)
     }
 
@@ -909,6 +960,59 @@ mod tests {
             ),
             0
         );
+    }
+
+    #[test]
+    fn rejected_attempt_rules_ignore_state_errors_only_the_lifecycle_rule_fires() {
+        // A VALID value rejected with a STATE error code (the call was made before
+        // Initialize / after Terminate) is a lifecycle fault, not a bad value. Only
+        // the lifecycle rule may fire — the vocab/type/nav rules must stay silent,
+        // or they would lie about the value and duplicate the finding (PD1).
+
+        // Before init: valid status / interaction / nav writes, each rejected with a
+        // state error code (1.2 301 / 2004 132). Build the streams directly so the
+        // writes precede any Initialize.
+        let status = {
+            let mut s = SessionStore::default();
+            s.start_session();
+            s.record_scorm(vec![set("cmi.core.lesson_status", "completed", "301")]);
+            check(s.events(), "12", None)
+        };
+        assert_eq!(count(&status, RULE_STATUS_VOCAB), 0, "{status:?}");
+        assert_eq!(count(&status, RULE_CALL_BEFORE_INIT), 1);
+
+        let nav = {
+            let mut s = SessionStore::default();
+            s.start_session();
+            s.record_scorm(vec![set("adl.nav.request", "continue", "132")]);
+            check(s.events(), "2004", None)
+        };
+        assert_eq!(count(&nav, RULE_NAV_REQUEST), 0, "{nav:?}");
+        assert_eq!(count(&nav, RULE_CALL_BEFORE_INIT), 1);
+
+        // After terminate: a valid interaction write rejected with a state error.
+        let interaction = {
+            let mut s = SessionStore::default();
+            s.start_session();
+            s.record_scorm(vec![
+                init_call(),
+                crate::session::ScormCall {
+                    function: "LMSFinish".to_string(),
+                    args: vec![String::new()],
+                    return_value: Some("true".to_string()),
+                    error_code: Some("0".to_string()),
+                    timestamp_ms: 0,
+                },
+                set("cmi.interactions.0.learner_response", "true", "133"),
+            ]);
+            check(s.events(), "2004", None)
+        };
+        assert_eq!(
+            count(&interaction, RULE_INTERACTION_RESPONSE),
+            0,
+            "{interaction:?}"
+        );
+        assert_eq!(count(&interaction, RULE_CALL_AFTER_TERMINATE), 1);
     }
 
     #[test]
