@@ -292,8 +292,17 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
 }
 
 /// The events selected by the scope. `runtime::check`/`compute_coverage` re-scope
-/// to the current attempt internally, so for the default `Current` this equals the
-/// whole-log result; `All`/`Ids` are the FR-REP-03 / FR-SES-04 hooks.
+/// to the current attempt internally, so for the default `Current` (the only
+/// scope the UI sends today) the runtime findings, coverage, and `session_reports`
+/// all agree.
+///
+/// NOTE for the deferred SES-04 wiring: `All`/`Ids` widen the events handed to
+/// `session_reports` (so the appendix can span attempts), but `runtime::check` /
+/// `compute_coverage` still collapse to the *current* attempt — so an `All`/`Ids`
+/// report would echo a broader `scope.sessions` than its verdict/coverage actually
+/// evaluate. Before exposing those scopes, either make runtime/coverage honor this
+/// slice or scope `session_reports` to the same attempt, so the report can never
+/// claim more than it evaluated (Prime Directive 1).
 fn scoped_events(events: &[SessionEvent], scope: &SessionScope) -> Vec<SessionEvent> {
     match scope {
         SessionScope::Current => current_attempt(events).to_vec(),
@@ -820,9 +829,20 @@ mod tests {
             if scope == "package+session" {
                 union.extend(take(&v["findings"]["runtime"]));
             }
-            let recomputed = serde_json::to_value(rules::verdict_tier(&union)).unwrap();
+            // Fold the union with the schema's PROSE algorithm reimplemented here
+            // (not the production `verdict_tier`), so the published recompute
+            // instructions a third party follows are themselves under test.
+            let has = |sev: Severity| union.iter().any(|f| f.severity == sev);
+            let recomputed = if has(Severity::Error) {
+                "non-conformant"
+            } else if has(Severity::Warning) {
+                "conformant-with-warnings"
+            } else {
+                "conformant"
+            };
             assert_eq!(
-                recomputed, v["verdict"]["tier"],
+                serde_json::Value::from(recomputed),
+                v["verdict"]["tier"],
                 "{name}: recomputed verdict disagrees with the report's claim"
             );
         }
@@ -900,8 +920,9 @@ mod tests {
         assert!(clean.contains("No findings."));
     }
 
-    /// Prime Directive 3: untrusted content (package name, finding messages) must be
-    /// HTML-escaped so it can never inject markup/script.
+    /// Prime Directive 3: ALL untrusted content — package name, finding messages
+    /// AND citations, and the embedded event log (SCORM call args are content-
+    /// controlled) — must be HTML-escaped so it can never inject markup/script.
     #[test]
     fn html_escapes_untrusted_content() {
         let mut inputs = clean_inputs();
@@ -910,12 +931,33 @@ mod tests {
             crate::ingest::RULE_FORMAT_UNSUPPORTED,
             Severity::Warning,
             "<img src=x onerror=alert(1)>",
-        )]);
+        )
+        .with_citation("<b>cite</b>")]);
+        // A SCORM call whose args carry an injection, with the event log embedded.
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            plain("Initialize"),
+            set("<svg onload=alert(2)>", "</textarea><script>", "0"),
+            plain("Terminate"),
+        ]);
+        inputs.events = store.events().to_vec();
+        inputs.request.include_event_logs = true;
+
         let html = render_html(&build_report(&inputs, PINNED));
-        assert!(!html.contains("<script>alert"));
-        assert!(!html.contains("<img src=x"));
+        // No raw markup from any field survives…
+        for raw in [
+            "<script>alert",
+            "<img src=x",
+            "<b>cite</b>",
+            "<svg onload",
+            "</textarea><script>",
+        ] {
+            assert!(!html.contains(raw), "unescaped: {raw}");
+        }
+        // …and the escaped forms are present (package name, message, args).
         assert!(html.contains("&lt;script&gt;"));
-        assert!(html.contains("&lt;img src=x"));
+        assert!(html.contains("&lt;svg onload"));
     }
 
     #[test]

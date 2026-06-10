@@ -31,12 +31,23 @@ fn store_path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
 
-/// The recent list, newest first. Empty when the file is absent or unreadable.
+/// Generous cap for a 10-entry, path-only list — bounds memory even if the file is
+/// tampered with externally (it's app-owned, so this is defense-in-depth, matching
+/// the capped-read convention in `read_manifest_capped`).
+const MAX_BYTES: u64 = 1024 * 1024;
+
+/// The recent list, newest first. Empty when the file is absent, over-size, or
+/// unreadable — all non-fatal.
 pub fn load(dir: &Path) -> Vec<RecentPackage> {
-    match std::fs::read_to_string(store_path(dir)) {
-        Ok(json) => serde_json::from_str(&json).unwrap_or_default(),
-        Err(_) => Vec::new(),
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(store_path(dir)) else {
+        return Vec::new();
+    };
+    let mut buf = String::new();
+    if file.take(MAX_BYTES + 1).read_to_string(&mut buf).is_err() || buf.len() as u64 > MAX_BYTES {
+        return Vec::new();
     }
+    serde_json::from_str(&buf).unwrap_or_default()
 }
 
 /// Record a package at the front of the list (de-duplicated by path), capped, and

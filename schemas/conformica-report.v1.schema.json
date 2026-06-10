@@ -114,7 +114,24 @@
       "required": ["spec"],
       "properties": {
         "spec": { "enum": ["scorm", "cmi5", "xapi", "aicc"] },
-        "version": { "type": ["string", "object"] }
+        "version": {
+          "comment": "ingest::ScormVersion serialized: \"v12\" / \"unknown\", or {\"v2004\":{edition?}}.",
+          "oneOf": [
+            { "enum": ["v12", "unknown"] },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["v2004"],
+              "properties": {
+                "v2004": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": { "edition": { "type": "string" } }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "finding": {

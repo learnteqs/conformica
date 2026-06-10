@@ -488,16 +488,6 @@ fn export_report_json(
     serde_json::to_string_pretty(&report).map_err(|err| err.to_string())
 }
 
-/// Export the conformance report as a single-file, offline, no-JS HTML document
-/// over the SAME report value as the JSON export (FR-REP-02), so the two can't drift.
-#[tauri::command]
-fn export_report_html(
-    state: tauri::State<'_, AppState>,
-    request: Option<report::ScopeRequest>,
-) -> Result<String, String> {
-    Ok(report::render_html(&report_from_state(&state, request)?))
-}
-
 /// Write the report to a user-chosen path (FR-REP-03). The path comes from the
 /// save dialog the inspector opened, so this command's authority is bounded to
 /// "write a report where the user just pointed" — no general file-write surface,
@@ -670,7 +660,6 @@ pub fn run() {
             get_total_time,
             get_resume_state,
             export_report_json,
-            export_report_html,
             save_report,
             get_recent,
             record_recent,

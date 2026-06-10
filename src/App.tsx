@@ -206,6 +206,14 @@ function App() {
     setCmiModel([]);
     setTotalTime(null);
     setVerdict(null);
+    // Reset the per-package log filters/search too — a stale session filter would
+    // otherwise silently empty a new package's log, and its dropdown may not render
+    // (it only shows for >1 session), leaving no visible way to clear it.
+    setSearch("");
+    setLogSeverity("all");
+    setLogKind("all");
+    setLogSession("all");
+    setExpandedSeq(null);
     // Drop any pending resume seeds too — they're per-package and must not carry
     // one package's suspend_data into the next.
     resumeSeedsRef.current.clear();
@@ -611,6 +619,9 @@ function App() {
               Showing the latest {LOG_CAP} of {filteredEvents.length} — refine filters to narrow.
             </p>
           )}
+          {events.length > 0 && filteredEvents.length === 0 && (
+            <p className="pane__placeholder">No calls match the current filters.</p>
+          )}
           <ul className="calls">
             {shownEvents.map((event) => {
               // Lifecycle markers (reset / force-kill) are events too — render
@@ -706,13 +717,16 @@ function App() {
             {cmiModel.length > 0 && (
               <button
                 className="copy-btn"
-                onClick={() => void copyAsJson("data model", filteredCmi)}
-                title="Copy the data model as JSON"
+                onClick={() => void copyAsJson(search ? "filtered data model" : "data model", filteredCmi)}
+                title={`Copy the ${search ? "filtered " : ""}data model as JSON`}
               >
                 Copy
               </button>
             )}
           </div>
+          {search && cmiModel.length > 0 && filteredCmi.length === 0 && (
+            <p className="pane__placeholder">No data-model elements match “{search}”.</p>
+          )}
           {totalTime && (
             <div
               className="cmi__total"
