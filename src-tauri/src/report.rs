@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::{self, Coverage};
-use crate::findings::Finding;
+use crate::findings::{Finding, Severity};
 use crate::ingest::Format;
 use crate::rules::{self, RuleMeta, VerdictTier};
 use crate::runtime;
@@ -345,6 +345,314 @@ fn summarize(session: &[&SessionEvent]) -> SessionSummary {
     }
 }
 
+// ── HTML report (FR-REP-02) ──────────────────────────────────────────────────
+// A single-file, self-contained, offline, no-JS render of the SAME `Report` value
+// (so JSON and HTML cannot drift; FR-VAL-07). All interpolated text is
+// HTML-escaped — package names, manifest content, and finding messages are
+// untrusted, and an injected `<script>` must never become live markup.
+
+/// Render the report as one self-contained HTML document: inline CSS, no scripts,
+/// no external resource references (FR-REP-02). Pure over `report`.
+pub fn render_html(report: &Report) -> String {
+    let mut h = String::new();
+    h.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    h.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    h.push_str(&format!(
+        "<title>Conformica report — {}</title>\n",
+        esc(&report.package.name)
+    ));
+    h.push_str("<style>\n");
+    h.push_str(REPORT_CSS);
+    h.push_str("</style>\n</head>\n<body>\n<main>\n");
+
+    // Header: package identity + provenance.
+    h.push_str(
+        "<header class=\"head\">\n<h1>Conformica conformance report</h1>\n<dl class=\"meta\">\n",
+    );
+    meta_row(&mut h, "Package", &report.package.name);
+    if let Some(label) = &report.package.label {
+        meta_row(&mut h, "Format", label);
+    }
+    meta_row(&mut h, "SHA-256", &report.package.sha256);
+    meta_row(
+        &mut h,
+        "Tool",
+        &format!(
+            "{} {} · ruleset {}",
+            report.tool.name, report.tool.version, report.tool.ruleset_version
+        ),
+    );
+    meta_row(&mut h, "Generated", &report.generated_at);
+    h.push_str("</dl>\n</header>\n");
+
+    // Verdict banner.
+    let (tier_label, tier_class) = tier_display(&report.verdict.tier);
+    h.push_str(&format!(
+        "<section class=\"verdict verdict--{tier_class}\">\n<span class=\"verdict__tier\">{tier_label}</span>\n\
+         <span class=\"verdict__counts\">{}</span>\n</section>\n",
+        esc(&finding_summary(report)),
+    ));
+
+    // Findings, grouped exactly as the JSON.
+    findings_table(
+        &mut h,
+        "Package — ingestion",
+        &report.findings.static_findings.ingest,
+    );
+    findings_table(
+        &mut h,
+        "Package — manifest",
+        &report.findings.static_findings.manifest,
+    );
+    findings_table(&mut h, "Runtime", &report.findings.runtime);
+
+    // Coverage.
+    h.push_str("<section class=\"cov\">\n<h2>Coverage</h2>\n<dl class=\"meta\">\n");
+    meta_row(
+        &mut h,
+        "Areas run",
+        &join_or(&report.coverage.areas_run, "—"),
+    );
+    meta_row(
+        &mut h,
+        "Data model exercised",
+        &join_or(&report.coverage.groups_exercised, "none"),
+    );
+    meta_row(
+        &mut h,
+        "Not exercised",
+        &join_or(&report.coverage.groups_untested, "—"),
+    );
+    meta_row(
+        &mut h,
+        "Sessions",
+        &report.coverage.session_count.to_string(),
+    );
+    h.push_str("</dl>\n");
+    if !report.coverage.notices.is_empty() {
+        h.push_str("<ul class=\"notices\">\n");
+        for n in &report.coverage.notices {
+            h.push_str(&format!("<li>{}</li>\n", esc(n)));
+        }
+        h.push_str("</ul>\n");
+    }
+    h.push_str("</section>\n");
+
+    // Session summaries + optional event-log appendix.
+    if !report.sessions.is_empty() {
+        h.push_str("<section class=\"sessions\">\n<h2>Sessions</h2>\n");
+        for s in &report.sessions {
+            let term = if s.summary.abnormal {
+                "abnormal"
+            } else if s.summary.terminated {
+                "terminated"
+            } else if s.summary.initialized {
+                "not terminated"
+            } else {
+                "not initialized"
+            };
+            h.push_str(&format!(
+                "<div class=\"session\">\n<h3>Session {} <small>({})</small></h3>\n\
+                 <p class=\"session__meta\">{} calls · seq {}–{} · {}</p>\n",
+                s.session_id,
+                esc(format!("{:?}", s.transport).to_lowercase().as_str()),
+                s.summary.call_count,
+                s.summary.first_seq,
+                s.summary.last_seq,
+                term,
+            ));
+            if let Some(events) = &s.events {
+                event_log(&mut h, events);
+            }
+            h.push_str("</div>\n");
+        }
+        h.push_str("</section>\n");
+    }
+
+    // Mandatory simulated-learner disclosure.
+    h.push_str(&format!(
+        "<footer class=\"note\">\n<p>{}</p>\n",
+        esc(report.scope.note)
+    ));
+    h.push_str(&format!(
+        "<p class=\"fine\">schema {} · {}</p>\n</footer>\n",
+        report.schema_version, report.kind
+    ));
+    h.push_str("</main>\n</body>\n</html>\n");
+    h
+}
+
+fn meta_row(h: &mut String, key: &str, value: &str) {
+    h.push_str(&format!("<dt>{}</dt><dd>{}</dd>\n", esc(key), esc(value)));
+}
+
+fn finding_summary(report: &Report) -> String {
+    let all = report
+        .findings
+        .static_findings
+        .ingest
+        .iter()
+        .chain(&report.findings.static_findings.manifest)
+        .chain(&report.findings.runtime);
+    let (mut e, mut w, mut i) = (0u32, 0u32, 0u32);
+    for f in all {
+        match f.severity {
+            Severity::Error => e += 1,
+            Severity::Warning => w += 1,
+            Severity::Info => i += 1,
+        }
+    }
+    let mut parts = Vec::new();
+    if e > 0 {
+        parts.push(format!("{e} error{}", plural(e)));
+    }
+    if w > 0 {
+        parts.push(format!("{w} warning{}", plural(w)));
+    }
+    if i > 0 {
+        parts.push(format!("{i} info"));
+    }
+    if parts.is_empty() {
+        "no findings".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn plural(n: u32) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+fn findings_table(h: &mut String, title: &str, findings: &[Finding]) {
+    h.push_str(&format!(
+        "<section class=\"findings\">\n<h2>{}</h2>\n",
+        esc(title)
+    ));
+    if findings.is_empty() {
+        h.push_str("<p class=\"clean\">No findings.</p>\n</section>\n");
+        return;
+    }
+    h.push_str("<table>\n<thead><tr><th>Severity</th><th>Rule</th><th>Message</th><th>Citation</th><th>Where</th></tr></thead>\n<tbody>\n");
+    for f in findings {
+        let (sev_label, sev_class) = severity_display(f.severity);
+        let where_ = if let Some(seq) = f.event_seq {
+            format!("call #{seq}")
+        } else if let Some(loc) = &f.location {
+            match loc.line {
+                Some(line) => format!("{}:{line}", loc.file),
+                None => loc.file.clone(),
+            }
+        } else if let Some(node) = &f.node {
+            node.clone()
+        } else {
+            String::new()
+        };
+        h.push_str(&format!(
+            "<tr class=\"sev--{sev_class}\"><td><span class=\"pill pill--{sev_class}\">{sev_label}</span></td>\
+             <td class=\"mono\">{}</td><td>{}</td><td class=\"cite\">{}</td><td class=\"mono\">{}</td></tr>\n",
+            esc(&f.rule_id),
+            esc(&f.message),
+            esc(f.citation.as_deref().unwrap_or("")),
+            esc(&where_),
+        ));
+    }
+    h.push_str("</tbody>\n</table>\n</section>\n");
+}
+
+fn event_log(h: &mut String, events: &[SessionEvent]) {
+    h.push_str("<details class=\"log\">\n<summary>Event log</summary>\n<table>\n\
+        <thead><tr><th>seq</th><th>function</th><th>args</th><th>→</th><th>err</th></tr></thead>\n<tbody>\n");
+    for e in events {
+        let err = e.error_code.as_deref().unwrap_or("");
+        let bad = !err.is_empty() && err != "0";
+        h.push_str(&format!(
+            "<tr{}><td class=\"mono\">{}</td><td class=\"mono\">{}</td><td class=\"mono\">{}</td>\
+             <td class=\"mono\">{}</td><td class=\"mono\">{}</td></tr>\n",
+            if bad { " class=\"sev--error\"" } else { "" },
+            e.seq,
+            esc(&e.function),
+            esc(&e.args.join(", ")),
+            esc(e.return_value.as_deref().unwrap_or("")),
+            esc(err),
+        ));
+    }
+    h.push_str("</tbody>\n</table>\n</details>\n");
+}
+
+fn join_or(items: &[String], empty: &str) -> String {
+    if items.is_empty() {
+        empty.to_string()
+    } else {
+        items.join(", ")
+    }
+}
+
+fn tier_display(tier: &VerdictTier) -> (&'static str, &'static str) {
+    match tier {
+        VerdictTier::NonConformant => ("Non-conformant", "error"),
+        VerdictTier::ConformantWithWarnings => ("Conformant with warnings", "warning"),
+        VerdictTier::Conformant => ("Conformant", "ok"),
+    }
+}
+
+fn severity_display(severity: Severity) -> (&'static str, &'static str) {
+    match severity {
+        Severity::Error => ("error", "error"),
+        Severity::Warning => ("warning", "warning"),
+        Severity::Info => ("info", "info"),
+    }
+}
+
+/// Escape text for HTML so untrusted content (package names, finding messages,
+/// manifest data) can never inject markup.
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+const REPORT_CSS: &str = "\
+*{box-sizing:border-box}\
+body{margin:0;background:#f4f4f6;color:#1c1c20;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}\
+main{max-width:62rem;margin:0 auto;padding:1.5rem}\
+h1{font-size:1.4rem;margin:0 0 .75rem}h2{font-size:1rem;text-transform:uppercase;letter-spacing:.05em;color:#55555f;margin:1.5rem 0 .5rem}\
+h3{font-size:.95rem;margin:.75rem 0 .25rem}small{color:#77777f;font-weight:400}\
+.meta{display:grid;grid-template-columns:auto 1fr;gap:.15rem .75rem;margin:0}\
+.meta dt{color:#77777f}.meta dd{margin:0}\
+.verdict{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:.75rem 1rem;border-radius:6px;border-left:6px solid #999;margin:1rem 0}\
+.verdict__tier{font-size:1.15rem;font-weight:600}.verdict__counts{color:#55555f}\
+.verdict--error{background:#fdecec;border-left-color:#d23b3b}\
+.verdict--warning{background:#fdf6e3;border-left-color:#d99a2b}\
+.verdict--ok{background:#e9f7ee;border-left-color:#2f9e54}\
+table{width:100%;border-collapse:collapse;font-size:.86rem}\
+th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #e2e2e8;vertical-align:top}\
+th{color:#77777f;font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.04em}\
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem}\
+.cite{color:#77777f;font-size:.78rem}\
+.pill{display:inline-block;padding:.05rem .4rem;border-radius:999px;font-size:.7rem;text-transform:uppercase;letter-spacing:.03em}\
+.pill--error{background:#d23b3b;color:#fff}.pill--warning{background:#d99a2b;color:#fff}.pill--info{background:#5a7fb0;color:#fff}\
+.clean{color:#2f9e54}\
+.notices{color:#55555f;font-size:.85rem;margin:.5rem 0 0;padding-left:1.1rem}\
+.session{border:1px solid #e2e2e8;border-radius:6px;padding:.5rem .75rem;margin:.5rem 0}\
+.session__meta{color:#77777f;font-size:.82rem;margin:0 0 .25rem}\
+.log summary{cursor:pointer;color:#55555f;font-size:.82rem}\
+.note{margin-top:2rem;padding-top:.75rem;border-top:1px solid #e2e2e8;color:#55555f;font-size:.82rem}\
+.fine{color:#9a9aa3;font-size:.72rem}\
+";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +857,65 @@ mod tests {
         assert_eq!(rich.findings.static_findings.manifest.len(), 1);
         assert!(!rich.findings.runtime.is_empty());
         assert!(rich.sessions[0].events.is_some());
+    }
+
+    // ── HTML report (FR-REP-02) ──────────────────────────────────────────────
+
+    /// FR-REP-02 acceptance: zero external resource references (lintable) and no JS.
+    #[test]
+    fn html_has_no_external_references_or_scripts() {
+        for (name, build) in FIXTURES {
+            let html = render_html(&build_report(&build(), PINNED));
+            for needle in [
+                "<script", "<link", "<iframe", " src=", " href=", "url(", "@import", "http://",
+                "https://",
+            ] {
+                assert!(
+                    !html.contains(needle),
+                    "{name} HTML contains an external/script reference: {needle:?}"
+                );
+            }
+            assert!(html.starts_with("<!DOCTYPE html>"));
+        }
+    }
+
+    #[test]
+    fn html_renders_the_verdict_and_findings() {
+        let html = render_html(&build_report(&rich_inputs(), PINNED));
+        assert!(html.contains("Non-conformant"));
+        assert!(html.contains("RT-STATUS-VOCAB"));
+        assert!(html.contains("Coverage"));
+        assert!(html.contains("Event log")); // the appendix, since include_event_logs
+        assert!(html.contains("simulated by Conformica")); // the mandatory disclosure
+                                                           // The clean report shows the conformant banner and no-findings notes.
+        let clean = render_html(&build_report(&clean_inputs(), PINNED));
+        assert!(clean.contains("Conformant"));
+        assert!(clean.contains("No findings."));
+    }
+
+    /// Prime Directive 3: untrusted content (package name, finding messages) must be
+    /// HTML-escaped so it can never inject markup/script.
+    #[test]
+    fn html_escapes_untrusted_content() {
+        let mut inputs = clean_inputs();
+        inputs.package.name = "<script>alert('xss')</script>".to_string();
+        inputs.package.findings = crate::rules::attributed(vec![crate::findings::Finding::new(
+            crate::ingest::RULE_FORMAT_UNSUPPORTED,
+            Severity::Warning,
+            "<img src=x onerror=alert(1)>",
+        )]);
+        let html = render_html(&build_report(&inputs, PINNED));
+        assert!(!html.contains("<script>alert"));
+        assert!(!html.contains("<img src=x"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("&lt;img src=x"));
+    }
+
+    #[test]
+    fn html_is_byte_identical_across_runs() {
+        for (_, build) in FIXTURES {
+            let report = build_report(&build(), PINNED);
+            assert_eq!(render_html(&report), render_html(&report));
+        }
     }
 }

@@ -428,18 +428,16 @@ fn verdict_for(
     }
 }
 
-/// Export the conformance report as a self-describing, versioned JSON document
-/// (FR-REP-01). Assembles the inputs from `AppState` under-lock (same pattern as
-/// `get_verdict`), then builds the report off-lock; the returned string is what the
-/// UI writes to disk (file I/O stays in the UI, keeping the shell thin). `request`
-/// is the FR-REP-03 scope selection; omitted ⇒ the default (current attempt + static
+/// Build the report from `AppState` (FR-REP-*): assemble the inputs under-lock
+/// (same pattern as `get_verdict`), then build off-lock. The command is the only
+/// clock reader, so `build_report` stays pure (FR-VAL-07). `request` is the
+/// FR-REP-03 scope selection; omitted ⇒ the default (current attempt + static
 /// findings, no embedded logs).
-#[tauri::command]
-fn export_report_json(
-    state: tauri::State<'_, AppState>,
+fn report_from_state(
+    state: &tauri::State<'_, AppState>,
     request: Option<report::ScopeRequest>,
-) -> Result<String, String> {
-    let version = scorm_version(&state);
+) -> Result<report::Report, String> {
+    let version = scorm_version(state);
     let mastery = *state.launch_mastery_score.lock().unwrap();
     let Some(package) = state.current_package.lock().unwrap().clone() else {
         return Err("no package is loaded".to_string());
@@ -454,12 +452,32 @@ fn export_report_json(
         mastery,
         request: request.unwrap_or_default(),
     };
-    // The command is the only clock reader; `build_report` stays pure (FR-VAL-07).
     let now = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string());
-    let report = report::build_report(&inputs, &now);
+    Ok(report::build_report(&inputs, &now))
+}
+
+/// Export the conformance report as a self-describing, versioned JSON document
+/// (FR-REP-01). The returned string is what the UI writes to disk (file I/O stays
+/// in the UI, keeping the shell thin).
+#[tauri::command]
+fn export_report_json(
+    state: tauri::State<'_, AppState>,
+    request: Option<report::ScopeRequest>,
+) -> Result<String, String> {
+    let report = report_from_state(&state, request)?;
     serde_json::to_string_pretty(&report).map_err(|err| err.to_string())
+}
+
+/// Export the conformance report as a single-file, offline, no-JS HTML document
+/// over the SAME report value as the JSON export (FR-REP-02), so the two can't drift.
+#[tauri::command]
+fn export_report_html(
+    state: tauri::State<'_, AppState>,
+    request: Option<report::ScopeRequest>,
+) -> Result<String, String> {
+    Ok(report::render_html(&report_from_state(&state, request)?))
 }
 
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
@@ -583,7 +601,8 @@ pub fn run() {
             get_cmi_model,
             get_total_time,
             get_resume_state,
-            export_report_json
+            export_report_json,
+            export_report_html
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
