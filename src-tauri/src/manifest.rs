@@ -364,6 +364,18 @@ fn first_launchable(items: &[Item]) -> Option<&Item> {
     None
 }
 
+/// Whether the package declares IMS Simple Sequencing on any item (FR-S20-08).
+/// Phase 1 does not *execute* sequencing, so a package that declares it earns an
+/// honest "not exercised" coverage notice rather than a sequencing verdict.
+pub fn declares_sequencing(manifest: &Manifest) -> bool {
+    fn any(items: &[Item]) -> bool {
+        items
+            .iter()
+            .any(|i| i.sequencing.is_some() || any(&i.items))
+    }
+    manifest.organizations.iter().any(|o| any(&o.items))
+}
+
 /// Structural validation over the parsed tree, emitted in a fixed, stable order
 /// so findings are byte-reproducible (FR-VAL-07). Never aborts early.
 fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
@@ -1233,6 +1245,25 @@ mod tests {
         assert!(manifest.unwrap().organizations[0].items[0]
             .sequencing
             .is_none());
+    }
+
+    #[test]
+    fn declares_sequencing_detects_an_item_with_sequencing() {
+        // FR-S20-08: a package with <imsss:sequencing> on any (possibly nested) item.
+        let with = r#"<manifest xmlns:imsss="x"><organizations><organization identifier="o">
+          <item identifier="p"><title>P</title>
+            <item identifier="c" identifierref="r"><title>C</title>
+              <imsss:sequencing><imsss:controlMode flow="true"/></imsss:sequencing>
+            </item>
+          </item>
+        </organization></organizations>
+        <resources><resource identifier="r" href="a.html"/></resources></manifest>"#;
+        assert!(declares_sequencing(&parse(with).0.unwrap()));
+
+        let without = r#"<manifest><organizations><organization identifier="o">
+          <item identifier="i"><title>I</title></item>
+        </organization></organizations><resources/></manifest>"#;
+        assert!(!declares_sequencing(&parse(without).0.unwrap()));
     }
 
     #[test]

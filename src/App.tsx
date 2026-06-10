@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { type Finding, type LoadResult } from "./lib/findings";
@@ -11,6 +11,8 @@ import ConformancePanel from "./components/ConformancePanel";
 import type { Verdict } from "./lib/verdict";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
+import { cmiMatches, filterEvents, sessionIds, type LogSeverity } from "./lib/search";
+import type { RecentPackage } from "./lib/recent";
 import type { CapturedCall } from "./lib/capture";
 import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import "./App.css";
@@ -49,6 +51,18 @@ function App() {
   // Timer that re-applies the jump-link flash; lets a repeated click on the same
   // finding replay the flash (clear-then-reapply on the next tick).
   const flashTimer = useRef<number | undefined>(undefined);
+  // Report export scope (FR-REP-03): embed the full event logs, or summaries only.
+  const [includeEventLogs, setIncludeEventLogs] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // Global search (FR-UI-07) + log filters (FR-UI-02). The search term is shared
+  // across the log, data model, and findings; severity/kind/session scope the log.
+  const [search, setSearch] = useState("");
+  const [logSeverity, setLogSeverity] = useState<LogSeverity>("all");
+  const [logKind, setLogKind] = useState<"all" | SessionEvent["kind"]>("all");
+  const [logSession, setLogSession] = useState<number | "all">("all");
+  const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
+  // Recent packages (FR-ING-07) for one-click reload — paths only.
+  const [recent, setRecent] = useState<RecentPackage[]>([]);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -95,6 +109,8 @@ function App() {
         setContentOrigin(origin);
       })
       .catch(() => {});
+    // The recent-packages list (FR-ING-07), for the empty-state picker.
+    void invoke<RecentPackage[]>("get_recent").then(setRecent).catch(() => {});
   }, []);
 
   // After a webview reload, Rust still holds the open workspace — restore the
@@ -190,6 +206,14 @@ function App() {
     setCmiModel([]);
     setTotalTime(null);
     setVerdict(null);
+    // Reset the per-package log filters/search too — a stale session filter would
+    // otherwise silently empty a new package's log, and its dropdown may not render
+    // (it only shows for >1 session), leaving no visible way to clear it.
+    setSearch("");
+    setLogSeverity("all");
+    setLogKind("all");
+    setLogSession("all");
+    setExpandedSeq(null);
     // Drop any pending resume seeds too — they're per-package and must not carry
     // one package's suspend_data into the next.
     resumeSeedsRef.current.clear();
@@ -210,11 +234,30 @@ function App() {
           setError(`manifest parsing failed: ${String(manifestErr)}`);
         }
       }
+      // Record in the recent list (FR-ING-07) with the verdict it loaded with.
+      if (result.format != null) {
+        const v = await invoke<Verdict>("get_verdict").catch(() => null);
+        const updated = await invoke<RecentPackage[]>("record_recent", {
+          entry: { path, name: result.name, label: result.label, verdict: v?.tier ?? null },
+        }).catch(() => null);
+        if (updated) setRecent(updated);
+      }
     } catch (err) {
       setError(String(err));
     } finally {
       setLoading(false);
     }
+  }
+
+  // Reload a recent package (FR-ING-07). A moved/deleted file is non-fatal: show a
+  // notice rather than a failed load.
+  async function openRecent(entry: RecentPackage) {
+    const exists = await invoke<boolean>("file_exists", { path: entry.path }).catch(() => true);
+    if (!exists) {
+      setError(`“${entry.name}” no longer exists — it may have been moved or deleted.`);
+      return;
+    }
+    await loadPath(entry.path);
   }
 
   // Launch a unit: derive the attempt mode from the canonical store (resume if
@@ -274,6 +317,53 @@ function App() {
     flashTimer.current = window.setTimeout(() => setHighlightedSeq(seq), 0);
   }
 
+  // Export the conformance report (FR-REP-01/02/03): pick a path, then Rust builds
+  // and writes it. `includeEventLogs` is the FR-REP-03 scope toggle.
+  async function exportReport(format: "json" | "html") {
+    if (!pkg) return;
+    const ext = format === "html" ? "html" : "json";
+    const base = pkg.name.replace(/\.zip$/i, "");
+    try {
+      const path = await save({
+        defaultPath: `${base}.report.${ext}`,
+        filters: [{ name: format.toUpperCase(), extensions: [ext] }],
+      });
+      if (!path) return; // user cancelled
+      await invoke("save_report", {
+        path,
+        format,
+        request: { include_event_logs: includeEventLogs },
+      });
+      setExportStatus(`Saved ${format.toUpperCase()} report`);
+    } catch (err) {
+      setExportStatus(`Export failed: ${String(err)}`);
+    }
+  }
+
+  // Copy the JSON report to the clipboard (FR-UI-07) via the webview clipboard API.
+  async function copyReportJson() {
+    if (!pkg) return;
+    try {
+      const json = await invoke<string>("export_report_json", {
+        request: { include_event_logs: includeEventLogs },
+      });
+      await navigator.clipboard.writeText(json);
+      setExportStatus("Copied JSON to clipboard");
+    } catch (err) {
+      setExportStatus(`Copy failed: ${String(err)}`);
+    }
+  }
+
+  // Copy any panel's current (filtered) view as JSON (FR-UI-07).
+  async function copyAsJson(label: string, data: unknown) {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+      setExportStatus(`Copied ${label} to clipboard`);
+    } catch (err) {
+      setExportStatus(`Copy failed: ${String(err)}`);
+    }
+  }
+
   // Fetch and apply the open package's manifest. `launch` is true on a fresh
   // load (auto-launch the default unit, FR-LCH-03); false on reload-restore,
   // where the prior session is reconstructed from the Rust store and re-running
@@ -322,6 +412,23 @@ function App() {
     ...(pkg ? [...pkg.findings, ...manifestFindings] : []),
     ...sessionFindings,
   ];
+  // Cap rendered rows so a 10k-event log stays responsive (FR-UI-02); the store
+  // keeps every event — filters/search narrow, and a banner is shown when capped.
+  const LOG_CAP = 1000;
+  const sessions = useMemo(() => sessionIds(events), [events]);
+  const filteredEvents = useMemo(
+    () =>
+      filterEvents(events, {
+        search,
+        severity: logSeverity,
+        kind: logKind,
+        session: logSession,
+      }),
+    [events, search, logSeverity, logKind, logSession],
+  );
+  const shownEvents =
+    filteredEvents.length > LOG_CAP ? filteredEvents.slice(-LOG_CAP) : filteredEvents;
+  const filteredCmi = search ? cmiModel.filter((el) => cmiMatches(el, search)) : cmiModel;
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageTarget
@@ -335,6 +442,16 @@ function App() {
         <button className="app__load" onClick={pickPackage} disabled={loading}>
           {loading ? "Loading…" : "Load package…"}
         </button>
+        {pkg && (
+          <input
+            className="app__search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search log, data model, findings…"
+            aria-label="Global search"
+          />
+        )}
         <span className={`app__health app__health--${health}`}>
           {formatServerStatus(health, port)}
         </span>
@@ -372,9 +489,33 @@ function App() {
               )}
             </>
           ) : (
-            <p className="pane__placeholder">
-              Drop a <code>.zip</code> onto the window, or use “Load package…”.
-            </p>
+            <>
+              <p className="pane__placeholder">
+                Drop a <code>.zip</code> onto the window, or use “Load package…”.
+              </p>
+              {recent.length > 0 && (
+                <div className="recent">
+                  <h3 className="recent__title">Recent</h3>
+                  <ul className="recent__list">
+                    {recent.map((r) => (
+                      <li key={r.path}>
+                        <button
+                          className="recent__item"
+                          onClick={() => void openRecent(r)}
+                          title={r.path}
+                        >
+                          <span className="recent__name">{r.name}</span>
+                          <span className="recent__meta">
+                            {r.label ?? "unrecognized"}
+                            {r.verdict ? ` · ${r.verdict}` : ""}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
           )}
         </section>
         <section className="pane pane--stage" aria-label="Content stage">
@@ -415,11 +556,74 @@ function App() {
           ) : (
             <p className="pane__placeholder">The launched content renders here.</p>
           )}
-          <h2 className="pane__title">
-            API calls{events.length ? ` — ${events.length}` : ""}
-          </h2>
+          <div className="pane__titlerow">
+            <h2 className="pane__title">
+              API calls
+              {events.length
+                ? ` — ${filteredEvents.length}${
+                    filteredEvents.length !== events.length ? `/${events.length}` : ""
+                  }`
+                : ""}
+            </h2>
+            {events.length > 0 && (
+              <button
+                className="copy-btn"
+                onClick={() => void copyAsJson("log", filteredEvents)}
+                title="Copy the filtered log as JSON"
+              >
+                Copy
+              </button>
+            )}
+          </div>
+          {events.length > 0 && (
+            <div className="logfilter" role="group" aria-label="Log filters">
+              <select
+                value={logSeverity}
+                onChange={(e) => setLogSeverity(e.target.value as LogSeverity)}
+                aria-label="Filter by severity"
+              >
+                <option value="all">all</option>
+                <option value="ok">ok</option>
+                <option value="error">errors</option>
+              </select>
+              <select
+                value={logKind}
+                onChange={(e) => setLogKind(e.target.value as "all" | SessionEvent["kind"])}
+                aria-label="Filter by kind"
+              >
+                <option value="all">all kinds</option>
+                <option value="scorm-call">calls</option>
+                <option value="reset">resets</option>
+                <option value="force-kill">kills</option>
+              </select>
+              {sessions.length > 1 && (
+                <select
+                  value={String(logSession)}
+                  onChange={(e) =>
+                    setLogSession(e.target.value === "all" ? "all" : Number(e.target.value))
+                  }
+                  aria-label="Filter by session"
+                >
+                  <option value="all">all sessions</option>
+                  {sessions.map((id) => (
+                    <option key={id} value={id}>
+                      session {id}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+          {filteredEvents.length > LOG_CAP && (
+            <p className="logcap">
+              Showing the latest {LOG_CAP} of {filteredEvents.length} — refine filters to narrow.
+            </p>
+          )}
+          {events.length > 0 && filteredEvents.length === 0 && (
+            <p className="pane__placeholder">No calls match the current filters.</p>
+          )}
           <ul className="calls">
-            {events.map((event) => {
+            {shownEvents.map((event) => {
               // Lifecycle markers (reset / force-kill) are events too — render
               // them as a distinct boundary row, not a SCORM call.
               if (event.kind !== "scorm-call") {
@@ -430,6 +634,7 @@ function App() {
                 );
               }
               const isError = event.error_code != null && event.error_code !== "0";
+              const expanded = expandedSeq === event.seq;
               return (
                 <li
                   key={event.seq}
@@ -438,14 +643,31 @@ function App() {
                     highlightedSeq === event.seq ? " call--jumped" : ""
                   }`}
                 >
-                  <span className="call__fn">{event.function}</span>
-                  {event.args.length > 0 && (
-                    <span className="call__args">{event.args.join(", ")}</span>
+                  <button
+                    className="call__row"
+                    onClick={() => setExpandedSeq(expanded ? null : event.seq)}
+                    aria-expanded={expanded}
+                  >
+                    <span className="call__fn">{event.function}</span>
+                    {event.args.length > 0 && (
+                      <span className="call__args">{event.args.join(", ")}</span>
+                    )}
+                    {event.return_value != null && (
+                      <span className="call__ret">→ {event.return_value}</span>
+                    )}
+                    {isError && <span className="call__err">err {event.error_code}</span>}
+                  </button>
+                  {expanded && (
+                    <div className="call__detail">
+                      <pre>{JSON.stringify(event, null, 2)}</pre>
+                      <button
+                        className="copy-btn"
+                        onClick={() => void copyAsJson(`call #${event.seq}`, event)}
+                      >
+                        Copy
+                      </button>
+                    </div>
                   )}
-                  {event.return_value != null && (
-                    <span className="call__ret">→ {event.return_value}</span>
-                  )}
-                  {isError && <span className="call__err">err {event.error_code}</span>}
                 </li>
               );
             })}
@@ -458,11 +680,53 @@ function App() {
             verdict={verdict}
             findings={allFindings}
             hasPackage={!!pkg}
+            search={search}
             onJumpToEvent={jumpToEvent}
           />
-          <h2 className="pane__title">
-            Data model{cmiModel.length ? ` — ${cmiModel.length}` : ""}
-          </h2>
+          {pkg && (
+            <div className="export" role="group" aria-label="Export report">
+              <button className="export__btn" onClick={() => void exportReport("json")}>
+                Export JSON
+              </button>
+              <button className="export__btn" onClick={() => void exportReport("html")}>
+                Export HTML
+              </button>
+              <button className="export__btn" onClick={() => void copyReportJson()}>
+                Copy JSON
+              </button>
+              <label className="export__opt" title="Embed the full event logs (FR-REP-03)">
+                <input
+                  type="checkbox"
+                  checked={includeEventLogs}
+                  onChange={(e) => setIncludeEventLogs(e.target.checked)}
+                />
+                full logs
+              </label>
+              {exportStatus && <span className="export__status">{exportStatus}</span>}
+            </div>
+          )}
+          <div className="pane__titlerow">
+            <h2 className="pane__title">
+              Data model
+              {cmiModel.length
+                ? ` — ${filteredCmi.length}${
+                    filteredCmi.length !== cmiModel.length ? `/${cmiModel.length}` : ""
+                  }`
+                : ""}
+            </h2>
+            {cmiModel.length > 0 && (
+              <button
+                className="copy-btn"
+                onClick={() => void copyAsJson(search ? "filtered data model" : "data model", filteredCmi)}
+                title={`Copy the ${search ? "filtered " : ""}data model as JSON`}
+              >
+                Copy
+              </button>
+            )}
+          </div>
+          {search && cmiModel.length > 0 && filteredCmi.length === 0 && (
+            <p className="pane__placeholder">No data-model elements match “{search}”.</p>
+          )}
           {totalTime && (
             <div
               className="cmi__total"
@@ -478,7 +742,7 @@ function App() {
             </div>
           )}
           <ul className="cmi">
-            {cmiModel.map((el) => (
+            {filteredCmi.map((el) => (
               <li key={el.element} className="cmi__el">
                 <span className="cmi__path">{el.element}</span>
                 {/* key by write count: a new write re-mounts the value, replaying

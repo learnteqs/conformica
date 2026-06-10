@@ -124,11 +124,43 @@ body {
 
 .call {
   display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The clickable call row (expands to full detail, FR-UI-02) — a reset button. */
+.call__row {
+  display: flex;
   gap: 0.4rem;
+  width: 100%;
   padding: 0.12rem 0.25rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.call__row:hover {
+  background: #2c2c32;
+}
+
+.call__detail {
+  padding: 0.3rem 0.5rem;
+  background: #1a1a1e;
+  border-top: 1px solid var(--border);
+}
+
+.call__detail pre {
+  margin: 0 0 0.3rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 0.72rem;
+  color: var(--text);
 }
 
 .call--error {
@@ -164,6 +196,7 @@ body {
 .call--marker {
   color: var(--warn);
   font-style: italic;
+  padding: 0.12rem 0.25rem;
   border-top: 1px dashed var(--border);
   border-bottom: 1px dashed var(--border);
 }
@@ -668,4 +701,153 @@ body {
 
 .verdict--pending {
   border-left-color: var(--muted);
+}
+
+/* Report export toolbar (FR-REP-03 / UI-07). */
+.export {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin: 0.6rem 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.export__btn {
+  font-size: 0.78rem;
+  color: var(--text);
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
+.export__btn:hover {
+  border-color: var(--muted);
+}
+
+.export__opt {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.export__status {
+  font-size: 0.74rem;
+  color: var(--ok);
+  margin-left: auto;
+}
+
+/* Global search + log filters (FR-UI-02 / UI-07). */
+.app__search {
+  flex: 1;
+  max-width: 24rem;
+  margin: 0 0.5rem;
+  font-size: 0.82rem;
+  padding: 0.25rem 0.5rem;
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.pane__titlerow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.copy-btn {
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.05rem 0.4rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.copy-btn:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.logfilter {
+  display: flex;
+  gap: 0.3rem;
+  margin: 0 0 0.4rem;
+  flex-wrap: wrap;
+}
+
+.logfilter select {
+  font-size: 0.74rem;
+  background: #2c2c32;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.1rem 0.25rem;
+}
+
+.logcap {
+  margin: 0 0 0.3rem;
+  font-size: 0.72rem;
+  color: var(--warn);
+}
+
+/* Recent packages (FR-ING-07). */
+.recent {
+  margin-top: 1rem;
+}
+
+.recent__title {
+  margin: 0 0 0.4rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.recent__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.recent__item {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  gap: 0.1rem;
+  padding: 0.3rem 0.5rem;
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.recent__item:hover {
+  border-color: var(--muted);
+}
+
+.recent__name {
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent__meta {
+  font-size: 0.72rem;
+  color: var(--muted);
 }

@@ -11,6 +11,7 @@ mod coverage;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
+mod recent;
 mod report;
 mod rules;
 mod runtime;
@@ -70,6 +71,10 @@ struct AppState {
     /// would list its `ING-*` error in the panel while the header read "conformant"
     /// (Prime Directive 1). On success these equal `current_package`'s findings.
     load_findings: Mutex<Vec<Finding>>,
+    /// Whether the open package declares IMS Simple Sequencing (FR-S20-08), cached
+    /// when the manifest is parsed so the coverage statement can carry the honest
+    /// "not exercised" notice. Phase 1 never executes sequencing.
+    declares_sequencing: Mutex<bool>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -201,6 +206,7 @@ async fn load_package(
         // cached when its manifest is parsed (Prime Directive 1: no cross-package
         // bleed into the verdict).
         state.manifest_findings.lock().unwrap().clear();
+        *state.declares_sequencing.lock().unwrap() = false;
     }
     Ok(outcome.result)
 }
@@ -262,6 +268,12 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
     // Cache the static findings so the headline verdict folds them in (see
     // `manifest_findings`).
     *state.manifest_findings.lock().unwrap() = result.findings.clone();
+    // Cache whether the package declares sequencing, for the FR-S20-08 notice.
+    *state.declares_sequencing.lock().unwrap() = result
+        .manifest
+        .as_ref()
+        .map(manifest::declares_sequencing)
+        .unwrap_or(false);
     Ok(result)
 }
 
@@ -402,9 +414,13 @@ fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let mastery = *state.launch_mastery_score.lock().unwrap();
     let load = state.load_findings.lock().unwrap().clone();
     let manifest = state.manifest_findings.lock().unwrap().clone();
+    let declares_sequencing = *state.declares_sequencing.lock().unwrap();
     let store = state.session.lock().unwrap();
     let runtime = runtime::check(store.events(), version, mastery);
-    let coverage = coverage::compute_coverage(store.events(), version);
+    let mut coverage = coverage::compute_coverage(store.events(), version);
+    if declares_sequencing {
+        coverage::note_sequencing(&mut coverage); // FR-S20-08
+    }
     verdict_for(load, manifest, runtime, coverage)
 }
 
@@ -426,6 +442,100 @@ fn verdict_for(
         tier: rules::verdict_tier(&all),
         coverage,
     }
+}
+
+/// Build the report from `AppState` (FR-REP-*): assemble the inputs under-lock
+/// (same pattern as `get_verdict`), then build off-lock. The command is the only
+/// clock reader, so `build_report` stays pure (FR-VAL-07). `request` is the
+/// FR-REP-03 scope selection; omitted ⇒ the default (current attempt + static
+/// findings, no embedded logs).
+fn report_from_state(
+    state: &tauri::State<'_, AppState>,
+    request: Option<report::ScopeRequest>,
+) -> Result<report::Report, String> {
+    let version = scorm_version(state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
+    let Some(package) = state.current_package.lock().unwrap().clone() else {
+        return Err("no package is loaded".to_string());
+    };
+    let manifest_findings = state.manifest_findings.lock().unwrap().clone();
+    let declares_sequencing = *state.declares_sequencing.lock().unwrap();
+    let events = state.session.lock().unwrap().events().to_vec();
+    let inputs = report::ReportInputs {
+        package,
+        manifest_findings,
+        events,
+        version,
+        mastery,
+        declares_sequencing,
+        request: request.unwrap_or_default(),
+    };
+    let now = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string());
+    Ok(report::build_report(&inputs, &now))
+}
+
+/// Export the conformance report as a self-describing, versioned JSON document
+/// (FR-REP-01). The returned string is what the UI writes to disk (file I/O stays
+/// in the UI, keeping the shell thin).
+#[tauri::command]
+fn export_report_json(
+    state: tauri::State<'_, AppState>,
+    request: Option<report::ScopeRequest>,
+) -> Result<String, String> {
+    let report = report_from_state(&state, request)?;
+    serde_json::to_string_pretty(&report).map_err(|err| err.to_string())
+}
+
+/// Write the report to a user-chosen path (FR-REP-03). The path comes from the
+/// save dialog the inspector opened, so this command's authority is bounded to
+/// "write a report where the user just pointed" — no general file-write surface,
+/// and no `fs` plugin. `format` is `"html"` or (default) `"json"`.
+#[tauri::command]
+fn save_report(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    format: String,
+    request: Option<report::ScopeRequest>,
+) -> Result<(), String> {
+    let report = report_from_state(&state, request)?;
+    let contents = if format == "html" {
+        report::render_html(&report)
+    } else {
+        serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?
+    };
+    std::fs::write(&path, contents).map_err(|err| format!("could not write {path}: {err}"))
+}
+
+/// The recent-packages list, newest first (FR-ING-07). Empty if none / unreadable.
+#[tauri::command]
+fn get_recent(app: tauri::AppHandle) -> Vec<recent::RecentPackage> {
+    match app.path().app_config_dir() {
+        Ok(dir) => recent::load(&dir),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Record a just-loaded package in the recent list (FR-ING-07) and return the new
+/// list. Paths only — no package content is stored.
+#[tauri::command]
+fn record_recent(
+    app: tauri::AppHandle,
+    entry: recent::RecentPackage,
+) -> Vec<recent::RecentPackage> {
+    match app.path().app_config_dir() {
+        Ok(dir) => recent::record(&dir, entry),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Whether a path still exists — so reopening a moved/deleted recent package can
+/// show a non-fatal "file no longer exists" notice rather than a failed load
+/// (FR-ING-07 acceptance).
+#[tauri::command]
+fn file_exists(path: String) -> bool {
+    Path::new(&path).exists()
 }
 
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
@@ -548,7 +658,12 @@ pub fn run() {
             get_verdict,
             get_cmi_model,
             get_total_time,
-            get_resume_state
+            get_resume_state,
+            export_report_json,
+            save_report,
+            get_recent,
+            record_recent,
+            file_exists
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

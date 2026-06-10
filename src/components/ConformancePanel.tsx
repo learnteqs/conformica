@@ -1,5 +1,6 @@
 import type { Finding, Severity } from "../lib/findings";
 import { type Verdict, verdictLabel } from "../lib/verdict";
+import { findingMatches } from "../lib/search";
 
 // FR-UI-04 conformance panel: a live verdict header over every finding (static +
 // runtime), the findings grouped by severity and area with a jump-link to the
@@ -11,6 +12,8 @@ interface Props {
   verdict: Verdict | null;
   findings: Finding[];
   hasPackage: boolean;
+  /** Global search term (FR-UI-07): filters the displayed rows, not the verdict. */
+  search?: string;
   /** Scroll to + flash the API call with this seq (the triggering event). */
   onJumpToEvent: (seq: number) => void;
 }
@@ -67,7 +70,7 @@ function FindingRow({
   );
 }
 
-function ConformancePanel({ verdict, findings, hasPackage, onJumpToEvent }: Props) {
+function ConformancePanel({ verdict, findings, hasPackage, search, onJumpToEvent }: Props) {
   if (!hasPackage) {
     return <p className="pane__placeholder">Load a package to see its conformance verdict.</p>;
   }
@@ -75,6 +78,9 @@ function ConformancePanel({ verdict, findings, hasPackage, onJumpToEvent }: Prop
   // Rust owns the verdict; until it has loaded, don't headline a tier we don't
   // have (it would falsely read "conformant" with findings already listed).
   const tier = verdict?.tier;
+  // The verdict + counts are always over ALL findings; the global search only
+  // filters which rows are DISPLAYED (FR-UI-07), never the conformance conclusion.
+  const shown = search ? findings.filter((f) => findingMatches(f, search)) : findings;
 
   return (
     <div className="conformance">
@@ -94,9 +100,11 @@ function ConformancePanel({ verdict, findings, hasPackage, onJumpToEvent }: Prop
 
       {findings.length === 0 ? (
         <p className="conformance__clean">No violations observed — see coverage below.</p>
+      ) : shown.length === 0 ? (
+        <p className="pane__placeholder">No findings match “{search}”.</p>
       ) : (
         SEVERITIES.map((severity) => {
-          const group = findings
+          const group = shown
             .filter((f) => f.severity === severity)
             .sort((a, b) => areaOf(a.rule_id).localeCompare(areaOf(b.rule_id)));
           if (group.length === 0) return null;

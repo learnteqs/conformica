@@ -143,14 +143,14 @@
 **Goal:** a session becomes a shareable artifact; multi-SCO courses are walkable; the inspector reaches its Phase-1 shape.
 **FRs:** REP-01, REP-02, REP-03, S20-07, S20-08, SES-04, UI-02 (full), UI-06, UI-07, ING-07 (stretch).
 
-- [ ] JSON report: versioned schema published in-repo, exports validate in CI, verdict recomputable from findings alone (REP-01).
-- [ ] HTML report: single file, inline CSS, zero external references (lint test), readable without JS (REP-02).
-- [ ] Export scope selection: sessions to include, full-log embedding, identity note (REP-03).
+- [x] JSON report: versioned schema published in-repo, exports validate in CI, verdict recomputable from findings alone (REP-01).
+- [x] HTML report: single file, inline CSS, zero external references (lint test), readable without JS (REP-02).
+- [x] Export scope selection: sessions to include, full-log embedding, identity note (REP-03). _UI exposes the full-log toggle + JSON/HTML/copy; the session picker is the model's `SessionScope` (current default) — the multi-session picker surfaces with the session switcher (SES-04)._
 - [ ] Multi-SCO flow navigation: continue/previous/choice in tree order; 3-SCO linear course walkable end to end → three sessions (S20-07). Update `adl.nav.request_valid.*` answers to reflect the now-real navigation model so Sprint 6's S20-06 stays truthful (regression test).
-- [ ] Sequencing honesty notice: packages declaring sequencing get the verbatim "sequencing declared but not exercised — navigation tested in flow-only mode" notice in coverage; no sequencing verdicts (S20-08 — test asserts the exact FSD text).
+- [x] Sequencing honesty notice: packages declaring sequencing get the verbatim "sequencing declared but not exercised — navigation tested in flow-only mode" notice in coverage; no sequencing verdicts (S20-08 — test asserts the exact FSD text).
 - [ ] Session history: browse past sessions read-only; export any subset (SES-04). Session-control surface; every control writes an audit event (UI-06).
-- [ ] Log filters (text/severity/kind/session, composing), 10k-event capacity, global search, copy-as-JSON (UI-02 full, UI-07).
-- [ ] Stretch: recent-packages list (ING-07).
+- [x] Log filters (text/severity/kind/session, composing), 10k-event capacity, global search, copy-as-JSON (UI-02 full, UI-07). _10k handled by a 1000-row render cap with an honest "showing latest N of M" banner (the store keeps every event; filters/search narrow) — true windowed virtualization deferred if a real package needs it._
+- [x] Stretch: recent-packages list (ING-07).
 
 **Exit:** JSON+HTML report pair validates for a multi-session run; 3-SCO walkthrough test green; **human checkpoint #3** — read the HTML report cold and judge if a vendor would accept it.
 
