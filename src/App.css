@@ -901,3 +901,138 @@ body {
   font-size: 0.7rem;
   color: var(--muted);
 }
+
+/* About dialog (NFR-08). */
+.app__about {
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.app__about:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  padding: 1rem;
+}
+
+.modal__panel {
+  position: relative;
+  width: min(34rem, 100%);
+  max-height: 85vh;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.25rem 1.5rem;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.modal__close {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.6rem;
+  font-size: 1.3rem;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.modal__close:hover {
+  color: var(--text);
+}
+
+.about__title {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+}
+
+.about__version {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+.about__desc {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+}
+
+.about__meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.75rem;
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+}
+
+.about__meta dt {
+  color: var(--muted);
+}
+
+.about__meta dd {
+  margin: 0;
+}
+
+.about__repo {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.about__subtitle {
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.about__components {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  font-size: 0.82rem;
+}
+
+.about__components li {
+  display: grid;
+  grid-template-columns: 9rem 8rem 1fr;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.about__cname {
+  font-weight: 600;
+}
+
+.about__clicense {
+  color: #8fb4f0;
+}
+
+.about__crole {
+  color: var(--muted);
+}
+
+.about__note {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}

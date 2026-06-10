@@ -19,6 +19,8 @@ import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import { cmiMatches, filterEvents, sessionIds, type LogSeverity } from "./lib/search";
 import type { RecentPackage } from "./lib/recent";
+import type { AboutInfo } from "./lib/about";
+import AboutDialog from "./components/AboutDialog";
 import type { CapturedCall } from "./lib/capture";
 import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import "./App.css";
@@ -81,6 +83,8 @@ function App() {
   const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
   // Recent packages (FR-ING-07) for one-click reload — paths only.
   const [recent, setRecent] = useState<RecentPackage[]>([]);
+  // About dialog (NFR-08) — null when closed.
+  const [about, setAbout] = useState<AboutInfo | null>(null);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -393,6 +397,11 @@ function App() {
     e.currentTarget.releasePointerCapture(e.pointerId);
   }
 
+  // About dialog (NFR-08): fetch the tool/license info and open the modal.
+  async function openAbout() {
+    setAbout(await invoke<AboutInfo>("about_info").catch(() => null));
+  }
+
   // Copy any panel's current (filtered) view as JSON (FR-UI-07).
   async function copyAsJson(label: string, data: unknown) {
     try {
@@ -494,7 +503,11 @@ function App() {
         <span className={`app__health app__health--${health}`}>
           {formatServerStatus(health, port)}
         </span>
+        <button className="app__about" onClick={() => void openAbout()} aria-label="About Conformica">
+          About
+        </button>
       </header>
+      <AboutDialog info={about} onClose={() => setAbout(null)} />
       <main
         className="inspector"
         style={{ gridTemplateColumns: `${leftW}px 6px minmax(0, 1fr) 6px ${rightW}px` }}
