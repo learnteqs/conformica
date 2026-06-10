@@ -209,12 +209,19 @@ async fn load_package(
 /// inspector restore the Package view after a webview reload: Rust owns the
 /// canonical state and keeps the workspace open across a reload, so the UI just
 /// re-fetches (the session log restores separately via `get_session_events`).
+///
+/// NOTE — deliberate side effect: this realigns `load_findings` to the restored
+/// package. It is the *only* signal that distinguishes "a reload is now showing
+/// `current_package`" from "a failed load is showing its error while
+/// `current_package` still holds the prior good package" — the backend state is
+/// identical in both, so the verdict can't tell them apart without it. Callers
+/// should treat this as the reload-restore entry point, not a pure getter. A
+/// verdict fetched concurrently may briefly reflect the pre-realign findings; that
+/// only ever *over*-reports (the safe direction) and self-corrects on the next
+/// refresh.
 #[tauri::command]
 fn current_package(state: tauri::State<'_, AppState>) -> Option<LoadResult> {
     let pkg = state.current_package.lock().unwrap().clone();
-    // Reload-restore makes this package the one shown again, so realign the verdict's
-    // load findings to it — otherwise a verdict after a reload could still reflect a
-    // since-superseded *failed* load's error over a clean restored package.
     if let Some(p) = &pkg {
         *state.load_findings.lock().unwrap() = p.findings.clone();
     }

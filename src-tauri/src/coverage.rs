@@ -19,8 +19,9 @@ const OPTIONAL_GROUPS: &[&str] = &["comments", "interactions", "objectives"];
 pub struct Coverage {
     /// Rule areas evaluated (e.g. "manifest validation", "SCORM 2004 runtime").
     pub areas_run: Vec<String>,
-    /// Major data-model groups the content actually wrote (accepted writes only —
-    /// a rejected write or failed read doesn't count), matching the data-model view.
+    /// Major data-model groups the content successfully exercised — read or wrote
+    /// (a rejected write or failed read doesn't count). "What the content touched"
+    /// per FR-CNF-03; broader than the data-model view, which shows written values.
     pub groups_exercised: Vec<String>,
     /// Major optional groups available but not exercised — the honest "untested".
     pub groups_untested: Vec<String>,
@@ -48,13 +49,12 @@ pub fn compute_coverage(events: &[SessionEvent], version: &str) -> Coverage {
 
     let mut exercised: BTreeSet<&'static str> = BTreeSet::new();
     for e in &calls {
-        // Only an accepted write counts as exercising the model. A rejected write
-        // or a failed read (non-zero error) didn't touch it, and counting it would
-        // overstate coverage and disagree with the data-model view (`cmi::project`,
-        // which shows the same accepted-SetValue projection) — CNF-03 honesty.
-        let accepted_write = matches!(e.function.as_str(), "LMSSetValue" | "SetValue")
-            && e.error_code.as_deref().unwrap_or("0") == "0";
-        if !accepted_write {
+        // A group counts as exercised when the content SUCCESSFULLY touched it —
+        // read or wrote (FR-CNF-03 is "what the content exercised"). A rejected
+        // write or a failed read (non-zero error) didn't touch it and would only
+        // overstate coverage. This is broader than the data-model view, which shows
+        // written values — a read with no stored value still exercised the element.
+        if e.error_code.as_deref().unwrap_or("0") != "0" {
             continue;
         }
         if let Some(group) = e.args.first().and_then(|el| group_of(el)) {
@@ -185,11 +185,22 @@ mod tests {
         assert!(c.groups_untested.contains(&"interactions".to_string()));
     }
 
+    /// A GetValue read with the given error code.
+    fn get(element: &str, error: &str) -> ScormCall {
+        ScormCall {
+            function: "GetValue".to_string(),
+            args: vec![element.to_string()],
+            return_value: Some(String::new()),
+            error_code: Some(error.to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
     #[test]
-    fn rejected_writes_and_failed_reads_do_not_count_as_exercised() {
-        // A rejected interaction write (error 401) and a failed objectives read
-        // (a GetValue returning 404) did not touch the model — coverage must keep
-        // both groups untested, matching the data-model view (cmi::project).
+    fn only_successful_calls_count_as_exercised() {
+        // A rejected interaction write (401) and a failed comments read (404) did not
+        // touch the model — both groups stay untested. But a SUCCESSFUL objectives
+        // read (error 0) DID exercise objectives, even with nothing written there.
         let rejected_write = ScormCall {
             function: "SetValue".to_string(),
             args: vec!["cmi.interactions.0.id".to_string(), "x".to_string()],
@@ -197,17 +208,17 @@ mod tests {
             error_code: Some("401".to_string()),
             timestamp_ms: 0,
         };
-        let failed_read = ScormCall {
-            function: "GetValue".to_string(),
-            args: vec!["cmi.objectives.0.id".to_string()],
-            return_value: Some(String::new()),
-            error_code: Some("404".to_string()),
-            timestamp_ms: 0,
-        };
-        let accepted = set("cmi.core.lesson_status");
-        let c = coverage_of(vec![rejected_write, failed_read, accepted], "2004");
-        assert_eq!(c.groups_exercised, vec!["core"]);
+        let c = coverage_of(
+            vec![
+                rejected_write,
+                get("cmi.comments_from_learner.0.comment", "404"), // failed read
+                get("cmi.objectives.0.id", "0"),                   // successful read
+                set("cmi.core.lesson_status"),
+            ],
+            "2004",
+        );
+        assert_eq!(c.groups_exercised, vec!["core", "objectives"]);
         assert!(c.groups_untested.contains(&"interactions".to_string()));
-        assert!(c.groups_untested.contains(&"objectives".to_string()));
+        assert!(c.groups_untested.contains(&"comments".to_string()));
     }
 }
