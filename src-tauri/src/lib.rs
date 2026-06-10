@@ -405,6 +405,75 @@ fn get_rules() -> &'static [rules::RuleMeta] {
     rules::rules()
 }
 
+/// Tool identity + the license inventory for the About dialog (NFR-08). All runtime
+/// dependencies are MIT / Apache-2.0 / BSD-compatible; the notable ones are listed.
+#[derive(Serialize)]
+struct AboutInfo {
+    name: &'static str,
+    version: &'static str,
+    ruleset_version: &'static str,
+    description: &'static str,
+    license: &'static str,
+    repository: &'static str,
+    components: &'static [Component],
+}
+
+#[derive(Serialize)]
+struct Component {
+    name: &'static str,
+    license: &'static str,
+    role: &'static str,
+}
+
+#[tauri::command]
+fn about_info() -> AboutInfo {
+    AboutInfo {
+        name: "Conformica",
+        version: env!("CARGO_PKG_VERSION"),
+        ruleset_version: rules::RULESET_VERSION,
+        description: "A local-first conformance lab for e-learning content.",
+        license: "MIT",
+        repository: "https://github.com/learnteqs/conformica",
+        components: &[
+            Component {
+                name: "scorm-again",
+                license: "MIT",
+                role: "embedded SCORM runtime (LMS)",
+            },
+            Component {
+                name: "Tauri",
+                license: "MIT / Apache-2.0",
+                role: "desktop shell",
+            },
+            Component {
+                name: "React",
+                license: "MIT",
+                role: "inspector UI",
+            },
+            Component {
+                name: "axum / tokio",
+                license: "MIT",
+                role: "embedded loopback server + async runtime",
+            },
+            Component {
+                name: "serde / serde_json",
+                license: "MIT / Apache-2.0",
+                role: "serialization",
+            },
+            Component {
+                name: "roxmltree",
+                license: "MIT / Apache-2.0",
+                role: "manifest XML parsing",
+            },
+            Component {
+                name: "zip / sha2 / time",
+                license: "MIT / Apache-2.0",
+                role: "package extraction, hashing, timestamps",
+            },
+        ],
+    }
+}
+
 /// The coverage-qualified conformance verdict over the current session's runtime
 /// findings (FR-CNF-02 per-session scope + CNF-03 coverage). The package-static
 /// scope folds in with the conformance panel (UI-04).
@@ -663,7 +732,8 @@ pub fn run() {
             save_report,
             get_recent,
             record_recent,
-            file_exists
+            file_exists,
+            about_info
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
