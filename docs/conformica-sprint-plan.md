@@ -149,7 +149,7 @@
 - [ ] Multi-SCO flow navigation: continue/previous/choice in tree order; 3-SCO linear course walkable end to end → three sessions (S20-07). Update `adl.nav.request_valid.*` answers to reflect the now-real navigation model so Sprint 6's S20-06 stays truthful (regression test).
 - [x] Sequencing honesty notice: packages declaring sequencing get the verbatim "sequencing declared but not exercised — navigation tested in flow-only mode" notice in coverage; no sequencing verdicts (S20-08 — test asserts the exact FSD text).
 - [ ] Session history: browse past sessions read-only; export any subset (SES-04). Session-control surface; every control writes an audit event (UI-06).
-- [ ] Log filters (text/severity/kind/session, composing), 10k-event capacity, global search, copy-as-JSON (UI-02 full, UI-07).
+- [x] Log filters (text/severity/kind/session, composing), 10k-event capacity, global search, copy-as-JSON (UI-02 full, UI-07). _10k handled by a 1000-row render cap with an honest "showing latest N of M" banner (the store keeps every event; filters/search narrow) — true windowed virtualization deferred if a real package needs it._
 - [ ] Stretch: recent-packages list (ING-07).
 
 **Exit:** JSON+HTML report pair validates for a multi-session run; 3-SCO walkthrough test green; **human checkpoint #3** — read the HTML report cold and judge if a vendor would accept it.
