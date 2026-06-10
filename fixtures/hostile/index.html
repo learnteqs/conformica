@@ -53,6 +53,29 @@
     <button id="nav-open">window.open(…, "_top")</button>
     <ul id="nav-results"></ul>
 
+    <h2>data: sub-frame render probe</h2>
+    <p class="note">
+      The content CSP permits <code>data:</code>/<code>blob:</code> framing, but
+      the nav guard denies those schemes — and on WKWebView/WebKitGTK it may
+      intercept sub-frame loads. If the box below shows the marker, a
+      <code>data:</code> sub-frame loads fine; if it is <strong>blank</strong>,
+      the guard over-blocked legitimate content (an open tension — see the
+      LCH-02 entry in <code>docs/decisions.md</code>).
+    </p>
+    <iframe
+      title="data: sub-frame probe"
+      style="width: 100%; height: 44px; border: 1px solid #ccc"
+      src="data:text/html,<body style='font:13px system-ui;margin:6px'>data: sub-frame rendered ✓</body>"
+    ></iframe>
+
+    <h2>content:// top-navigation (the accepted residual)</h2>
+    <p class="note">
+      Navigating the top frame to a <code>content://</code> page is allowed by
+      the guard (a sandboxed self-DoS). Click to try; if the inspector is
+      replaced by package content, confirm that page still cannot reach Tauri IPC.
+    </p>
+    <button id="nav-content">top.location = (this page on content://)</button>
+
     <script>
       function report(name, blocked, detail) {
         var li = document.createElement("li");
@@ -167,6 +190,15 @@
       document.getElementById("nav-open").addEventListener("click", function () {
         attempt('window.open(_top)', function () {
           window.open(TARGET, "_top");
+        });
+      });
+      // The accepted residual: navigate the top frame to THIS page's own
+      // content:// URL. The guard allows the content origin, so the operator
+      // should expect the inspector to be replaced — then confirm that page
+      // still cannot reach Tauri IPC (no isolation breach).
+      document.getElementById("nav-content").addEventListener("click", function () {
+        attempt("top.location = content://", function () {
+          window.top.location.href = window.location.href;
         });
       });
     </script>
