@@ -1,8 +1,10 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -378,7 +380,10 @@ function App() {
   }
 
   // Resizable panes (FR-UI-05): pointer-capture the gutter so the drag tracks even
-  // off the thin handle; clamp the adjacent column width.
+  // off the thin handle; clamp the adjacent column width [180, 640].
+  const PANE_MIN = 180;
+  const PANE_MAX = 640;
+  const clampPane = (w: number) => Math.max(PANE_MIN, Math.min(PANE_MAX, w));
   function startResize(which: "left" | "right", e: ReactPointerEvent<HTMLDivElement>) {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -387,20 +392,38 @@ function App() {
   function onResizeMove(e: ReactPointerEvent<HTMLDivElement>) {
     const d = resizeRef.current;
     if (!d) return;
+    // A drag interrupted by pointercancel releases capture without a pointerup;
+    // bail (and clear) if no button is held so the resize can't stick to the hover.
+    if (e.buttons === 0) {
+      resizeRef.current = null;
+      return;
+    }
     const delta = d.which === "left" ? e.clientX - d.startX : d.startX - e.clientX;
-    const next = Math.max(180, Math.min(640, d.startW + delta));
+    const next = clampPane(d.startW + delta);
     if (d.which === "left") setLeftW(next);
     else setRightW(next);
   }
-  function endResize(e: ReactPointerEvent<HTMLDivElement>) {
+  function endResize() {
     resizeRef.current = null;
-    e.currentTarget.releasePointerCapture(e.pointerId);
+  }
+  // Keyboard resize (FR-UI-05 a11y): Arrow keys nudge the divider; Shift = larger step.
+  function onResizeKey(which: "left" | "right", e: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = e.shiftKey ? 40 : 12;
+    const dir = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (dir === 0) return;
+    e.preventDefault();
+    // ArrowRight moves the divider right: grows the left pane / shrinks the right.
+    if (which === "left") setLeftW((w) => clampPane(w + dir * step));
+    else setRightW((w) => clampPane(w - dir * step));
   }
 
   // About dialog (NFR-08): fetch the tool/license info and open the modal.
   async function openAbout() {
     setAbout(await invoke<AboutInfo>("about_info").catch(() => null));
   }
+  // Stable identity so the dialog's Escape listener doesn't re-subscribe on every
+  // App render while the modal is open.
+  const closeAbout = useCallback(() => setAbout(null), []);
 
   // Copy any panel's current (filtered) view as JSON (FR-UI-07).
   async function copyAsJson(label: string, data: unknown) {
@@ -507,7 +530,7 @@ function App() {
           About
         </button>
       </header>
-      <AboutDialog info={about} onClose={() => setAbout(null)} />
+      <AboutDialog info={about} onClose={closeAbout} />
       <main
         className="inspector"
         style={{ gridTemplateColumns: `${leftW}px 6px minmax(0, 1fr) 6px ${rightW}px` }}
@@ -578,9 +601,16 @@ function App() {
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize package pane"
+          aria-valuemin={PANE_MIN}
+          aria-valuemax={PANE_MAX}
+          aria-valuenow={Math.round(leftW)}
+          tabIndex={0}
           onPointerDown={(e) => startResize("left", e)}
           onPointerMove={onResizeMove}
           onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onLostPointerCapture={endResize}
+          onKeyDown={(e) => onResizeKey("left", e)}
         />
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
@@ -766,9 +796,16 @@ function App() {
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize conformance pane"
+          aria-valuemin={PANE_MIN}
+          aria-valuemax={PANE_MAX}
+          aria-valuenow={Math.round(rightW)}
+          tabIndex={0}
           onPointerDown={(e) => startResize("right", e)}
           onPointerMove={onResizeMove}
           onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onLostPointerCapture={endResize}
+          onKeyDown={(e) => onResizeKey("right", e)}
         />
         <section className="pane pane--log" aria-label="Conformance">
           <h2 className="pane__title">Conformance</h2>

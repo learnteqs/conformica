@@ -31,7 +31,8 @@ function AboutDialog({ info, onClose }: Props) {
         aria-label={`About ${info.name}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <button className="modal__close" onClick={onClose} aria-label="Close">
+        {/* autoFocus moves focus into the modal on open (NFR-08 dialog). */}
+        <button className="modal__close" onClick={onClose} aria-label="Close" autoFocus>
           ×
         </button>
         <h2 className="about__title">
@@ -57,7 +58,9 @@ function AboutDialog({ info, onClose }: Props) {
           ))}
         </ul>
         <p className="about__note">
-          All runtime dependencies are MIT, Apache-2.0, or BSD-compatible.
+          The components above are MIT / Apache-2.0 / BSD; the full dependency tree also
+          includes other permissive and weak-copyleft (e.g. MPL-2.0) licences via the
+          Tauri toolchain — all compatible with this MIT release.
         </p>
       </div>
     </div>

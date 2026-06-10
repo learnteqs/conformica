@@ -54,4 +54,21 @@ describe("hostUrl", () => {
     expect(q.get("launchData")).toBe("seed");
     expect(q.get("masteryScore")).toBe("0.8");
   });
+
+  it("URL-encodes a hostile learner identity so it can't inject params or a fragment (LCH-05)", () => {
+    // The learner id/name are now user-editable (FR-LCH-05); adversarial characters
+    // must be percent-encoded, not break out into other params or a fragment.
+    const hostile = { id: "x&version=2004&token=evil#frag", name: '&=?/ a"q\'' };
+    const url = hostUrl("content://localhost", { url: "index.html" }, "12", hostile, "ab-initio", "9");
+    const q = query(url);
+    // The injection attempt does not override the real params…
+    expect(q.get("version")).toBe("12");
+    expect(q.get("token")).toBe("9");
+    // …it round-trips exactly as the value of learnerId/learnerName…
+    expect(q.get("learnerId")).toBe("x&version=2004&token=evil#frag");
+    expect(q.get("learnerName")).toBe('&=?/ a"q\'');
+    // …and the raw URL has no unencoded injection or fragment.
+    expect(url).not.toContain("&version=2004");
+    expect(url.includes("#")).toBe(false);
+  });
 });

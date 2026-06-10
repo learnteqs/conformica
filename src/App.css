@@ -82,8 +82,10 @@ body {
   transition: background 0.15s;
 }
 
-.gutter:hover {
+.gutter:hover,
+.gutter:focus-visible {
   background: var(--muted);
+  outline: none;
 }
 
 .pane {
