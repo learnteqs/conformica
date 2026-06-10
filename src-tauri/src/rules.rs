@@ -13,6 +13,12 @@ use crate::coverage::Coverage;
 use crate::findings::{Attribution, Finding, Severity};
 use crate::{ingest, manifest, runtime};
 
+/// The rule-corpus + detection-semantics version (FR-CNF-05), reported as
+/// `tool.ruleset_version`. Bumps whenever a rule is added or its meaning changes —
+/// independently of the report's `schema_version` (document shape) and the binary
+/// version, so the corpus can grow without reshaping the report.
+pub const RULESET_VERSION: &str = "1";
+
 /// The area a rule belongs to — which checker produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

@@ -143,7 +143,7 @@
 **Goal:** a session becomes a shareable artifact; multi-SCO courses are walkable; the inspector reaches its Phase-1 shape.
 **FRs:** REP-01, REP-02, REP-03, S20-07, S20-08, SES-04, UI-02 (full), UI-06, UI-07, ING-07 (stretch).
 
-- [ ] JSON report: versioned schema published in-repo, exports validate in CI, verdict recomputable from findings alone (REP-01).
+- [x] JSON report: versioned schema published in-repo, exports validate in CI, verdict recomputable from findings alone (REP-01).
 - [ ] HTML report: single file, inline CSS, zero external references (lint test), readable without JS (REP-02).
 - [ ] Export scope selection: sessions to include, full-log embedding, identity note (REP-03).
 - [ ] Multi-SCO flow navigation: continue/previous/choice in tree order; 3-SCO linear course walkable end to end → three sessions (S20-07). Update `adl.nav.request_valid.*` answers to reflect the now-real navigation model so Sprint 6's S20-06 stays truthful (regression test).

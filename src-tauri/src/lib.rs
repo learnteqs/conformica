@@ -428,6 +428,40 @@ fn verdict_for(
     }
 }
 
+/// Export the conformance report as a self-describing, versioned JSON document
+/// (FR-REP-01). Assembles the inputs from `AppState` under-lock (same pattern as
+/// `get_verdict`), then builds the report off-lock; the returned string is what the
+/// UI writes to disk (file I/O stays in the UI, keeping the shell thin). `request`
+/// is the FR-REP-03 scope selection; omitted ⇒ the default (current attempt + static
+/// findings, no embedded logs).
+#[tauri::command]
+fn export_report_json(
+    state: tauri::State<'_, AppState>,
+    request: Option<report::ScopeRequest>,
+) -> Result<String, String> {
+    let version = scorm_version(&state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
+    let Some(package) = state.current_package.lock().unwrap().clone() else {
+        return Err("no package is loaded".to_string());
+    };
+    let manifest_findings = state.manifest_findings.lock().unwrap().clone();
+    let events = state.session.lock().unwrap().events().to_vec();
+    let inputs = report::ReportInputs {
+        package,
+        manifest_findings,
+        events,
+        version,
+        mastery,
+        request: request.unwrap_or_default(),
+    };
+    // The command is the only clock reader; `build_report` stays pure (FR-VAL-07).
+    let now = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string());
+    let report = report::build_report(&inputs, &now);
+    serde_json::to_string_pretty(&report).map_err(|err| err.to_string())
+}
+
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
 #[tauri::command]
 fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
@@ -548,7 +582,8 @@ pub fn run() {
             get_verdict,
             get_cmi_model,
             get_total_time,
-            get_resume_state
+            get_resume_state,
+            export_report_json
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

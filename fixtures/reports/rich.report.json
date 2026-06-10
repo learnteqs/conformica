@@ -1,0 +1,433 @@
+{
+  "schema_version": 1,
+  "kind": "conformica.report",
+  "tool": {
+    "name": "conformica",
+    "version": "0.1.0",
+    "ruleset_version": "1"
+  },
+  "generated_at": "1970-01-01T00:00:00Z",
+  "mode": "session",
+  "package": {
+    "name": "rich.zip",
+    "sha256": "abc123",
+    "format": {
+      "spec": "scorm",
+      "version": "v12"
+    },
+    "label": "SCORM 1.2"
+  },
+  "scope": {
+    "sessions": "current",
+    "include_event_logs": true,
+    "include_cmi_dump": false,
+    "note": "Learner-identity values shown in any embedded event log or CMI dump are simulated by Conformica, not a real learner."
+  },
+  "ruleset": {
+    "rules": [
+      {
+        "id": "ING-ZIP-SLIP",
+        "title": "Zip entry escapes the package root",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-ARCHIVE-UNREADABLE",
+        "title": "Package archive is unreadable",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-ARCHIVE-CORRUPT",
+        "title": "Package archive is corrupt",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-ARCHIVE-ENCRYPTED",
+        "title": "Package archive is encrypted",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-ENTRY-UNREADABLE",
+        "title": "A package entry could not be read",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-ARCHIVE-TOO-LARGE",
+        "title": "Package archive exceeds the size limit",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-HASH-UNREADABLE",
+        "title": "Package could not be hashed for identity",
+        "severity": "warning",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-FORMAT-MANIFEST-UNREADABLE",
+        "title": "Manifest present but unreadable for format detection",
+        "severity": "warning",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-FORMAT-UNRECOGNIZED",
+        "title": "Package format not recognized",
+        "severity": "error",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "ING-FORMAT-UNSUPPORTED",
+        "title": "Recognized format not yet supported",
+        "severity": "warning",
+        "citation": "[IMSCP] Content Packaging",
+        "area": "ingest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MALFORMED-XML",
+        "title": "imsmanifest.xml is not well-formed XML",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-UNDECLARED-NS",
+        "title": "Namespace prefix used but not declared",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-NO-MANIFEST",
+        "title": "Root element is not <manifest>",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MISSING-ORGANIZATIONS",
+        "title": "<organizations> is missing",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-DUPLICATE-IDENTIFIER",
+        "title": "Duplicate identifier",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-DANGLING-IDENTIFIERREF",
+        "title": "identifierref resolves to no resource",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MISSING-HREF",
+        "title": "Launchable item's resource has no href",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MISSING-FILE",
+        "title": "Referenced file is missing from the package",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-UNREFERENCED-FILE",
+        "title": "File present but not referenced by the manifest",
+        "severity": "info",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MISSING-IDENTIFIER",
+        "title": "Required identifier is missing",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-DANGLING-DEFAULT-ORG",
+        "title": "Default organization names no <organization>",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MANIFEST-TOO-DEEP",
+        "title": "Manifest nesting exceeds the supported depth",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MANIFEST-TOO-LARGE",
+        "title": "Manifest exceeds the parse size limit",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-MANIFEST-UNREADABLE",
+        "title": "imsmanifest.xml could not be read",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "RT-CALL-BEFORE-INIT",
+        "title": "API call before Initialize",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-CALL-AFTER-TERMINATE",
+        "title": "API call after Terminate",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-ALREADY-INITIALIZED",
+        "title": "Initialize when already initialized",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-NEVER-TERMINATED",
+        "title": "Session initialized but never terminated",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-STATUS-VOCAB",
+        "title": "Content set a status to an invalid vocabulary value",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-COMPLETION-SUCCESS",
+        "title": "success_status='passed' without completion_status='completed'",
+        "severity": "info",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-OBJECTIVE-ID-UNIQUE",
+        "title": "Objective id reused across indices in one session",
+        "severity": "warning",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-SUSPEND-DATA-SPM",
+        "title": "suspend_data exceeds the spec SPM",
+        "severity": "warning",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-EXIT-CONSISTENCY",
+        "title": "exit='suspend' but no suspend_data written",
+        "severity": "warning",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-INTERACTION-RESPONSE",
+        "title": "Content wrote an invalid interaction value",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-NAV-REQUEST",
+        "title": "Content made an invalid navigation request",
+        "severity": "error",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-CREDIT-MODE",
+        "title": "Tracking written in browse/review or no-credit mode",
+        "severity": "warning",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      },
+      {
+        "id": "RT-MASTERY-SCORE",
+        "title": "lesson_status looks inconsistent with score vs masteryscore",
+        "severity": "info",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "content"
+      }
+    ]
+  },
+  "findings": {
+    "static": {
+      "ingest": [
+        {
+          "rule_id": "ING-FORMAT-UNSUPPORTED",
+          "severity": "warning",
+          "attribution": "package",
+          "message": "recognized format not yet supported"
+        }
+      ],
+      "manifest": [
+        {
+          "rule_id": "VAL-UNREFERENCED-FILE",
+          "severity": "info",
+          "attribution": "package",
+          "message": "file present but not referenced"
+        }
+      ]
+    },
+    "runtime": [
+      {
+        "rule_id": "RT-STATUS-VOCAB",
+        "severity": "error",
+        "attribution": "content",
+        "message": "content set cmi.core.lesson_status to the invalid value 'bogus' (seq 1); the LMS rejected it with error 405",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "event_seq": 1
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "session_id": 1,
+      "transport": "scorm",
+      "summary": {
+        "call_count": 3,
+        "first_seq": 0,
+        "last_seq": 2,
+        "initialized": true,
+        "terminated": true,
+        "abnormal": false
+      },
+      "events": [
+        {
+          "seq": 0,
+          "session_id": 1,
+          "transport": "scorm",
+          "kind": "scorm-call",
+          "timestamp_ms": 0,
+          "function": "LMSInitialize",
+          "args": [
+            ""
+          ],
+          "return_value": "true",
+          "error_code": "0"
+        },
+        {
+          "seq": 1,
+          "session_id": 1,
+          "transport": "scorm",
+          "kind": "scorm-call",
+          "timestamp_ms": 0,
+          "function": "LMSSetValue",
+          "args": [
+            "cmi.core.lesson_status",
+            "bogus"
+          ],
+          "return_value": "false",
+          "error_code": "405"
+        },
+        {
+          "seq": 2,
+          "session_id": 1,
+          "transport": "scorm",
+          "kind": "scorm-call",
+          "timestamp_ms": 0,
+          "function": "LMSFinish",
+          "args": [
+            ""
+          ],
+          "return_value": "true",
+          "error_code": "0"
+        }
+      ]
+    }
+  ],
+  "coverage": {
+    "areas_run": [
+      "manifest validation",
+      "SCORM 12 runtime"
+    ],
+    "groups_exercised": [],
+    "groups_untested": [
+      "comments",
+      "interactions",
+      "objectives"
+    ],
+    "notices": [
+      "the content made API calls but exercised no data model",
+      "cmi5, xAPI, and AICC are not applicable to a SCORM package"
+    ],
+    "session_count": 1
+  },
+  "verdict": {
+    "tier": "non-conformant",
+    "scope": "package+session"
+  }
+}

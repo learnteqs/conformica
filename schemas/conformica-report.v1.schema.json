@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://conformica.dev/schemas/conformica-report.v1.schema.json",
+  "title": "Conformica conformance report",
+  "description": "A self-describing conformance report (FR-REP-01). RECOMPUTE THE VERDICT FROM FINDINGS ALONE: take the finding groups named by `verdict.scope` — `package+session` = findings.static.ingest + findings.static.manifest + findings.runtime; `package` = findings.static.ingest + findings.static.manifest only — then: any finding with severity \"error\" => \"non-conformant\"; else any \"warning\" => \"conformant-with-warnings\"; else \"conformant\" (\"info\" never moves the tier). The result must equal `verdict.tier`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "tool",
+    "generated_at",
+    "mode",
+    "package",
+    "scope",
+    "ruleset",
+    "findings",
+    "sessions",
+    "coverage",
+    "verdict"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "kind": { "const": "conformica.report" },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "ruleset_version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "ruleset_version": { "type": "string" }
+      }
+    },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "mode": { "enum": ["session", "static-only"] },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sha256"],
+      "properties": {
+        "name": { "type": "string" },
+        "sha256": { "type": "string" },
+        "format": { "$ref": "#/$defs/format" },
+        "label": { "type": "string" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessions", "include_event_logs", "include_cmi_dump", "note"],
+      "properties": {
+        "sessions": {
+          "oneOf": [
+            { "enum": ["current", "all"] },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ids"],
+              "properties": {
+                "ids": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+              }
+            }
+          ]
+        },
+        "include_event_logs": { "type": "boolean" },
+        "include_cmi_dump": { "type": "boolean" },
+        "note": { "type": "string" }
+      }
+    },
+    "ruleset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules"],
+      "properties": {
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/ruleMeta" } }
+      }
+    },
+    "findings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["static", "runtime"],
+      "properties": {
+        "static": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ingest", "manifest"],
+          "properties": {
+            "ingest": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+            "manifest": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+          }
+        },
+        "runtime": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+      }
+    },
+    "sessions": { "type": "array", "items": { "$ref": "#/$defs/sessionReport" } },
+    "coverage": { "$ref": "#/$defs/coverage" },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "scope"],
+      "properties": {
+        "tier": { "enum": ["non-conformant", "conformant-with-warnings", "conformant"] },
+        "scope": { "enum": ["package+session", "package"] }
+      }
+    }
+  },
+  "$defs": {
+    "severity": { "enum": ["error", "warning", "info"] },
+    "attribution": { "enum": ["content", "package", "environment"] },
+    "format": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spec"],
+      "properties": {
+        "spec": { "enum": ["scorm", "cmi5", "xapi", "aicc"] },
+        "version": { "type": ["string", "object"] }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "severity", "attribution", "message"],
+      "properties": {
+        "rule_id": { "type": "string" },
+        "severity": { "$ref": "#/$defs/severity" },
+        "attribution": { "$ref": "#/$defs/attribution" },
+        "message": { "type": "string" },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string" },
+            "line": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "citation": { "type": "string" },
+        "node": { "type": "string" },
+        "event_seq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ruleMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "severity", "citation", "area", "attribution"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "severity": { "$ref": "#/$defs/severity" },
+        "citation": { "type": "string" },
+        "area": { "enum": ["ingest", "manifest", "runtime"] },
+        "attribution": { "$ref": "#/$defs/attribution" }
+      }
+    },
+    "sessionEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "session_id", "transport", "kind", "timestamp_ms", "function", "args"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0 },
+        "session_id": { "type": "integer", "minimum": 0 },
+        "transport": { "type": "string" },
+        "kind": { "enum": ["scorm-call", "reset", "force-kill"] },
+        "timestamp_ms": { "type": "integer", "minimum": 0 },
+        "function": { "type": "string" },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "return_value": { "type": "string" },
+        "error_code": { "type": "string" }
+      }
+    },
+    "sessionReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "transport", "summary"],
+      "properties": {
+        "session_id": { "type": "integer", "minimum": 0 },
+        "transport": { "type": "string" },
+        "summary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call_count", "first_seq", "last_seq", "initialized", "terminated", "abnormal"],
+          "properties": {
+            "call_count": { "type": "integer", "minimum": 0 },
+            "first_seq": { "type": "integer", "minimum": 0 },
+            "last_seq": { "type": "integer", "minimum": 0 },
+            "initialized": { "type": "boolean" },
+            "terminated": { "type": "boolean" },
+            "abnormal": { "type": "boolean" }
+          }
+        },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/sessionEvent" } }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["areas_run", "groups_exercised", "groups_untested", "notices", "session_count"],
+      "properties": {
+        "areas_run": { "type": "array", "items": { "type": "string" } },
+        "groups_exercised": { "type": "array", "items": { "type": "string" } },
+        "groups_untested": { "type": "array", "items": { "type": "string" } },
+        "notices": { "type": "array", "items": { "type": "string" } },
+        "session_count": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
