@@ -37,6 +37,12 @@ jobs:
           - os: windows-latest
             args: ""
     runs-on: ${{ matrix.os }}
+    # Gate the build behind a protected environment: with a required reviewer on
+    # the `release` environment (configured in repo Settings → Environments), the
+    # job pauses for an approval click before it runs — so the signing/notarization
+    # secrets are never unlocked by an unattended or unexpected trigger. Safe on a
+    # public repo where anyone can fork.
+    environment: release
     steps:
       - uses: actions/checkout@v5
 
@@ -78,6 +84,17 @@ jobs:
           # linuxdeploy / appimagetool are themselves AppImages; on FUSE-less CI
           # runners they must extract-and-run rather than self-mount.
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # macOS code signing + notarization (Apple-ID method). Read from the
+          # `release` environment's secrets; ignored on Windows/Linux. When any are
+          # absent (e.g. before the secrets are added, or on a fork) the bundler
+          # skips signing and still produces an UNSIGNED .dmg — the build never fails
+          # for lack of certs. Windows Authenticode signing is a separate, later step.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
