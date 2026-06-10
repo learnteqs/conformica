@@ -112,7 +112,7 @@ jobs:
 
             **Not yet in this build:** multi-SCO course navigation, multi-session history, and the xAPI / cmi5 / AICC specs (later phases). Release hardening (hostile/fuzz-package suite, packet-capture egress test, performance checks) is still in progress.
 
-            **Unsigned build** — your OS will warn on first open (macOS: right-click → Open; Windows: "More info" → "Run anyway"). Nothing is uploaded; everything runs locally.
+            **Code signing:** the **macOS** build is signed with an Apple Developer ID certificate and notarized, so it opens cleanly with no Gatekeeper warning. The **Windows** build is **not signed** — SmartScreen will warn on first open, so choose **"More info" → "Run anyway"**. **Linux** AppImage / `.deb` builds are unsigned, as is normal for those formats. Nothing is uploaded; everything runs locally.
           releaseDraft: true
           prerelease: true
           args: ${{ matrix.args }}
