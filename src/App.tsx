@@ -12,6 +12,7 @@ import type { Verdict } from "./lib/verdict";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import { cmiMatches, filterEvents, sessionIds, type LogSeverity } from "./lib/search";
+import type { RecentPackage } from "./lib/recent";
 import type { CapturedCall } from "./lib/capture";
 import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import "./App.css";
@@ -60,6 +61,8 @@ function App() {
   const [logKind, setLogKind] = useState<"all" | SessionEvent["kind"]>("all");
   const [logSession, setLogSession] = useState<number | "all">("all");
   const [expandedSeq, setExpandedSeq] = useState<number | null>(null);
+  // Recent packages (FR-ING-07) for one-click reload — paths only.
+  const [recent, setRecent] = useState<RecentPackage[]>([]);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -106,6 +109,8 @@ function App() {
         setContentOrigin(origin);
       })
       .catch(() => {});
+    // The recent-packages list (FR-ING-07), for the empty-state picker.
+    void invoke<RecentPackage[]>("get_recent").then(setRecent).catch(() => {});
   }, []);
 
   // After a webview reload, Rust still holds the open workspace — restore the
@@ -221,11 +226,30 @@ function App() {
           setError(`manifest parsing failed: ${String(manifestErr)}`);
         }
       }
+      // Record in the recent list (FR-ING-07) with the verdict it loaded with.
+      if (result.format != null) {
+        const v = await invoke<Verdict>("get_verdict").catch(() => null);
+        const updated = await invoke<RecentPackage[]>("record_recent", {
+          entry: { path, name: result.name, label: result.label, verdict: v?.tier ?? null },
+        }).catch(() => null);
+        if (updated) setRecent(updated);
+      }
     } catch (err) {
       setError(String(err));
     } finally {
       setLoading(false);
     }
+  }
+
+  // Reload a recent package (FR-ING-07). A moved/deleted file is non-fatal: show a
+  // notice rather than a failed load.
+  async function openRecent(entry: RecentPackage) {
+    const exists = await invoke<boolean>("file_exists", { path: entry.path }).catch(() => true);
+    if (!exists) {
+      setError(`“${entry.name}” no longer exists — it may have been moved or deleted.`);
+      return;
+    }
+    await loadPath(entry.path);
   }
 
   // Launch a unit: derive the attempt mode from the canonical store (resume if
@@ -457,9 +481,33 @@ function App() {
               )}
             </>
           ) : (
-            <p className="pane__placeholder">
-              Drop a <code>.zip</code> onto the window, or use “Load package…”.
-            </p>
+            <>
+              <p className="pane__placeholder">
+                Drop a <code>.zip</code> onto the window, or use “Load package…”.
+              </p>
+              {recent.length > 0 && (
+                <div className="recent">
+                  <h3 className="recent__title">Recent</h3>
+                  <ul className="recent__list">
+                    {recent.map((r) => (
+                      <li key={r.path}>
+                        <button
+                          className="recent__item"
+                          onClick={() => void openRecent(r)}
+                          title={r.path}
+                        >
+                          <span className="recent__name">{r.name}</span>
+                          <span className="recent__meta">
+                            {r.label ?? "unrecognized"}
+                            {r.verdict ? ` · ${r.verdict}` : ""}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
           )}
         </section>
         <section className="pane pane--stage" aria-label="Content stage">

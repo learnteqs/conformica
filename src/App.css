@@ -799,3 +799,55 @@ body {
   font-size: 0.72rem;
   color: var(--warn);
 }
+
+/* Recent packages (FR-ING-07). */
+.recent {
+  margin-top: 1rem;
+}
+
+.recent__title {
+  margin: 0 0 0.4rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.recent__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.recent__item {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  gap: 0.1rem;
+  padding: 0.3rem 0.5rem;
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.recent__item:hover {
+  border-color: var(--muted);
+}
+
+.recent__name {
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent__meta {
+  font-size: 0.72rem;
+  color: var(--muted);
+}

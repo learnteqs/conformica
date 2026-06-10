@@ -11,6 +11,7 @@ mod coverage;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
+mod recent;
 mod report;
 mod rules;
 mod runtime;
@@ -517,6 +518,36 @@ fn save_report(
     std::fs::write(&path, contents).map_err(|err| format!("could not write {path}: {err}"))
 }
 
+/// The recent-packages list, newest first (FR-ING-07). Empty if none / unreadable.
+#[tauri::command]
+fn get_recent(app: tauri::AppHandle) -> Vec<recent::RecentPackage> {
+    match app.path().app_config_dir() {
+        Ok(dir) => recent::load(&dir),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Record a just-loaded package in the recent list (FR-ING-07) and return the new
+/// list. Paths only — no package content is stored.
+#[tauri::command]
+fn record_recent(
+    app: tauri::AppHandle,
+    entry: recent::RecentPackage,
+) -> Vec<recent::RecentPackage> {
+    match app.path().app_config_dir() {
+        Ok(dir) => recent::record(&dir, entry),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Whether a path still exists — so reopening a moved/deleted recent package can
+/// show a non-fatal "file no longer exists" notice rather than a failed load
+/// (FR-ING-07 acceptance).
+#[tauri::command]
+fn file_exists(path: String) -> bool {
+    Path::new(&path).exists()
+}
+
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
 #[tauri::command]
 fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
@@ -640,7 +671,10 @@ pub fn run() {
             get_resume_state,
             export_report_json,
             export_report_html,
-            save_report
+            save_report,
+            get_recent,
+            record_recent,
+            file_exists
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
