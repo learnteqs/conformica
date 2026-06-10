@@ -19,7 +19,8 @@ const OPTIONAL_GROUPS: &[&str] = &["comments", "interactions", "objectives"];
 pub struct Coverage {
     /// Rule areas evaluated (e.g. "manifest validation", "SCORM 2004 runtime").
     pub areas_run: Vec<String>,
-    /// Major data-model groups the content exercised (read or wrote).
+    /// Major data-model groups the content actually wrote (accepted writes only —
+    /// a rejected write or failed read doesn't count), matching the data-model view.
     pub groups_exercised: Vec<String>,
     /// Major optional groups available but not exercised — the honest "untested".
     pub groups_untested: Vec<String>,
@@ -47,6 +48,15 @@ pub fn compute_coverage(events: &[SessionEvent], version: &str) -> Coverage {
 
     let mut exercised: BTreeSet<&'static str> = BTreeSet::new();
     for e in &calls {
+        // Only an accepted write counts as exercising the model. A rejected write
+        // or a failed read (non-zero error) didn't touch it, and counting it would
+        // overstate coverage and disagree with the data-model view (`cmi::project`,
+        // which shows the same accepted-SetValue projection) — CNF-03 honesty.
+        let accepted_write = matches!(e.function.as_str(), "LMSSetValue" | "SetValue")
+            && e.error_code.as_deref().unwrap_or("0") == "0";
+        if !accepted_write {
+            continue;
+        }
         if let Some(group) = e.args.first().and_then(|el| group_of(el)) {
             exercised.insert(group);
         }
@@ -173,5 +183,31 @@ mod tests {
         // The pre-reset interactions use is not counted in the fresh attempt.
         assert_eq!(c.groups_exercised, vec!["core"]);
         assert!(c.groups_untested.contains(&"interactions".to_string()));
+    }
+
+    #[test]
+    fn rejected_writes_and_failed_reads_do_not_count_as_exercised() {
+        // A rejected interaction write (error 401) and a failed objectives read
+        // (a GetValue returning 404) did not touch the model — coverage must keep
+        // both groups untested, matching the data-model view (cmi::project).
+        let rejected_write = ScormCall {
+            function: "SetValue".to_string(),
+            args: vec!["cmi.interactions.0.id".to_string(), "x".to_string()],
+            return_value: Some("false".to_string()),
+            error_code: Some("401".to_string()),
+            timestamp_ms: 0,
+        };
+        let failed_read = ScormCall {
+            function: "GetValue".to_string(),
+            args: vec!["cmi.objectives.0.id".to_string()],
+            return_value: Some(String::new()),
+            error_code: Some("404".to_string()),
+            timestamp_ms: 0,
+        };
+        let accepted = set("cmi.core.lesson_status");
+        let c = coverage_of(vec![rejected_write, failed_read, accepted], "2004");
+        assert_eq!(c.groups_exercised, vec!["core"]);
+        assert!(c.groups_untested.contains(&"interactions".to_string()));
+        assert!(c.groups_untested.contains(&"objectives".to_string()));
     }
 }
