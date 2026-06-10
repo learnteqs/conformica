@@ -5,3 +5,8 @@
 src-tauri/runtime/scorm-again.min.js   -text
 src-tauri/runtime/host.html            -text
 src-tauri/runtime/scorm-again.LICENSE  -text
+
+# Conformance fixtures and their golden findings are compared byte-for-byte in the
+# replay-determinism test (CNF-05). Pin them to LF so a CRLF checkout (Windows /
+# git autocrlf) can't make a golden "drift" from the LF the engine serializes.
+fixtures/sessions/*.json               text eol=lf

@@ -1,3 +1,502 @@
-//! Conformance rule engine: rules as declared data (stable id, severity, spec
-//! citation), evaluated in Rust over the session store, producing
-//! coverage-qualified verdicts. Implemented from Sprint 6 (FR-CNF-*).
+//! Conformance rule engine (FR-CNF-*): the rule registry as declared data
+//! (CNF-01), the pure verdict tier (CNF-02), and fault attribution (CNF-04).
+//!
+//! Detection logic stays in the per-area modules (`ingest`/`manifest`/`runtime`)
+//! — this module is the enumerable *catalog* over those rules plus the verdict.
+//! Crucially, [`verdict_tier`] reads each finding's *own* severity, never the
+//! catalog's, so a verdict can't depend on the catalog being in sync; the catalog
+//! is the declared/enumerable view (`--list-rules`) and the attribution source.
+
+use serde::Serialize;
+
+use crate::coverage::Coverage;
+use crate::findings::{Attribution, Finding, Severity};
+use crate::{ingest, manifest, runtime};
+
+/// The area a rule belongs to — which checker produces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RuleArea {
+    Ingest,
+    Manifest,
+    Runtime,
+}
+
+/// A rule as a declared unit (FR-CNF-01): stable id, title, severity, spec
+/// citation, area, and fault attribution. Enumerable via [`rules`].
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct RuleMeta {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub severity: Severity,
+    pub citation: &'static str,
+    pub area: RuleArea,
+    pub attribution: Attribution,
+}
+
+const CAM: &str = "[SCORM12]/[SCORM2004] CAM";
+const RTE: &str = "[SCORM12]/[SCORM2004] RTE";
+const PKG: &str = "[IMSCP] Content Packaging";
+
+/// Const constructor for a [`RuleMeta`] — keeps the `RULES` table terse.
+const fn m(
+    id: &'static str,
+    title: &'static str,
+    severity: Severity,
+    citation: &'static str,
+    area: RuleArea,
+    attribution: Attribution,
+) -> RuleMeta {
+    RuleMeta {
+        id,
+        title,
+        severity,
+        citation,
+        area,
+        attribution,
+    }
+}
+
+/// The active rule set. Ids are permanent — never reused for a different meaning
+/// across releases (FR-CNF-01). Severity/citation here mirror what the detection
+/// emits; the catalog is the declared view, the verdict uses the findings.
+pub const RULES: &[RuleMeta] = &[
+    // --- Ingestion: static defects in the package archive (package faults). ---
+    m(
+        ingest::RULE_ZIP_SLIP,
+        "Zip entry escapes the package root",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_ARCHIVE_UNREADABLE,
+        "Package archive is unreadable",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_ARCHIVE_CORRUPT,
+        "Package archive is corrupt",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_ARCHIVE_ENCRYPTED,
+        "Package archive is encrypted",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_ENTRY_UNREADABLE,
+        "A package entry could not be read",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_ARCHIVE_TOO_LARGE,
+        "Package archive exceeds the size limit",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_HASH_UNREADABLE,
+        "Package could not be hashed for identity",
+        Severity::Warning,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_FORMAT_MANIFEST_UNREADABLE,
+        "Manifest present but unreadable for format detection",
+        Severity::Warning,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_FORMAT_UNRECOGNIZED,
+        "Package format not recognized",
+        Severity::Error,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    m(
+        ingest::RULE_FORMAT_UNSUPPORTED,
+        "Recognized format not yet supported",
+        Severity::Warning,
+        PKG,
+        RuleArea::Ingest,
+        Attribution::Package,
+    ),
+    // --- Manifest: static structural validation (package faults). ---
+    m(
+        manifest::RULE_MALFORMED_XML,
+        "imsmanifest.xml is not well-formed XML",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_UNDECLARED_NS,
+        "Namespace prefix used but not declared",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_NO_MANIFEST,
+        "Root element is not <manifest>",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MISSING_ORGANIZATIONS,
+        "<organizations> is missing",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_DUPLICATE_IDENTIFIER,
+        "Duplicate identifier",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_DANGLING_IDENTIFIERREF,
+        "identifierref resolves to no resource",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MISSING_HREF,
+        "Launchable item's resource has no href",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MISSING_FILE,
+        "Referenced file is missing from the package",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_UNREFERENCED_FILE,
+        "File present but not referenced by the manifest",
+        Severity::Info,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MISSING_IDENTIFIER,
+        "Required identifier is missing",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_DANGLING_DEFAULT_ORG,
+        "Default organization names no <organization>",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MANIFEST_TOO_DEEP,
+        "Manifest nesting exceeds the supported depth",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MANIFEST_TOO_LARGE,
+        "Manifest exceeds the parse size limit",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_MANIFEST_UNREADABLE,
+        "imsmanifest.xml could not be read",
+        Severity::Error,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    // --- Runtime: invalid-state API calls observed at runtime (content faults). ---
+    m(
+        runtime::RULE_CALL_BEFORE_INIT,
+        "API call before Initialize",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_CALL_AFTER_TERMINATE,
+        "API call after Terminate",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_ALREADY_INITIALIZED,
+        "Initialize when already initialized",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_NEVER_TERMINATED,
+        "Session initialized but never terminated",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_STATUS_VOCAB,
+        "Content set a status to an invalid vocabulary value",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_COMPLETION_SUCCESS,
+        "success_status='passed' without completion_status='completed'",
+        Severity::Info,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_OBJECTIVE_ID_UNIQUE,
+        "Objective id reused across indices in one session",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_SUSPEND_DATA_SPM,
+        "suspend_data exceeds the spec SPM",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_EXIT_CONSISTENCY,
+        "exit='suspend' but no suspend_data written",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_INTERACTION_RESPONSE,
+        "Content wrote an invalid interaction value",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_NAV_REQUEST,
+        "Content made an invalid navigation request",
+        Severity::Error,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_CREDIT_MODE,
+        "Tracking written in browse/review or no-credit mode",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
+        runtime::RULE_MASTERY_SCORE,
+        "lesson_status looks inconsistent with score vs masteryscore",
+        Severity::Info,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+];
+
+/// All declared rules (FR-CNF-01 enumeration; backs `--list-rules` / the UI).
+pub fn rules() -> &'static [RuleMeta] {
+    RULES
+}
+
+/// A rule's declared metadata by id, if registered.
+pub fn meta(rule_id: &str) -> Option<&'static RuleMeta> {
+    RULES.iter().find(|r| r.id == rule_id)
+}
+
+/// Set each finding's attribution from the registry (FR-CNF-04). A finding whose
+/// rule isn't registered keeps its default (`content`). Applied where findings
+/// are gathered for the UI/report, so attribution has a single source.
+pub fn attributed(mut findings: Vec<Finding>) -> Vec<Finding> {
+    for f in &mut findings {
+        if let Some(meta) = meta(&f.rule_id) {
+            f.attribution = meta.attribution;
+        }
+    }
+    findings
+}
+
+/// A conformance verdict tier for a scope (FR-CNF-02). Always reported alongside
+/// a coverage statement (CNF-03), which qualifies what the tier is based on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VerdictTier {
+    NonConformant,
+    ConformantWithWarnings,
+    Conformant,
+}
+
+/// A coverage-qualified verdict for a scope (FR-CNF-02 + CNF-03): the tier plus
+/// the coverage statement that says what the tier is based on — so it's never a
+/// blanket "conformant".
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Verdict {
+    pub tier: VerdictTier,
+    pub coverage: Coverage,
+}
+
+/// Pure verdict tier over a finding set (FR-CNF-02): any error → non-conformant;
+/// else any warning → conformant-with-warnings; else conformant. `info` findings
+/// don't move the tier.
+pub fn verdict_tier(findings: &[Finding]) -> VerdictTier {
+    if findings.iter().any(|f| f.severity == Severity::Error) {
+        VerdictTier::NonConformant
+    } else if findings.iter().any(|f| f.severity == Severity::Warning) {
+        VerdictTier::ConformantWithWarnings
+    } else {
+        VerdictTier::Conformant
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(rule_id: &str, severity: Severity) -> Finding {
+        Finding::new(rule_id, severity, "x")
+    }
+
+    #[test]
+    fn verdict_tier_truth_table() {
+        use VerdictTier::*;
+        assert_eq!(verdict_tier(&[]), Conformant);
+        assert_eq!(verdict_tier(&[finding("r", Severity::Info)]), Conformant);
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Warning)]),
+            ConformantWithWarnings
+        );
+        assert_eq!(
+            verdict_tier(&[
+                finding("r", Severity::Info),
+                finding("r", Severity::Warning)
+            ]),
+            ConformantWithWarnings
+        );
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Error)]),
+            NonConformant
+        );
+        // An error dominates regardless of accompanying warnings/info.
+        assert_eq!(
+            verdict_tier(&[
+                finding("r", Severity::Warning),
+                finding("r", Severity::Error),
+                finding("r", Severity::Info),
+            ]),
+            NonConformant
+        );
+    }
+
+    #[test]
+    fn registry_ids_are_unique() {
+        let mut ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count, "duplicate rule id in the registry");
+    }
+
+    #[test]
+    fn registry_ids_match_their_area_prefix() {
+        for r in RULES {
+            let prefix = match r.area {
+                RuleArea::Ingest => "ING-",
+                RuleArea::Manifest => "VAL-",
+                RuleArea::Runtime => "RT-",
+            };
+            assert!(r.id.starts_with(prefix), "{} in wrong area", r.id);
+        }
+    }
+
+    #[test]
+    fn registry_covers_every_area_and_is_the_expected_size() {
+        // 37 Phase-1 rules: 10 ING + 14 VAL + 13 RT (4 lifecycle + 9 data-model).
+        assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
+        assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
+        assert!(meta(runtime::RULE_CALL_BEFORE_INIT).is_some());
+        assert!(meta(runtime::RULE_STATUS_VOCAB).is_some());
+        assert!(meta(runtime::RULE_INTERACTION_RESPONSE).is_some());
+        assert!(meta(runtime::RULE_MASTERY_SCORE).is_some());
+        assert_eq!(RULES.len(), 37);
+    }
+
+    #[test]
+    fn attribution_comes_from_the_registry() {
+        let out = attributed(vec![
+            finding(runtime::RULE_CALL_BEFORE_INIT, Severity::Error),
+            finding(manifest::RULE_MALFORMED_XML, Severity::Error),
+            finding("UNKNOWN-RULE", Severity::Error),
+        ]);
+        assert_eq!(out[0].attribution, Attribution::Content); // runtime → content
+        assert_eq!(out[1].attribution, Attribution::Package); // manifest → package
+        assert_eq!(out[2].attribution, Attribution::Content); // unknown → default
+    }
+}

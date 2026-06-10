@@ -4,9 +4,11 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
-import { describeFindings, type Finding, type LoadResult } from "./lib/findings";
+import { type Finding, type LoadResult } from "./lib/findings";
 import { DEFAULT_LEARNER, hostUrl, type LaunchTarget } from "./lib/launch";
 import { ManifestTree } from "./components/ManifestTree";
+import ConformancePanel from "./components/ConformancePanel";
+import type { Verdict } from "./lib/verdict";
 import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import type { CapturedCall } from "./lib/capture";
@@ -40,6 +42,13 @@ function App() {
   const [sessionFindings, setSessionFindings] = useState<Finding[]>([]);
   const [cmiModel, setCmiModel] = useState<CmiElement[]>([]);
   const [totalTime, setTotalTime] = useState<TotalTime | null>(null);
+  // The live, Rust-computed conformance verdict over every finding (FR-CNF-02),
+  // and the call seq the conformance panel last jump-linked to, to flash it.
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
+  const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
+  // Timer that re-applies the jump-link flash; lets a repeated click on the same
+  // finding replay the flash (clear-then-reapply on the next tick).
+  const flashTimer = useRef<number | undefined>(undefined);
   // The stage iframe (the wrapper). Used to pin the postMessage source so a
   // nested SCO can't forge capture events (FR-S12-02 / Prime Directive 1).
   const stageIframeRef = useRef<HTMLIFrameElement>(null);
@@ -113,6 +122,7 @@ function App() {
       void invoke<Finding[]>("get_session_findings").then(setSessionFindings).catch(() => {});
       void invoke<CmiElement[]>("get_cmi_model").then(setCmiModel).catch(() => {});
       void invoke<TotalTime | null>("get_total_time").then(setTotalTime).catch(() => {});
+      void invoke<Verdict>("get_verdict").then(setVerdict).catch(() => {});
     };
     // Reconstruct after a reload, then stream live — merged by seq so the
     // snapshot and the stream can't drop or double-render entries.
@@ -179,12 +189,16 @@ function App() {
     setSessionFindings([]);
     setCmiModel([]);
     setTotalTime(null);
+    setVerdict(null);
     // Drop any pending resume seeds too — they're per-package and must not carry
     // one package's suspend_data into the next.
     resumeSeedsRef.current.clear();
     try {
       const result = await invoke<LoadResult>("load_package", { path });
       setPkg(result);
+      // Refresh the verdict now so a package with static (ingest) findings and no
+      // runtime session yet still headlines honestly, not the null fallback.
+      void invoke<Verdict>("get_verdict").then(setVerdict).catch(() => {});
       // For SCORM packages, parse + validate the manifest (FR-VAL-*).
       if (result.label?.startsWith("SCORM")) {
         try {
@@ -249,6 +263,17 @@ function App() {
     setStageTarget(null);
   }
 
+  // The conformance panel's jump-link: scroll the triggering API call into view
+  // and flash it (FR-UI-04). Clear then re-apply on the next tick so clicking the
+  // same finding again replays the flash (a no-op setState wouldn't re-render).
+  function jumpToEvent(seq: number) {
+    const row = document.getElementById(`call-${seq}`);
+    row?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    setHighlightedSeq(null);
+    flashTimer.current = window.setTimeout(() => setHighlightedSeq(seq), 0);
+  }
+
   // Fetch and apply the open package's manifest. `launch` is true on a fresh
   // load (auto-launch the default unit, FR-LCH-03); false on reload-restore,
   // where the prior session is reconstructed from the Rust store and re-running
@@ -257,6 +282,9 @@ function App() {
     const mr = await invoke<ManifestResult>("get_manifest");
     setManifestFindings(mr.findings);
     setManifest(mr.manifest);
+    // The manifest's static findings are now cached server-side; refresh the
+    // verdict so the header folds them in even before any runtime session.
+    void invoke<Verdict>("get_verdict").then(setVerdict).catch(() => {});
     if (launch) launchUnit(mr.default_launch);
     if (mr.manifest) {
       setManifestSummary(
@@ -403,7 +431,13 @@ function App() {
               }
               const isError = event.error_code != null && event.error_code !== "0";
               return (
-                <li key={event.seq} className={`call${isError ? " call--error" : ""}`}>
+                <li
+                  key={event.seq}
+                  id={`call-${event.seq}`}
+                  className={`call${isError ? " call--error" : ""}${
+                    highlightedSeq === event.seq ? " call--jumped" : ""
+                  }`}
+                >
                   <span className="call__fn">{event.function}</span>
                   {event.args.length > 0 && (
                     <span className="call__args">{event.args.join(", ")}</span>
@@ -417,28 +451,15 @@ function App() {
             })}
           </ul>
         </section>
-        <section className="pane pane--log" aria-label="Findings">
-          <h2 className="pane__title">
-            Findings{pkg ? ` — ${describeFindings(allFindings)}` : ""}
-          </h2>
+        <section className="pane pane--log" aria-label="Conformance">
+          <h2 className="pane__title">Conformance</h2>
           {error && <p className="finding finding--error">{error}</p>}
-          {pkg && allFindings.length === 0 && (
-            <p className="pane__placeholder">No findings.</p>
-          )}
-          <ul className="findings">
-            {allFindings.map((finding, index) => (
-              <li key={index} className={`finding finding--${finding.severity}`}>
-                <span className="finding__rule">{finding.rule_id}</span>
-                <span className="finding__msg">{finding.message}</span>
-                {finding.location && (
-                  <span className="finding__loc">
-                    {finding.location.file}
-                    {finding.location.line != null ? `:${finding.location.line}` : ""}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
+          <ConformancePanel
+            verdict={verdict}
+            findings={allFindings}
+            hasPackage={!!pkg}
+            onJumpToEvent={jumpToEvent}
+          />
           <h2 className="pane__title">
             Data model{cmiModel.length ? ` — ${cmiModel.length}` : ""}
           </h2>

@@ -21,6 +21,37 @@ pub const RULE_CALL_AFTER_TERMINATE: &str = "RT-CALL-AFTER-TERMINATE";
 pub const RULE_ALREADY_INITIALIZED: &str = "RT-ALREADY-INITIALIZED";
 /// A session was initialized but ended without `Terminate`/`LMSFinish`.
 pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
+/// Content attempted to set a status element to an out-of-vocabulary value (the
+/// LMS rejected it). Flagged from the rejected attempt (S12-04/S20-04).
+pub const RULE_STATUS_VOCAB: &str = "RT-STATUS-VOCAB";
+/// The session ended with `success_status="passed"` but `completion_status` not
+/// `"completed"` — informational (the 2004 spec treats the two as orthogonal, so
+/// this is an observation to review, not a violation) (S20-04).
+pub const RULE_COMPLETION_SUCCESS: &str = "RT-COMPLETION-SUCCESS";
+/// Content reused an objective id across indices in one session (S12-04/S20-04).
+pub const RULE_OBJECTIVE_ID_UNIQUE: &str = "RT-OBJECTIVE-ID-UNIQUE";
+/// Content wrote `suspend_data` longer than the spec's SPM (4096 / 64000) — an
+/// interoperability risk: a conformant-minimum LMS may truncate it (S12-04/S20-04).
+pub const RULE_SUSPEND_DATA_SPM: &str = "RT-SUSPEND-DATA-SPM";
+/// Content's final `exit`/`cmi.core.exit` is `"suspend"` but its final
+/// `suspend_data` is empty/unset — there is nothing to restore on resume (S12-04
+/// exit/entry consistency). A logical inconsistency the LMS accepts.
+pub const RULE_EXIT_CONSISTENCY: &str = "RT-EXIT-CONSISTENCY";
+/// Content wrote an invalid `cmi.interactions.*` value the LMS rejected — a
+/// `learner_response`/`student_response` not matching the interaction `type`, an
+/// out-of-vocabulary `result`, or a write before `type` was set (S20-04).
+pub const RULE_INTERACTION_RESPONSE: &str = "RT-INTERACTION-RESPONSE";
+/// Content set `adl.nav.request` to a value the LMS rejected — not a legal
+/// navigation request (S20-04 / S20-06).
+pub const RULE_NAV_REQUEST: &str = "RT-NAV-REQUEST";
+/// Content wrote tracking data (score/status) while the launch `mode` was
+/// `browse`/`review` or `credit` was `no-credit` — such a session should not be
+/// recorded (S20-04 credit/mode consistency).
+pub const RULE_CREDIT_MODE: &str = "RT-CREDIT-MODE";
+/// Informational (SCORM 1.2): the reported `lesson_status` looks inconsistent with
+/// `cmi.core.score.raw` versus the manifest `masteryscore` (S12-04 mastery-score
+/// analysis). Advisory only — makes no conformance claim, never moves the verdict.
+pub const RULE_MASTERY_SCORE: &str = "RT-MASTERY-SCORE";
 
 #[derive(Clone, Copy)]
 enum Role {
@@ -148,6 +179,483 @@ fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
         format!("'{}' (seq {}) was called {when}", event.function, event.seq),
     )
     .with_citation(RTE)
+    .with_event(event.seq)
+}
+
+// ── Data-model & logical conformance rules (S12-04/S20-04) ───────────────────
+// These run alongside the lifecycle state machine. Vocabulary/type rules fire on
+// the content's REJECTED attempt (a spec-correct LMS refuses the bad value);
+// logical rules fire on accepted-but-inconsistent values.
+
+/// All runtime conformance findings for the current attempt: the lifecycle state
+/// machine plus the data-model/logical rules. `version` (`"12"`/`"2004"`) selects
+/// the suspend_data SPM; `mastery_score` is the manifest's `<adlcp:masteryscore>`
+/// (1.2) for the informational mastery-score analysis, `None` if absent. Findings
+/// are grouped by check, each check deterministic.
+pub fn check(events: &[SessionEvent], version: &str, mastery_score: Option<f64>) -> Vec<Finding> {
+    let mut findings = check_session(events);
+    findings.extend(check_status_vocab(events));
+    findings.extend(check_completion_success(events));
+    findings.extend(check_objective_ids(events));
+    findings.extend(check_suspend_data_spm(events, version));
+    findings.extend(check_exit_consistency(events));
+    findings.extend(check_interaction_responses(events));
+    findings.extend(check_nav_requests(events));
+    findings.extend(check_credit_mode(events));
+    findings.extend(check_mastery_score(events, version, mastery_score));
+    findings
+}
+
+fn is_set(function: &str) -> bool {
+    function == "LMSSetValue" || function == "SetValue"
+}
+
+/// A conformance finding (non-lifecycle) at a given severity, citing the RTE and
+/// linked to the `seq` of the call that triggered it (for the UI-04 jump-link).
+fn cf(rule: &str, severity: Severity, seq: u64, message: String) -> Finding {
+    Finding::new(rule, severity, message)
+        .with_citation(RTE)
+        .with_event(seq)
+}
+
+/// Group the current attempt's events by session, preserving order.
+fn by_session(events: &[SessionEvent]) -> BTreeMap<u64, Vec<&SessionEvent>> {
+    let mut map: BTreeMap<u64, Vec<&SessionEvent>> = BTreeMap::new();
+    for e in current_attempt(events) {
+        map.entry(e.session_id).or_default().push(e);
+    }
+    map
+}
+
+/// The `ScormCall` events that occurred while their session was Initialized (after
+/// `Initialize`, before `Terminate`). The vocabulary/type/legality rules consider
+/// only these: a write rejected OUTSIDE the initialized window failed for a
+/// lifecycle-state reason (owned by [`check_session`]) — its value was never the
+/// problem, so reporting it as an "invalid value" would lie (Prime Directive 1)
+/// and duplicate the lifecycle finding. Returned in seq order for determinism.
+fn calls_while_initialized(events: &[SessionEvent]) -> Vec<&SessionEvent> {
+    let mut out = Vec::new();
+    for session_events in by_session(events).into_values() {
+        let mut state = State::NotInitialized;
+        for e in session_events {
+            match role(&e.function) {
+                Role::Init => {
+                    if state == State::NotInitialized {
+                        state = State::Initialized;
+                    }
+                }
+                Role::Terminate => {
+                    if state == State::Initialized {
+                        state = State::Terminated;
+                    }
+                }
+                _ => {
+                    if state == State::Initialized && e.kind == EventKind::ScormCall {
+                        out.push(e);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// RT-STATUS-VOCAB: a write to a status element rejected *while initialized* is
+/// content attempting an out-of-vocabulary value (the LMS refused the value). A
+/// rejection outside the initialized window is a lifecycle-state error, not a bad
+/// value — [`calls_while_initialized`] excludes it so the lifecycle rule owns it.
+fn check_status_vocab(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
+            continue;
+        }
+        let Some(element) = e.args.first() else {
+            continue;
+        };
+        let is_status = matches!(
+            element.as_str(),
+            "cmi.core.lesson_status" | "cmi.completion_status" | "cmi.success_status"
+        );
+        if is_status && e.error_code.as_deref().unwrap_or("0") != "0" {
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            findings.push(cf(
+                RULE_STATUS_VOCAB,
+                Severity::Error,
+                e.seq,
+                format!(
+                    "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    e.seq,
+                    e.error_code.as_deref().unwrap_or("?"),
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-COMPLETION-SUCCESS: the session's *final* `success_status="passed"` while
+/// its *final* `completion_status` isn't `"completed"`. Informational (the spec
+/// treats the two as orthogonal — passing an assessment without completing the
+/// content is legal), so this never moves the verdict. Evaluated on the final
+/// values, not streaming, so a legal write order (`success` before `completion`)
+/// is not falsely flagged.
+fn check_completion_success(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for events in by_session(events).values() {
+        let mut completion: Option<String> = None;
+        let mut success: Option<(String, u64)> = None;
+        for e in events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(element) = e.args.first() else {
+                continue;
+            };
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            match element.as_str() {
+                // Last accepted write wins — we judge the session's final state.
+                "cmi.completion_status" => completion = Some(value.to_string()),
+                "cmi.success_status" => success = Some((value.to_string(), e.seq)),
+                _ => {}
+            }
+        }
+        if let Some((success, seq)) = success {
+            if success == "passed" && completion.as_deref() != Some("completed") {
+                findings.push(cf(
+                    RULE_COMPLETION_SUCCESS,
+                    Severity::Info,
+                    seq,
+                    format!(
+                        "cmi.success_status is 'passed' (seq {seq}) while cmi.completion_status is '{}', not 'completed'",
+                        completion.as_deref().unwrap_or("unset"),
+                    ),
+                ));
+            }
+        }
+    }
+    findings
+}
+
+/// RT-OBJECTIVE-ID-UNIQUE: the same objective id written at two indices in one
+/// session — a likely authoring error (the LMS permits it).
+fn check_objective_ids(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for events in by_session(events).values() {
+        let mut seen: BTreeMap<&str, &str> = BTreeMap::new(); // id value -> first index
+        for e in events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(index) = e.args.first().and_then(|el| objective_id_index(el)) else {
+                continue;
+            };
+            let Some(value) = e.args.get(1) else {
+                continue;
+            };
+            match seen.get(value.as_str()) {
+                Some(&first) if first != index => findings.push(cf(
+                    RULE_OBJECTIVE_ID_UNIQUE,
+                    Severity::Warning,
+                    e.seq,
+                    format!(
+                        "objective id '{value}' is reused at cmi.objectives.{first}.id and cmi.objectives.{index}.id (seq {})",
+                        e.seq,
+                    ),
+                )),
+                None => {
+                    seen.insert(value.as_str(), index);
+                }
+                _ => {}
+            }
+        }
+    }
+    findings
+}
+
+/// The array index of a `cmi.objectives.<n>.id` element, or `None`.
+fn objective_id_index(element: &str) -> Option<&str> {
+    element
+        .strip_prefix("cmi.objectives.")
+        .and_then(|rest| rest.strip_suffix(".id"))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// RT-SUSPEND-DATA-SPM: suspend_data longer than the version's SPM — an interop
+/// risk (a conformant-minimum LMS may truncate it).
+fn check_suspend_data_spm(events: &[SessionEvent], version: &str) -> Vec<Finding> {
+    let spm = if version == "2004" { 64_000 } else { 4_096 };
+    let mut findings = Vec::new();
+    for e in current_attempt(events) {
+        if e.kind != EventKind::ScormCall || !is_set(&e.function) {
+            continue;
+        }
+        if e.args.first().map(String::as_str) != Some("cmi.suspend_data") {
+            continue;
+        }
+        let len = e.args.get(1).map(|v| v.chars().count()).unwrap_or(0);
+        if len > spm {
+            findings.push(cf(
+                RULE_SUSPEND_DATA_SPM,
+                Severity::Warning,
+                e.seq,
+                format!(
+                    "cmi.suspend_data is {len} characters (seq {}), exceeding the SCORM {version} SPM of {spm}; a conformant-minimum LMS may truncate it",
+                    e.seq,
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-EXIT-CONSISTENCY: per session, content's final accepted `exit` value is
+/// `"suspend"` but its final `suspend_data` is empty/unset — on resume there is
+/// nothing to restore. A logical inconsistency the LMS accepts. Judged on final
+/// values (last write wins), so an empty `suspend_data` write, or one later
+/// cleared, is caught just like never writing it.
+fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (_, events) in by_session(events) {
+        let mut last_exit: Option<String> = None;
+        let mut suspend_data: Option<String> = None;
+        let mut exit_seq = 0;
+        for e in &events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(element) = e.args.first() else {
+                continue;
+            };
+            match element.as_str() {
+                "cmi.core.exit" | "cmi.exit" => {
+                    last_exit = e.args.get(1).cloned();
+                    exit_seq = e.seq;
+                }
+                "cmi.suspend_data" => {
+                    suspend_data = Some(e.args.get(1).cloned().unwrap_or_default())
+                }
+                _ => {}
+            }
+        }
+        let has_state = suspend_data.as_deref().is_some_and(|d| !d.is_empty());
+        if last_exit.as_deref() == Some("suspend") && !has_state {
+            findings.push(cf(
+                RULE_EXIT_CONSISTENCY,
+                Severity::Warning,
+                exit_seq,
+                format!(
+                    "content set exit to 'suspend' (seq {exit_seq}) but its cmi.suspend_data is empty; there is nothing to restore on resume"
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-INTERACTION-RESPONSE: a rejected write to a `cmi.interactions.*` element —
+/// content sent an interaction value the LMS refused (type/response mismatch,
+/// out-of-vocabulary result, or a write before `type` was set).
+fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
+            continue;
+        }
+        let Some(element) = e.args.first() else {
+            continue;
+        };
+        if !element.starts_with("cmi.interactions.") {
+            continue;
+        }
+        if e.error_code.as_deref().unwrap_or("0") != "0" {
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            findings.push(cf(
+                RULE_INTERACTION_RESPONSE,
+                Severity::Error,
+                e.seq,
+                format!(
+                    "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    e.seq,
+                    e.error_code.as_deref().unwrap_or("?"),
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-NAV-REQUEST: a rejected write to `adl.nav.request` — content asked for a
+/// navigation request the LMS refused as not legal.
+fn check_nav_requests(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
+            continue;
+        }
+        if e.args.first().map(String::as_str) != Some("adl.nav.request") {
+            continue;
+        }
+        if e.error_code.as_deref().unwrap_or("0") != "0" {
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            findings.push(cf(
+                RULE_NAV_REQUEST,
+                Severity::Error,
+                e.seq,
+                format!(
+                    "content set adl.nav.request to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    e.seq,
+                    e.error_code.as_deref().unwrap_or("?"),
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-CREDIT-MODE: per session, content wrote tracking data (score/status) while
+/// the launch `mode` was `browse`/`review` or `credit` was `no-credit` — such a
+/// session should not be recorded. `mode`/`credit` are read-only and LMS-set, so
+/// we learn their values from the content's own reads of them.
+///
+/// Phase 1 always launches in `normal` mode with `credit`, so the precondition
+/// never holds in practice (see `docs/decisions.md`); the rule is correct and
+/// ready for when a launch-mode selector lands, and fires under test by seeding
+/// the read. It produces no false negatives meanwhile — there is no browse/review
+/// session to miss.
+fn check_credit_mode(events: &[SessionEvent]) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (_, events) in by_session(events) {
+        // The mode/credit the content observed, from its most recent read of each.
+        let mut mode = String::from("normal");
+        let mut credit = String::from("credit");
+        for e in &events {
+            if e.kind != EventKind::ScormCall {
+                continue;
+            }
+            if e.function.contains("GetValue") {
+                if let (Some(element), Some(value)) = (e.args.first(), e.return_value.as_deref()) {
+                    match element.as_str() {
+                        "cmi.core.lesson_mode" | "cmi.mode" => mode = value.to_string(),
+                        "cmi.core.credit" | "cmi.credit" => credit = value.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let untracked = matches!(mode.as_str(), "browse" | "review") || credit == "no-credit";
+        if !untracked {
+            continue;
+        }
+        for e in &events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            if e.args.first().is_some_and(|el| is_tracking(el)) {
+                let reason = if credit == "no-credit" {
+                    "credit is 'no-credit'".to_string()
+                } else {
+                    format!("mode is '{mode}'")
+                };
+                findings.push(cf(
+                    RULE_CREDIT_MODE,
+                    Severity::Warning,
+                    e.seq,
+                    format!(
+                        "content wrote tracking data {} (seq {}) while {reason}; this session should not be recorded",
+                        e.args.first().map(String::as_str).unwrap_or(""),
+                        e.seq,
+                    ),
+                ));
+                break; // one finding per session is enough to flag the issue
+            }
+        }
+    }
+    findings
+}
+
+/// Whether an element is recordable tracking data (score or completion/success
+/// status) — what a `browse`/`review`/`no-credit` session should not write.
+fn is_tracking(element: &str) -> bool {
+    element.starts_with("cmi.core.score.")
+        || element.starts_with("cmi.score.")
+        || matches!(
+            element,
+            "cmi.core.lesson_status" | "cmi.completion_status" | "cmi.success_status"
+        )
+}
+
+/// RT-MASTERY-SCORE (informational, SCORM 1.2 only): surface a possible mismatch
+/// between the content's reported `lesson_status` and its `cmi.core.score.raw`
+/// against the manifest `masteryscore`. Strictly advisory — it states both values
+/// and the assumption that `masteryscore` and `score.raw` share a scale (the 1.2
+/// convention), makes no conformance claim, and is `Info` so it never moves the
+/// verdict. We only flag the unambiguous direction (a pass below mastery or a fail
+/// at/above it); ambiguous statuses are left alone.
+fn check_mastery_score(
+    events: &[SessionEvent],
+    version: &str,
+    mastery_score: Option<f64>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    if version != "12" {
+        return findings;
+    }
+    let Some(mastery) = mastery_score else {
+        return findings;
+    };
+    for (_, events) in by_session(events) {
+        let mut raw: Option<f64> = None;
+        let mut status: Option<(String, u64)> = None;
+        for e in &events {
+            if e.kind != EventKind::ScormCall
+                || !is_set(&e.function)
+                || e.error_code.as_deref().unwrap_or("0") != "0"
+            {
+                continue;
+            }
+            let Some(element) = e.args.first() else {
+                continue;
+            };
+            let value = e.args.get(1).map(String::as_str).unwrap_or("");
+            match element.as_str() {
+                "cmi.core.score.raw" => raw = value.parse::<f64>().ok(),
+                "cmi.core.lesson_status" => status = Some((value.to_string(), e.seq)),
+                _ => {}
+            }
+        }
+        let (Some(raw), Some((status, seq))) = (raw, status) else {
+            continue;
+        };
+        let inconsistent = match status.as_str() {
+            "passed" | "completed" => raw < mastery,
+            "failed" => raw >= mastery,
+            _ => false,
+        };
+        if inconsistent {
+            findings.push(cf(
+                RULE_MASTERY_SCORE,
+                Severity::Info,
+                seq,
+                format!(
+                    "content reported lesson_status='{status}' (seq {seq}) with cmi.core.score.raw={raw} against the manifest masteryscore of {mastery}; review whether the status is intended (assumes score.raw and masteryscore share a scale)"
+                ),
+            ));
+        }
+    }
+    findings
 }
 
 #[cfg(test)]
@@ -381,5 +889,465 @@ mod tests {
         store.start_session();
         store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
         assert!(check_session(store.events()).is_empty());
+    }
+
+    // ── Data-model / logical rules (S12-04/S20-04) ──────────────────────────
+
+    fn set(element: &str, value: &str, error: &str) -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "LMSSetValue".to_string(),
+            args: vec![element.to_string(), value.to_string()],
+            return_value: Some(if error == "0" { "true" } else { "false" }.to_string()),
+            error_code: Some(error.to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    /// An accepted `Initialize`, so `run`'s calls land in the initialized window
+    /// the vocabulary/type rules require.
+    fn init_call() -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "LMSInitialize".to_string(),
+            args: vec![String::new()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    fn run(calls: Vec<crate::session::ScormCall>, version: &str) -> Vec<Finding> {
+        let mut store = SessionStore::default();
+        store.start_session();
+        // Prepend Initialize: the data-model rules consider only calls made while
+        // initialized, which is the realistic state for these writes.
+        let mut seq = vec![init_call()];
+        seq.extend(calls);
+        store.record_scorm(seq);
+        check(store.events(), version, None)
+    }
+
+    /// Like `run`, but with a manifest masteryscore for the mastery-score analysis.
+    fn run_with_mastery(
+        calls: Vec<crate::session::ScormCall>,
+        version: &str,
+        mastery: f64,
+    ) -> Vec<Finding> {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(calls);
+        check(store.events(), version, Some(mastery))
+    }
+
+    fn count(findings: &[Finding], rule: &str) -> usize {
+        findings.iter().filter(|f| f.rule_id == rule).count()
+    }
+
+    #[test]
+    fn status_vocab_flags_a_rejected_status_write_only() {
+        // A rejected lesson_status write (the LMS refused the bad value) is flagged.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.lesson_status", "bogus", "405")], "12"),
+                RULE_STATUS_VOCAB
+            ),
+            1
+        );
+        // An accepted status write is not.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.lesson_status", "completed", "0")], "12"),
+                RULE_STATUS_VOCAB
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn rejected_attempt_rules_ignore_state_errors_only_the_lifecycle_rule_fires() {
+        // A VALID value rejected with a STATE error code (the call was made before
+        // Initialize / after Terminate) is a lifecycle fault, not a bad value. Only
+        // the lifecycle rule may fire — the vocab/type/nav rules must stay silent,
+        // or they would lie about the value and duplicate the finding (PD1).
+
+        // Before init: valid status / interaction / nav writes, each rejected with a
+        // state error code (1.2 301 / 2004 132). Build the streams directly so the
+        // writes precede any Initialize.
+        let status = {
+            let mut s = SessionStore::default();
+            s.start_session();
+            s.record_scorm(vec![set("cmi.core.lesson_status", "completed", "301")]);
+            check(s.events(), "12", None)
+        };
+        assert_eq!(count(&status, RULE_STATUS_VOCAB), 0, "{status:?}");
+        assert_eq!(count(&status, RULE_CALL_BEFORE_INIT), 1);
+
+        let nav = {
+            let mut s = SessionStore::default();
+            s.start_session();
+            s.record_scorm(vec![set("adl.nav.request", "continue", "132")]);
+            check(s.events(), "2004", None)
+        };
+        assert_eq!(count(&nav, RULE_NAV_REQUEST), 0, "{nav:?}");
+        assert_eq!(count(&nav, RULE_CALL_BEFORE_INIT), 1);
+
+        // After terminate: a valid interaction write rejected with a state error.
+        let interaction = {
+            let mut s = SessionStore::default();
+            s.start_session();
+            s.record_scorm(vec![
+                init_call(),
+                crate::session::ScormCall {
+                    function: "LMSFinish".to_string(),
+                    args: vec![String::new()],
+                    return_value: Some("true".to_string()),
+                    error_code: Some("0".to_string()),
+                    timestamp_ms: 0,
+                },
+                set("cmi.interactions.0.learner_response", "true", "133"),
+            ]);
+            check(s.events(), "2004", None)
+        };
+        assert_eq!(
+            count(&interaction, RULE_INTERACTION_RESPONSE),
+            0,
+            "{interaction:?}"
+        );
+        assert_eq!(count(&interaction, RULE_CALL_AFTER_TERMINATE), 1);
+    }
+
+    #[test]
+    fn completion_success_flags_passed_without_completed() {
+        // Passed with completion left unset → informational finding (Info).
+        let findings = run(vec![set("cmi.success_status", "passed", "0")], "2004");
+        assert_eq!(count(&findings, RULE_COMPLETION_SUCCESS), 1);
+        assert!(findings
+            .iter()
+            .find(|f| f.rule_id == RULE_COMPLETION_SUCCESS)
+            .is_some_and(|f| f.severity == Severity::Info));
+
+        // Completed first → consistent, no finding.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.completion_status", "completed", "0"),
+                        set("cmi.success_status", "passed", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_COMPLETION_SUCCESS,
+            ),
+            0
+        );
+
+        // Regression: the *reverse* (and equally legal) order — passed THEN
+        // completed — is a consistent final state and must NOT be flagged. The
+        // old streaming check fired here (it saw passed before completed).
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.success_status", "passed", "0"),
+                        set("cmi.completion_status", "completed", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_COMPLETION_SUCCESS,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn objective_id_unique_flags_a_reused_id() {
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.objectives.0.id", "obj1", "0"),
+                        set("cmi.objectives.1.id", "obj1", "0")
+                    ],
+                    "2004",
+                ),
+                RULE_OBJECTIVE_ID_UNIQUE,
+            ),
+            1
+        );
+        // Distinct ids are fine.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.objectives.0.id", "obj1", "0"),
+                        set("cmi.objectives.1.id", "obj2", "0")
+                    ],
+                    "2004",
+                ),
+                RULE_OBJECTIVE_ID_UNIQUE,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn suspend_data_spm_is_version_aware() {
+        let over_12 = "x".repeat(4097);
+        // Over the 1.2 SPM (4096) → flagged for a 1.2 package...
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.suspend_data", &over_12, "0")], "12"),
+                RULE_SUSPEND_DATA_SPM
+            ),
+            1
+        );
+        // ...but well within the 2004 SPM (64000), so not flagged there.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.suspend_data", &over_12, "0")], "2004"),
+                RULE_SUSPEND_DATA_SPM
+            ),
+            0
+        );
+        // Exactly at the 1.2 limit is fine.
+        let at_12 = "x".repeat(4096);
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.suspend_data", &at_12, "0")], "12"),
+                RULE_SUSPEND_DATA_SPM
+            ),
+            0
+        );
+    }
+
+    /// An accepted GetValue with a return value — used to seed mode/credit reads.
+    fn got(element: &str, value: &str) -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "GetValue".to_string(),
+            args: vec![element.to_string()],
+            return_value: Some(value.to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    #[test]
+    fn exit_consistency_flags_suspend_without_suspend_data() {
+        // Final exit is 'suspend' but no suspend_data written → flagged.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.exit", "suspend", "0")], "12"),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            1
+        );
+        // Suspend with suspend_data written → consistent, no finding.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.suspend_data", "state", "0"),
+                        set("cmi.exit", "suspend", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            0
+        );
+        // A non-suspend exit is fine.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.exit", "logout", "0")], "12"),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            0
+        );
+        // Suspend with an EMPTY suspend_data → still nothing to restore → flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.suspend_data", "", "0"),
+                        set("cmi.exit", "suspend", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            1
+        );
+        // Suspend with state that is later cleared → final is empty → flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        set("cmi.exit", "suspend", "0"),
+                        set("cmi.suspend_data", "state", "0"),
+                        set("cmi.suspend_data", "", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_EXIT_CONSISTENCY,
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn interaction_response_flags_a_rejected_interaction_write() {
+        // A learner_response the LMS rejected (type mismatch) → flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![set("cmi.interactions.0.learner_response", "bogus", "406")],
+                    "2004",
+                ),
+                RULE_INTERACTION_RESPONSE,
+            ),
+            1
+        );
+        // An accepted interaction write is not flagged.
+        assert_eq!(
+            count(
+                &run(
+                    vec![set("cmi.interactions.0.learner_response", "true", "0")],
+                    "2004",
+                ),
+                RULE_INTERACTION_RESPONSE,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn nav_request_flags_a_rejected_navigation_request() {
+        assert_eq!(
+            count(
+                &run(vec![set("adl.nav.request", "bogus", "406")], "2004"),
+                RULE_NAV_REQUEST,
+            ),
+            1
+        );
+        // A legal, accepted navigation request is not flagged.
+        assert_eq!(
+            count(
+                &run(vec![set("adl.nav.request", "continue", "0")], "2004"),
+                RULE_NAV_REQUEST,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn credit_mode_flags_tracking_writes_in_browse_mode() {
+        // Content read mode='browse' then wrote a score → flagged once.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        got("cmi.mode", "browse"),
+                        set("cmi.score.scaled", "0.9", "0"),
+                        set("cmi.completion_status", "completed", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_CREDIT_MODE,
+            ),
+            1 // one per session, not per tracking write
+        );
+        // no-credit likewise.
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        got("cmi.core.credit", "no-credit"),
+                        set("cmi.core.lesson_status", "passed", "0"),
+                    ],
+                    "12",
+                ),
+                RULE_CREDIT_MODE,
+            ),
+            1
+        );
+        // The Phase-1 reality: normal mode + credit → never flagged (dormant rule).
+        assert_eq!(
+            count(
+                &run(
+                    vec![
+                        got("cmi.mode", "normal"),
+                        set("cmi.score.scaled", "0.9", "0"),
+                    ],
+                    "2004",
+                ),
+                RULE_CREDIT_MODE,
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn mastery_score_flags_an_inconsistent_status_informational_only() {
+        // Passed below mastery → informational finding (Info, doesn't move verdict).
+        let findings = run_with_mastery(
+            vec![
+                set("cmi.core.score.raw", "50", "0"),
+                set("cmi.core.lesson_status", "passed", "0"),
+            ],
+            "12",
+            80.0,
+        );
+        assert_eq!(count(&findings, RULE_MASTERY_SCORE), 1);
+        assert!(findings
+            .iter()
+            .find(|f| f.rule_id == RULE_MASTERY_SCORE)
+            .is_some_and(|f| f.severity == Severity::Info));
+
+        // Failed at/above mastery → also flagged.
+        assert_eq!(
+            count(
+                &run_with_mastery(
+                    vec![
+                        set("cmi.core.score.raw", "90", "0"),
+                        set("cmi.core.lesson_status", "failed", "0"),
+                    ],
+                    "12",
+                    80.0,
+                ),
+                RULE_MASTERY_SCORE,
+            ),
+            1
+        );
+
+        // Consistent (passed at/above mastery) → no finding.
+        assert_eq!(
+            count(
+                &run_with_mastery(
+                    vec![
+                        set("cmi.core.score.raw", "85", "0"),
+                        set("cmi.core.lesson_status", "passed", "0"),
+                    ],
+                    "12",
+                    80.0,
+                ),
+                RULE_MASTERY_SCORE,
+            ),
+            0
+        );
+
+        // Not applicable to 2004 (rule is SCORM 1.2 scoped).
+        assert_eq!(
+            count(
+                &run_with_mastery(
+                    vec![
+                        set("cmi.core.score.raw", "50", "0"),
+                        set("cmi.core.lesson_status", "passed", "0"),
+                    ],
+                    "2004",
+                    80.0,
+                ),
+                RULE_MASTERY_SCORE,
+            ),
+            0
+        );
     }
 }

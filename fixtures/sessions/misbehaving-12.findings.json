@@ -1,0 +1,33 @@
+[
+  {
+    "rule_id": "RT-CALL-BEFORE-INIT",
+    "severity": "error",
+    "attribution": "content",
+    "message": "'LMSGetValue' (seq 0) was called before initialization",
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 0
+  },
+  {
+    "rule_id": "RT-NEVER-TERMINATED",
+    "severity": "error",
+    "attribution": "content",
+    "message": "the session was initialized but never terminated (no Terminate/LMSFinish)",
+    "citation": "[SCORM12]/[SCORM2004] RTE"
+  },
+  {
+    "rule_id": "RT-STATUS-VOCAB",
+    "severity": "error",
+    "attribution": "content",
+    "message": "content set cmi.core.lesson_status to the invalid value 'bogus' (seq 2); the LMS rejected it with error 405",
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 2
+  },
+  {
+    "rule_id": "RT-MASTERY-SCORE",
+    "severity": "info",
+    "attribution": "content",
+    "message": "content reported lesson_status='passed' (seq 4) with cmi.core.score.raw=50 against the manifest masteryscore of 80; review whether the status is intended (assumes score.raw and masteryscore share a scale)",
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 4
+  }
+]

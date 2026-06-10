@@ -7,6 +7,7 @@
 
 mod cmi;
 mod content;
+mod coverage;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
@@ -16,6 +17,8 @@ mod runtime;
 mod server;
 mod session;
 
+#[cfg(test)]
+mod replay;
 #[cfg(test)]
 mod testsupport;
 
@@ -49,6 +52,24 @@ struct AppState {
     /// The canonical session-event store — the spine every transport feeds and
     /// every view reads (FR-SES-01). Survives a webview reload.
     session: Mutex<session::SessionStore>,
+    /// The open package's `<adlcp:masteryscore>` (SCORM 1.2), parsed to a number,
+    /// cached when the manifest is parsed so the per-session runtime check can run
+    /// the informational mastery-score analysis (S12-04) without re-reading the
+    /// manifest. `None` until the manifest is parsed, or if absent/unparseable.
+    launch_mastery_score: Mutex<Option<f64>>,
+    /// The open package's static (manifest validation) findings, cached when the
+    /// manifest is parsed so the headline verdict (`get_verdict`) folds them in
+    /// without re-parsing — otherwise a clean runtime session would headline
+    /// "conformant" while a package error sat unmentioned (Prime Directive 1).
+    /// Empty until the manifest is parsed; the ingest findings live in
+    /// `load_findings`.
+    manifest_findings: Mutex<Vec<Finding>>,
+    /// The most recent load's ingestion findings — set on *every* load, success or
+    /// failure. The verdict folds these in so a failed extraction (which does not
+    /// update `current_package`) still drives the headline: otherwise a corrupt zip
+    /// would list its `ING-*` error in the panel while the header read "conformant"
+    /// (Prime Directive 1). On success these equal `current_package`'s findings.
+    load_findings: Mutex<Vec<Finding>>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -149,9 +170,18 @@ async fn load_package(
     path: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<LoadResult, String> {
-    let outcome = tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
-        .await
-        .map_err(|err| format!("ingestion task failed: {err}"))?;
+    let mut outcome =
+        tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
+            .await
+            .map_err(|err| format!("ingestion task failed: {err}"))?;
+    // Attribute findings from the rule registry (FR-CNF-04) before caching/return,
+    // so the Package view and a reload-restore see consistent attribution.
+    outcome.result.findings = rules::attributed(outcome.result.findings);
+    // Record this load's findings for the verdict on EVERY load — including a
+    // failed extraction, which doesn't update `current_package` but whose ING-*
+    // error the panel still shows. Without this the header could read "conformant"
+    // over a corrupt package (Prime Directive 1).
+    *state.load_findings.lock().unwrap() = outcome.result.findings.clone();
     // Replace the open package only on a successful extraction — a failed load
     // must not evict the previously-good package's workspace (FR-ING-02).
     if outcome.workspace.is_some() {
@@ -164,6 +194,13 @@ async fn load_package(
         // them) so they cannot bleed into the new package's verdict or panes
         // (Prime Directive 1). Only on success, for the same reason as above.
         state.session.lock().unwrap().reset();
+        // Drop the prior package's masteryscore; the new one's is set when its
+        // manifest is parsed (below), so a stale value can't reach the analysis.
+        *state.launch_mastery_score.lock().unwrap() = None;
+        // Likewise drop the prior package's static findings; the new one's are
+        // cached when its manifest is parsed (Prime Directive 1: no cross-package
+        // bleed into the verdict).
+        state.manifest_findings.lock().unwrap().clear();
     }
     Ok(outcome.result)
 }
@@ -172,9 +209,23 @@ async fn load_package(
 /// inspector restore the Package view after a webview reload: Rust owns the
 /// canonical state and keeps the workspace open across a reload, so the UI just
 /// re-fetches (the session log restores separately via `get_session_events`).
+///
+/// NOTE — deliberate side effect: this realigns `load_findings` to the restored
+/// package. It is the *only* signal that distinguishes "a reload is now showing
+/// `current_package`" from "a failed load is showing its error while
+/// `current_package` still holds the prior good package" — the backend state is
+/// identical in both, so the verdict can't tell them apart without it. Callers
+/// should treat this as the reload-restore entry point, not a pure getter. A
+/// verdict fetched concurrently may briefly reflect the pre-realign findings; that
+/// only ever *over*-reports (the safe direction) and self-corrects on the next
+/// refresh.
 #[tauri::command]
 fn current_package(state: tauri::State<'_, AppState>) -> Option<LoadResult> {
-    state.current_package.lock().unwrap().clone()
+    let pkg = state.current_package.lock().unwrap().clone();
+    if let Some(p) = &pkg {
+        *state.load_findings.lock().unwrap() = p.findings.clone();
+    }
+    pkg
 }
 
 /// The parsed manifest tree plus its validation findings (FR-VAL-*).
@@ -197,9 +248,21 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
     let Some(root) = root else {
         return Err("no package is loaded".to_string());
     };
-    tauri::async_runtime::spawn_blocking(move || parse_manifest_at(&root))
+    let result = tauri::async_runtime::spawn_blocking(move || parse_manifest_at(&root))
         .await
-        .map_err(|err| format!("manifest task failed: {err}"))
+        .map_err(|err| format!("manifest task failed: {err}"))?;
+    // Cache the default unit's masteryscore (SCORM 1.2) for the per-session
+    // mastery-score analysis (S12-04). Parsed leniently — an absent or
+    // non-numeric value simply disables the informational check.
+    *state.launch_mastery_score.lock().unwrap() = result
+        .default_launch
+        .as_ref()
+        .and_then(|t| t.mastery_score.as_deref())
+        .and_then(|s| s.trim().parse::<f64>().ok());
+    // Cache the static findings so the headline verdict folds them in (see
+    // `manifest_findings`).
+    *state.manifest_findings.lock().unwrap() = result.findings.clone();
+    Ok(result)
 }
 
 fn parse_manifest_at(root: &Path) -> ManifestResult {
@@ -208,7 +271,7 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
         Err(finding) => {
             return ManifestResult {
                 manifest: None,
-                findings: vec![finding],
+                findings: rules::attributed(vec![finding]),
                 default_launch: None,
             };
         }
@@ -220,7 +283,7 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
     }
     ManifestResult {
         manifest: parsed,
-        findings,
+        findings: rules::attributed(findings),
         default_launch,
     }
 }
@@ -299,7 +362,70 @@ fn get_session_events_since(
 /// (FR-S12-02/S20-02): invalid-state calls flagged from the call sequence.
 #[tauri::command]
 fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
-    runtime::check_session(state.session.lock().unwrap().events())
+    let version = scorm_version(&state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
+    rules::attributed(runtime::check(
+        state.session.lock().unwrap().events(),
+        version,
+        mastery,
+    ))
+}
+
+/// The open package's SCORM version ("12"/"2004") from its detected label, for
+/// version-specific rules (e.g. the suspend_data SPM). Defaults to "12".
+fn scorm_version(state: &tauri::State<'_, AppState>) -> &'static str {
+    match state
+        .current_package
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|p| p.label.as_deref())
+    {
+        Some(label) if label.starts_with("SCORM 2004") => "2004",
+        _ => "12",
+    }
+}
+
+/// The declared rule set (FR-CNF-01): every rule's id, title, severity, citation,
+/// area, and attribution. Backs an enumerable `--list-rules`-style surface.
+#[tauri::command]
+fn get_rules() -> &'static [rules::RuleMeta] {
+    rules::rules()
+}
+
+/// The coverage-qualified conformance verdict over the current session's runtime
+/// findings (FR-CNF-02 per-session scope + CNF-03 coverage). The package-static
+/// scope folds in with the conformance panel (UI-04).
+#[tauri::command]
+fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
+    let version = scorm_version(&state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
+    let load = state.load_findings.lock().unwrap().clone();
+    let manifest = state.manifest_findings.lock().unwrap().clone();
+    let store = state.session.lock().unwrap();
+    let runtime = runtime::check(store.events(), version, mastery);
+    let coverage = coverage::compute_coverage(store.events(), version);
+    verdict_for(load, manifest, runtime, coverage)
+}
+
+/// Assemble the coverage-qualified verdict. The tier is over every finding
+/// observed — static (ingest + manifest) AND runtime — so it can never headline
+/// "conformant" while any error goes unmentioned in the panel, including an ingest
+/// error on a failed extraction (Prime Directive 1). Coverage stays runtime-scoped:
+/// it describes what the *session* exercised. Pure, so it is unit-tested directly.
+fn verdict_for(
+    load_findings: Vec<Finding>,
+    manifest_findings: Vec<Finding>,
+    runtime_findings: Vec<Finding>,
+    coverage: coverage::Coverage,
+) -> rules::Verdict {
+    let mut all = load_findings;
+    all.extend(manifest_findings);
+    all.extend(runtime_findings);
+    rules::Verdict {
+        tier: rules::verdict_tier(&all),
+        coverage,
+    }
 }
 
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
@@ -354,6 +480,15 @@ fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Dev surface (FR-CNF-01): `conformica --list-rules` prints the declared rule
+    // registry as JSON and exits, without standing up the window — the enumerable
+    // view of the catalog for tooling and review.
+    if std::env::args().any(|a| a == "--list-rules") {
+        let json = serde_json::to_string_pretty(rules::rules()).expect("rule registry serializes");
+        println!("{json}");
+        return;
+    }
+
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // Serve the active package's extracted files on the `content` scheme — a
@@ -409,6 +544,8 @@ pub fn run() {
             get_session_events,
             get_session_events_since,
             get_session_findings,
+            get_rules,
+            get_verdict,
             get_cmi_model,
             get_total_time,
             get_resume_state
@@ -430,6 +567,49 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verdict_folds_load_findings_so_a_failed_extraction_is_non_conformant() {
+        // The verdict tier must include the load's ingest findings, so a corrupt
+        // package (which never updates current_package) can't headline "conformant"
+        // while its ING-* error is shown (Prime Directive 1).
+        let load = vec![Finding::new(
+            ingest::RULE_ARCHIVE_CORRUPT,
+            Severity::Error,
+            "corrupt zip",
+        )];
+        let coverage = coverage::compute_coverage(&[], "12");
+        let verdict = verdict_for(load, Vec::new(), Vec::new(), coverage);
+        assert_eq!(verdict.tier, rules::VerdictTier::NonConformant);
+
+        // And with nothing wrong anywhere, it is conformant.
+        let clean = verdict_for(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            coverage::compute_coverage(&[], "12"),
+        );
+        assert_eq!(clean.tier, rules::VerdictTier::Conformant);
+    }
+
+    #[test]
+    fn a_failed_extraction_records_an_error_finding_for_the_verdict() {
+        // End-to-end: a non-zip input fails extraction and yields an Error finding —
+        // exactly what load_findings folds into the verdict above.
+        let dir = std::env::temp_dir().join(format!("conformica-failtest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("not-a-zip.zip");
+        std::fs::write(&path, b"definitely not a zip archive").unwrap();
+        let outcome = ingest_package(path);
+        assert!(outcome.workspace.is_none(), "extraction must fail");
+        let findings = rules::attributed(outcome.result.findings);
+        assert!(findings.iter().any(|f| f.severity == Severity::Error));
+        assert_eq!(
+            rules::verdict_tier(&findings),
+            rules::VerdictTier::NonConformant
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ingest_package_loads_a_clean_scorm_fixture() {
