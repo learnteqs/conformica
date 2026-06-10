@@ -90,7 +90,7 @@
 - [x] Manifest tree panel: type badges, launchability, validation status, metadata on select (UI-01); click-to-launch; default = first launchable item of default organization (LCH-03).
 - [ ] A static (API-less) SCO with relative assets renders correctly.
 
-_Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-origin isolation model is proven on macOS/WKWebView; its config invariants and the postMessage source-pin are now CI-guarded (`scripts/check-config.mjs`, `src/lib/bridge.ts`), and the relative-assets SCO is served-side tested (`content.rs`). The hostile fixture now exercises the activated top-nav **write**, not just the cross-origin read. Two things gate ticking these boxes: the **Windows + Linux** legs of the 3-OS smoke, and the **top-nav enforcement** decision if any engine permits the write.
+_Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-origin isolation model is proven on macOS/WKWebView; its config invariants and the postMessage source-pin are now CI-guarded (`scripts/check-config.mjs`, `src/lib/bridge.ts`), and the relative-assets SCO is served-side tested (`content.rs`). The hostile fixture now exercises the activated top-nav **write**, not just the cross-origin read, and a webview **navigation guard** (`src-tauri/src/nav.rs`) now refuses top-nav to any non-inspector/non-content origin (the enforcement decision, option a — see the LCH-02 entry). What still gates ticking these boxes is purely on-device: the **Windows + Linux** legs of the 3-OS smoke must confirm the guard intercepts the write and doesn't break content loading.
 
 **Exit:** hostile-content tests green; 500-item manifest tree renders without jank; **human checkpoint #1** — visual review of tree + stage.
 
