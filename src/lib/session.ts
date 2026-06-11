@@ -1,10 +1,15 @@
 // Mirrors the Rust `session::SessionEvent` shape emitted on "session:events" and
 // returned by get_session_events.
 
-/** A captured API call, or a lifecycle marker (reset / force-kill /
- * capture-truncated — recorded when a call storm or oversized values exceed the
- * capture budget, APP-04). */
-export type EventKind = "scorm-call" | "reset" | "force-kill" | "capture-truncated";
+/** A captured API call, or a lifecycle marker: session-start (a launch with its
+ * learner identity, FR-UI-06 audit), reset, force-kill, or capture-truncated
+ * (recorded when a call storm or oversized values exceed the capture budget, APP-04). */
+export type EventKind =
+  | "scorm-call"
+  | "session-start"
+  | "reset"
+  | "force-kill"
+  | "capture-truncated";
 
 export interface SessionEvent {
   seq: number;

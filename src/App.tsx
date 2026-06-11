@@ -21,6 +21,12 @@ import type { Manifest } from "./lib/manifest";
 import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import { isTrustedCaptureMessage } from "./lib/bridge";
 import { cmiMatches, filterEvents, sessionIds, type LogSeverity } from "./lib/search";
+import {
+  findingSummary,
+  terminationLabel,
+  type SessionHistoryEntry,
+} from "./lib/history";
+import { verdictLabel } from "./lib/verdict";
 import type { RecentPackage } from "./lib/recent";
 import type { AboutInfo } from "./lib/about";
 import AboutDialog from "./components/AboutDialog";
@@ -77,6 +83,15 @@ function App() {
   // Report export scope (FR-REP-03): embed the full event logs, or summaries only.
   const [includeEventLogs, setIncludeEventLogs] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  // Per-session history (FR-SES-04): every session in the open package with its
+  // verdict, projected by Rust (get_session_history). `viewingSession` is the past
+  // session being browsed read-only (null = the live session).
+  const [history, setHistory] = useState<SessionHistoryEntry[]>([]);
+  const [viewingSession, setViewingSession] = useState<number | null>(null);
+  // Export scope selection (FR-REP-03 "any subset"): the current attempt (default),
+  // all sessions, or a chosen set of session ids.
+  const [exportScope, setExportScope] = useState<"current" | "all" | "selected">("current");
+  const [selectedSessions, setSelectedSessions] = useState<Set<number>>(new Set());
   // Global search (FR-UI-07) + log filters (FR-UI-02). The search term is shared
   // across the log, data model, and findings; severity/kind/session scope the log.
   const [search, setSearch] = useState("");
@@ -164,6 +179,7 @@ function App() {
       void invoke<CmiElement[]>("get_cmi_model").then(setCmiModel).catch(() => {});
       void invoke<TotalTime | null>("get_total_time").then(setTotalTime).catch(() => {});
       void invoke<Verdict>("get_verdict").then(setVerdict).catch(() => {});
+      void invoke<SessionHistoryEntry[]>("get_session_history").then(setHistory).catch(() => {});
     };
     // Reconstruct after a reload, then stream live — merged by seq so the
     // snapshot and the stream can't drop or double-render entries.
@@ -239,6 +255,11 @@ function App() {
     setCmiModel([]);
     setTotalTime(null);
     setVerdict(null);
+    // Drop the prior package's session history + browse/export selection.
+    setHistory([]);
+    setViewingSession(null);
+    setExportScope("current");
+    setSelectedSessions(new Set());
     // Reset the per-package log filters/search too — a stale session filter would
     // otherwise silently empty a new package's log, and its dropdown may not render
     // (it only shows for >1 session), leaving no visible way to clear it.
@@ -310,7 +331,9 @@ function App() {
     setStageToken(token);
     setStageLearner(learner); // freeze the identity for this session (LCH-05)
     setLastLaunch(target);
-    await invoke("start_scorm_session").catch(() => {});
+    setViewingSession(null); // a new launch returns the view to the live session
+    // Pass the frozen learner so Rust records the session-start audit marker (UI-06).
+    await invoke("start_scorm_session", { learner }).catch(() => {});
     setStageTarget(target);
   }
 
@@ -340,6 +363,56 @@ function App() {
     setStageTarget(null);
   }
 
+  // Session history (FR-SES-04): browse a past session read-only. The live session
+  // is the most recent; selecting a past one filters the log to it and disables the
+  // lifecycle controls (they act on the live session). Relaunch, or selecting the
+  // live session, returns to live.
+  const liveSessionId = history.find((h) => h.is_current)?.session_id ?? null;
+  const isViewingHistory = viewingSession != null && viewingSession !== liveSessionId;
+  function returnToLive() {
+    setViewingSession(null);
+    setLogSession("all");
+  }
+  function selectSession(id: number) {
+    if (id === liveSessionId) {
+      returnToLive();
+      return;
+    }
+    setViewingSession(id);
+    setLogSession(id); // read-only: the log shows only this past session's events
+  }
+
+  // Switch the export scope; default a fresh "selected" to every session so an
+  // empty checkbox set never silently exports a static-only report.
+  function changeExportScope(scope: "current" | "all" | "selected") {
+    setExportScope(scope);
+    if (scope === "selected" && selectedSessions.size === 0) {
+      setSelectedSessions(new Set(history.map((h) => h.session_id)));
+    }
+  }
+  function toggleExportSession(id: number) {
+    setSelectedSessions((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  // The FR-REP-03 scope the export sends: current attempt (default), all sessions,
+  // or the chosen subset. An empty selection falls back to current so a report is
+  // never silently static-only.
+  function exportRequest(): {
+    include_event_logs: boolean;
+    sessions?: "all" | { ids: number[] };
+  } {
+    const base = { include_event_logs: includeEventLogs };
+    if (exportScope === "all") return { ...base, sessions: "all" };
+    if (exportScope === "selected" && selectedSessions.size > 0) {
+      return { ...base, sessions: { ids: [...selectedSessions].sort((a, b) => a - b) } };
+    }
+    return base; // current attempt (the default scope)
+  }
+
   // The conformance panel's jump-link: scroll the triggering API call into view
   // and flash it (FR-UI-04). Clear then re-apply on the next tick so clicking the
   // same finding again replays the flash (a no-op setState wouldn't re-render).
@@ -366,7 +439,7 @@ function App() {
       await invoke("save_report", {
         path,
         format,
-        request: { include_event_logs: includeEventLogs },
+        request: exportRequest(),
       });
       setExportStatus(`Saved ${format.toUpperCase()} report`);
     } catch (err) {
@@ -379,7 +452,7 @@ function App() {
     if (!pkg) return;
     try {
       const json = await invoke<string>("export_report_json", {
-        request: { include_event_logs: includeEventLogs },
+        request: exportRequest(),
       });
       await navigator.clipboard.writeText(json);
       setExportStatus("Copied JSON to clipboard");
@@ -650,25 +723,76 @@ function App() {
         />
         <section className="pane pane--stage" aria-label="Content stage">
           <h2 className="pane__title">Stage</h2>
+          {/* Session history switcher (FR-SES-04 / UI-06): every session with its
+              verdict; click a past one to browse its log read-only. Part of the one
+              session-control surface, alongside the controls and learner editor. */}
+          {history.length > 0 && (
+            <div className="sessions" role="group" aria-label="Session history">
+              <span className="sessions__label">Sessions</span>
+              <div className="sessions__list">
+                {history.map((h) => {
+                  const active = (viewingSession ?? liveSessionId) === h.session_id;
+                  return (
+                    <button
+                      key={h.session_id}
+                      className={`session-chip session-chip--${h.tier}${
+                        active ? " session-chip--active" : ""
+                      }`}
+                      onClick={() => selectSession(h.session_id)}
+                      aria-pressed={active}
+                      title={`Session ${h.session_id} — ${verdictLabel(h.tier)} · ${findingSummary(
+                        h,
+                      )} · ${h.summary.call_count} calls · ${terminationLabel(h)}`}
+                    >
+                      <span className="session-chip__id">{h.session_id}</span>
+                      {h.is_current && (
+                        <span className="session-chip__live" aria-label="current session">
+                          ●
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {isViewingHistory && (
+            <div className="history-banner" role="status">
+              <span>
+                Viewing session {viewingSession} — read-only
+              </span>
+              <button className="history-banner__back" onClick={returnToLive}>
+                Return to current session
+              </button>
+            </div>
+          )}
           {lastLaunch && (
             <div className="controls" role="group" aria-label="Session controls">
-              <button className="controls__btn" onClick={relaunch} disabled={loading}>
+              <button
+                className="controls__btn"
+                onClick={relaunch}
+                disabled={loading || isViewingHistory}
+              >
                 Relaunch
               </button>
               <button
                 className="controls__btn"
                 onClick={() => void resetAttempt()}
-                disabled={loading}
+                disabled={loading || isViewingHistory}
               >
                 Reset
               </button>
-              <button className="controls__btn" onClick={terminate} disabled={!stageTarget}>
+              <button
+                className="controls__btn"
+                onClick={terminate}
+                disabled={!stageTarget || isViewingHistory}
+              >
                 Terminate
               </button>
               <button
                 className="controls__btn controls__btn--danger"
                 onClick={() => void forceKill()}
-                disabled={!stageTarget}
+                disabled={!stageTarget || isViewingHistory}
               >
                 Force-kill
               </button>
@@ -681,7 +805,7 @@ function App() {
                 className="learner__input"
                 value={learner.id}
                 onChange={(e) => setLearner((l) => ({ ...l, id: e.target.value }))}
-                disabled={!!stageTarget}
+                disabled={!!stageTarget || isViewingHistory}
                 aria-label="Learner id"
                 placeholder="id"
               />
@@ -689,12 +813,16 @@ function App() {
                 className="learner__input"
                 value={learner.name}
                 onChange={(e) => setLearner((l) => ({ ...l, name: e.target.value }))}
-                disabled={!!stageTarget}
+                disabled={!!stageTarget || isViewingHistory}
                 aria-label="Learner name"
                 placeholder="name"
               />
               <span className="learner__note">
-                {stageTarget ? "locked during a session" : "applies to the next launch"}
+                {isViewingHistory
+                  ? "viewing history"
+                  : stageTarget
+                    ? "locked during a session"
+                    : "applies to the next launch"}
               </span>
             </div>
           )}
@@ -747,6 +875,7 @@ function App() {
               >
                 <option value="all">all kinds</option>
                 <option value="scorm-call">calls</option>
+                <option value="session-start">launches</option>
                 <option value="reset">resets</option>
                 <option value="force-kill">kills</option>
                 <option value="capture-truncated">truncations</option>
@@ -779,12 +908,19 @@ function App() {
           )}
           <ul className="calls">
             {shownEvents.map((event) => {
-              // Lifecycle markers (reset / force-kill) are events too — render
-              // them as a distinct boundary row, not a SCORM call.
+              // Lifecycle markers (session-start / reset / force-kill / truncation)
+              // are events too — render them as a distinct boundary row, not a call.
               if (event.kind !== "scorm-call") {
+                // A session-start marker carries the learner identity it launched
+                // under (UI-06 audit): [id, name].
+                const launchLearner =
+                  event.kind === "session-start" && (event.args[0] || event.args[1])
+                    ? `${event.args[1] || "—"} (${event.args[0] || "—"})`
+                    : null;
                 return (
                   <li key={event.seq} className={`call call--marker call--${event.kind}`}>
                     <span className="call__fn">{event.function}</span>
+                    {launchLearner && <span className="call__args">learner: {launchLearner}</span>}
                   </li>
                 );
               }
@@ -873,6 +1009,38 @@ function App() {
                 />
                 full logs
               </label>
+              {/* Export scope (FR-REP-03 "any subset"): current attempt, all
+                  sessions, or a chosen set. Only offered once there's a choice. */}
+              {history.length > 1 && (
+                <label className="export__opt" title="Which sessions to include (FR-REP-03)">
+                  scope
+                  <select
+                    value={exportScope}
+                    onChange={(e) =>
+                      changeExportScope(e.target.value as "current" | "all" | "selected")
+                    }
+                    aria-label="Export scope"
+                  >
+                    <option value="current">current</option>
+                    <option value="all">all sessions</option>
+                    <option value="selected">selected…</option>
+                  </select>
+                </label>
+              )}
+              {exportScope === "selected" && history.length > 1 && (
+                <div className="export__sessions" role="group" aria-label="Sessions to export">
+                  {history.map((h) => (
+                    <label key={h.session_id} className="export__session">
+                      <input
+                        type="checkbox"
+                        checked={selectedSessions.has(h.session_id)}
+                        onChange={() => toggleExportSession(h.session_id)}
+                      />
+                      {h.session_id}
+                    </label>
+                  ))}
+                </div>
+              )}
               {exportStatus && <span className="export__status">{exportStatus}</span>}
             </div>
           )}
