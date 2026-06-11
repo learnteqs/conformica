@@ -96,3 +96,20 @@ describe("sessionIds", () => {
     expect(sessionIds([call({ session_id: 2 }), call({ session_id: 1 }), call({ session_id: 2 })])).toEqual([1, 2]);
   });
 });
+
+// NFR-04: the log data-layer (filter / search / session list) stays correct and
+// bounded over a 10k-event session ("10k-event sessions navigable").
+describe("scales to a 10k-event session", () => {
+  // 10k events across 2 sessions; even seqs are clean, odd seqs carry an error.
+  const events: SessionEvent[] = Array.from({ length: 10_000 }, (_, i) =>
+    call({ seq: i, session_id: (i % 2) + 1, error_code: i % 2 === 0 ? "0" : "405" }),
+  );
+
+  it("filters, searches, and lists sessions correctly at scale", () => {
+    expect(filterEvents(events, EMPTY_FILTERS)).toHaveLength(10_000);
+    expect(sessionIds(events)).toEqual([1, 2]);
+    expect(filterEvents(events, { ...EMPTY_FILTERS, severity: "error" })).toHaveLength(5_000);
+    expect(filterEvents(events, { ...EMPTY_FILTERS, session: 1 })).toHaveLength(5_000);
+    expect(filterEvents(events, { ...EMPTY_FILTERS, search: "lesson_status" })).toHaveLength(10_000);
+  });
+});

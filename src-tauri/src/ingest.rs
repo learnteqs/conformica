@@ -742,6 +742,43 @@ mod tests {
         ZipArchive::new(Cursor::new(bytes)).unwrap()
     }
 
+    // NFR-04 perf: ingest + validate of a ~100 MB package must be well under the
+    // 5 s reference-hardware budget. #[ignore]d so it stays out of the gating
+    // suite (heavy I/O, timing); run via `npm run perf` (release) for the number.
+    // The assertion only catches a CATASTROPHIC regression — the real budget is
+    // measured on reference hardware, see docs/PERF.md.
+    #[test]
+    #[ignore = "perf: run via `npm run perf`"]
+    fn perf_ingest_100mb() {
+        let manifest =
+            fs::read(crate::testsupport::fixtures_root().join("scorm12/minimal/imsmanifest.xml"))
+                .unwrap();
+        let big = vec![0u8; 100 * 1024 * 1024]; // 100 MB asset
+        let zip = zip_bytes(&[
+            ("imsmanifest.xml", manifest.as_slice()),
+            ("content/big.bin", big.as_slice()),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("pkg.zip");
+        fs::write(&zip_path, &zip).unwrap();
+
+        let t = std::time::Instant::now();
+        let (ws, _) = extract_zip(&zip_path).expect("extract 100 MB package");
+        let _ = detect_format(ws.path());
+        let xml = fs::read_to_string(ws.path().join("imsmanifest.xml")).unwrap();
+        let _ = crate::manifest::parse(&xml);
+        let elapsed = t.elapsed();
+
+        eprintln!(
+            "PERF ingest_100mb {:.3}s (budget 5s)",
+            elapsed.as_secs_f64()
+        );
+        assert!(
+            elapsed.as_secs() < 60,
+            "catastrophic ingest regression: {elapsed:?}"
+        );
+    }
+
     // APP-04: one entry with a pathologically deep name is rejected before it can
     // force tens of thousands of mkdirs from a few bytes (Prime Directive 2).
     #[test]

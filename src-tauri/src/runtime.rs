@@ -974,6 +974,64 @@ mod tests {
         check(store.events(), version, None)
     }
 
+    fn ten_k_session() -> Vec<SessionEvent> {
+        let finish = crate::session::ScormCall {
+            function: "LMSFinish".to_string(),
+            args: vec![String::new()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        };
+        let mut seq = vec![init_call()];
+        seq.extend((0..10_000).map(|_| set("cmi.core.score.raw", "50", "0")));
+        seq.push(finish);
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(seq);
+        store.events().to_vec()
+    }
+
+    // NFR-04: a 10k-event session's data-layer projections (verdict, coverage, CMI
+    // model) complete and stay bounded — "10k-event sessions navigable". Gating +
+    // deterministic (no timing).
+    #[test]
+    fn ten_k_event_session_projections_are_bounded() {
+        let events = ten_k_session();
+        let findings = check(&events, "12", None);
+        let coverage = crate::coverage::compute_coverage(&events, "12");
+        let model = crate::cmi::project(&events);
+        // init -> 10k identical score writes -> finish: no per-event finding
+        // explosion, with a populated coverage + model.
+        assert!(
+            findings.len() < 50,
+            "finding count not bounded: {}",
+            findings.len()
+        );
+        assert!(!coverage.groups_exercised.is_empty());
+        assert!(!model.is_empty());
+    }
+
+    // NFR-04 perf number (release) — see docs/PERF.md. #[ignore]d out of the gating
+    // suite; run via `npm run perf`.
+    #[test]
+    #[ignore = "perf: run via `npm run perf`"]
+    fn perf_10k_event_projection() {
+        let events = ten_k_session();
+        let t = std::time::Instant::now();
+        let _ = check(&events, "12", None);
+        let _ = crate::coverage::compute_coverage(&events, "12");
+        let _ = crate::cmi::project(&events);
+        let elapsed = t.elapsed();
+        eprintln!(
+            "PERF 10k_event_projection {:.3}s (budget: navigable)",
+            elapsed.as_secs_f64()
+        );
+        assert!(
+            elapsed.as_secs() < 30,
+            "catastrophic 10k-event regression: {elapsed:?}"
+        );
+    }
+
     /// Like `run`, but with a manifest masteryscore for the mastery-score analysis.
     fn run_with_mastery(
         calls: Vec<crate::session::ScormCall>,
