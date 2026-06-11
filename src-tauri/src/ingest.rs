@@ -742,6 +742,55 @@ mod tests {
         ZipArchive::new(Cursor::new(bytes)).unwrap()
     }
 
+    // NFR-04 perf: ingest + validate of a ~100 MB package must be well under the
+    // 5 s reference-hardware budget. #[ignore]d so it stays out of the gating
+    // suite (heavy I/O, timing); run via `npm run perf` (release) for the number.
+    // The assertion only catches a CATASTROPHIC regression — the real budget is
+    // measured on reference hardware, see docs/PERF.md.
+    #[test]
+    #[ignore = "perf: run via `npm run perf`"]
+    fn perf_ingest_100mb() {
+        let manifest =
+            fs::read(crate::testsupport::fixtures_root().join("scorm12/minimal/imsmanifest.xml"))
+                .unwrap();
+        // A real 100 MB package is mostly already-compressed media, so model it as a
+        // 100 MB asset STORED uncompressed (not deflated) with a non-zero fill — so
+        // the .zip is genuinely ~100 MB and extraction does a real 100 MB read+write,
+        // not a trivial inflate of zeros written to a sparse file (which would make
+        // the number meaningless).
+        let big = vec![0xABu8; 100 * 1024 * 1024];
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let zip = {
+            let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+            w.start_file("imsmanifest.xml", SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(&manifest).unwrap();
+            w.start_file("content/big.bin", stored).unwrap();
+            w.write_all(&big).unwrap();
+            w.finish().unwrap().into_inner()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("pkg.zip");
+        fs::write(&zip_path, &zip).unwrap();
+
+        let t = std::time::Instant::now();
+        let (ws, _) = extract_zip(&zip_path).expect("extract 100 MB package");
+        let _ = detect_format(ws.path());
+        let xml = fs::read_to_string(ws.path().join("imsmanifest.xml")).unwrap();
+        let _ = crate::manifest::parse(&xml);
+        let elapsed = t.elapsed();
+
+        eprintln!(
+            "PERF ingest_100mb {:.3}s (budget 5s)",
+            elapsed.as_secs_f64()
+        );
+        assert!(
+            elapsed.as_secs() < 60,
+            "catastrophic ingest regression: {elapsed:?}"
+        );
+    }
+
     // APP-04: one entry with a pathologically deep name is rejected before it can
     // force tens of thousands of mkdirs from a few bytes (Prime Directive 2).
     #[test]
