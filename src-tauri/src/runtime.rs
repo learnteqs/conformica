@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::findings::{Finding, Severity};
-use crate::session::{current_attempt, EventKind, SessionEvent};
+use crate::session::{EventKind, SessionEvent};
 
 const RTE: &str = "[SCORM12]/[SCORM2004] RTE";
 
@@ -86,18 +86,23 @@ enum State {
     Terminated,
 }
 
-/// Conformance findings for invalid-state calls across the session stream — one
-/// state machine per session, emitted in stable order (FR-VAL-07).
-pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
-    // Capture truncation is a PACKAGE-wide capture failure (the budget is shared
-    // across attempts), so detect it on the FULL log before attempt-scoping — once
-    // capture is truncated, no later attempt's verdict can be certified either,
-    // even though its own slice may look clean (Prime Directive 1).
-    let capture_truncated = events.iter().any(|e| e.kind == EventKind::CaptureTruncated);
-    // Scope to the current attempt: a reset starts fresh, so the active findings
-    // reflect this attempt only — the prior attempt stays in the log for audit
-    // and its un-terminated session isn't a content fault the user preempted.
-    let events = current_attempt(events);
+/// Conformance findings for invalid-state calls across ONE attempt's session
+/// stream — one state machine per session, emitted in stable order (FR-VAL-07).
+///
+/// `events` is the attempt slice the CALLER chose (the live path passes
+/// `current_attempt`; per-session/subset evaluation passes a single attempt). The
+/// engine no longer re-scopes, so an arbitrary scope can be evaluated honestly
+/// without re-deriving any rule (SES-04). A session that is not the last in its
+/// attempt — superseded by a later launch — or was force-killed, yet initialized
+/// and never terminated, ended abnormally; the last (live) session may still be
+/// running, and a session the user reset out of is the last of its (past) attempt,
+/// so neither is faulted (matching the pre-SES-04 current-attempt behavior).
+///
+/// `capture_truncated` is the PACKAGE-wide capture-budget failure, derived from the
+/// FULL log by the caller: once capture is truncated no scope can be certified, so
+/// the Indeterminate-driving finding is emitted even if this slice looks clean
+/// (Prime Directive 1).
+pub fn check_session(events: &[SessionEvent], capture_truncated: bool) -> Vec<Finding> {
     let mut by_session: BTreeMap<u64, Vec<&SessionEvent>> = BTreeMap::new();
     let mut force_killed: BTreeSet<u64> = BTreeSet::new();
     for event in events {
@@ -117,24 +122,27 @@ pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
             &mut findings,
         );
     }
-    // If capture was truncated anywhere in this package, the verdict is over a
-    // partial log — emit the finding that drives the Indeterminate tier (rules::
-    // verdict_tier), so the report says "couldn't fully verify" rather than a clean
-    // pass over data we dropped (Prime Directive 1).
     if capture_truncated {
-        findings.push(
-            Finding::new(
-                RULE_CAPTURE_TRUNCATED,
-                Severity::Warning,
-                "capture was truncated (a call storm or oversized values exceeded Conformica's \
-                 capture budget); the session could not be fully observed, so it cannot be \
-                 certified conformant or non-conformant"
-                    .to_string(),
-            )
-            .with_citation(RTE),
-        );
+        findings.push(capture_truncated_finding());
     }
     findings
+}
+
+/// The finding that drives the Indeterminate tier when capture was truncated
+/// (rules::verdict_tier). Package-wide, so it is emitted for every scope of a
+/// truncated package — the report says "couldn't fully verify" rather than a clean
+/// pass over data we dropped (Prime Directive 1). One constructor so the text can
+/// never drift between the live path and the per-session/subset paths.
+pub fn capture_truncated_finding() -> Finding {
+    Finding::new(
+        RULE_CAPTURE_TRUNCATED,
+        Severity::Warning,
+        "capture was truncated (a call storm or oversized values exceeded Conformica's \
+         capture budget); the session could not be fully observed, so it cannot be \
+         certified conformant or non-conformant"
+            .to_string(),
+    )
+    .with_citation(RTE)
 }
 
 fn check_one(
@@ -184,12 +192,18 @@ fn check_one(
     // Content must terminate. A session that is over — superseded by a later
     // session, or force-killed (LCH-04) — yet was initialized and never called
     // Terminate/LMSFinish ended abnormally. A still-current, un-killed session
-    // may simply still be running, so skip it.
+    // may simply still be running, so skip it. The finding is pinned to the
+    // session's last captured event so it attributes to that session (the
+    // per-session history, SES-04) and jump-links in the conformance panel.
     if (!is_last || force_killed) && state == State::Initialized {
-        findings.push(session_finding(
+        let mut finding = session_finding(
             RULE_NEVER_TERMINATED,
             "the session was initialized but never terminated (no Terminate/LMSFinish)".to_string(),
-        ));
+        );
+        if let Some(last) = events.last() {
+            finding = finding.with_event(last.seq);
+        }
+        findings.push(finding);
     }
 }
 
@@ -212,13 +226,20 @@ fn rt(rule: &str, event: &SessionEvent, when: &str) -> Finding {
 // the content's REJECTED attempt (a spec-correct LMS refuses the bad value);
 // logical rules fire on accepted-but-inconsistent values.
 
-/// All runtime conformance findings for the current attempt: the lifecycle state
-/// machine plus the data-model/logical rules. `version` (`"12"`/`"2004"`) selects
-/// the suspend_data SPM; `mastery_score` is the manifest's `<adlcp:masteryscore>`
-/// (1.2) for the informational mastery-score analysis, `None` if absent. Findings
-/// are grouped by check, each check deterministic.
-pub fn check(events: &[SessionEvent], version: &str, mastery_score: Option<f64>) -> Vec<Finding> {
-    let mut findings = check_session(events);
+/// All runtime conformance findings for one attempt slice (chosen by the caller —
+/// `current_attempt` for the live verdict, a single past attempt for per-session
+/// history): the lifecycle state machine plus the data-model/logical rules.
+/// `version` (`"12"`/`"2004"`) selects the suspend_data SPM; `mastery_score` is the
+/// manifest's `<adlcp:masteryscore>` (1.2) for the informational mastery-score
+/// analysis, `None` if absent. `capture_truncated` is the package-wide budget
+/// failure (FULL log). Findings are grouped by check, each check deterministic.
+pub fn check(
+    events: &[SessionEvent],
+    version: &str,
+    mastery_score: Option<f64>,
+    capture_truncated: bool,
+) -> Vec<Finding> {
+    let mut findings = check_session(events, capture_truncated);
     findings.extend(check_status_vocab(events));
     findings.extend(check_completion_success(events));
     findings.extend(check_objective_ids(events));
@@ -243,13 +264,82 @@ fn cf(rule: &str, severity: Severity, seq: u64, message: String) -> Finding {
         .with_event(seq)
 }
 
-/// Group the current attempt's events by session, preserving order.
+/// Group the given attempt slice's events by session, preserving order. The slice
+/// is already scoped by the caller — the engine does not re-scope (SES-04).
 fn by_session(events: &[SessionEvent]) -> BTreeMap<u64, Vec<&SessionEvent>> {
     let mut map: BTreeMap<u64, Vec<&SessionEvent>> = BTreeMap::new();
-    for e in current_attempt(events) {
+    for e in events {
         map.entry(e.session_id).or_default().push(e);
     }
     map
+}
+
+/// Split the full event log into attempts at `Reset` boundaries (the marker itself
+/// belongs to neither side — it closes the prior attempt and opens the next). Each
+/// returned slice is one attempt, in order; the last is the current attempt. The
+/// engine's per-attempt `is_last`/never-terminated semantics are thus preserved
+/// across the whole log when evaluating per session (SES-04).
+fn attempts(events: &[SessionEvent]) -> Vec<&[SessionEvent]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, e) in events.iter().enumerate() {
+        if e.kind == EventKind::Reset {
+            out.push(&events[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&events[start..]);
+    out
+}
+
+/// Per-session runtime conformance findings across the WHOLE log, attributed to the
+/// session that triggered them (SES-04 history + honest subset export). Each attempt
+/// is evaluated with the SAME engine the live verdict uses — no rule is re-derived —
+/// and every finding (each now carries an event seq) is mapped back to its session.
+/// Every session present in the log gets an entry, even one with no findings (so a
+/// clean run shows up as Conformant). Package-wide capture truncation is NOT folded
+/// in here — it applies to every session, so the caller adds it where the verdict is
+/// computed (keeping a single truncation finding per scope, not one per session in a
+/// flattened subset).
+pub fn per_session(
+    events: &[SessionEvent],
+    version: &str,
+    mastery_score: Option<f64>,
+) -> BTreeMap<u64, Vec<Finding>> {
+    let seq_to_session: BTreeMap<u64, u64> = events.iter().map(|e| (e.seq, e.session_id)).collect();
+    let mut by_session: BTreeMap<u64, Vec<Finding>> = BTreeMap::new();
+    for e in events {
+        by_session.entry(e.session_id).or_default();
+    }
+    for attempt in attempts(events) {
+        let attempt_sessions: BTreeSet<u64> = attempt.iter().map(|e| e.session_id).collect();
+        // `false`: truncation is package-wide, added once by the caller per scope.
+        for finding in check(attempt, version, mastery_score, false) {
+            // Every finding check() emits carries the seq of the event that
+            // triggered it (lifecycle findings included), so it attributes to the
+            // session that owns that event — always within this attempt.
+            match finding.event_seq.and_then(|s| seq_to_session.get(&s)) {
+                Some(session) => by_session.entry(*session).or_default().push(finding),
+                None => {
+                    // A finding with no triggering event is attempt-level. check()'s
+                    // findings all carry a seq today (capture truncation — the lone
+                    // exception — is package-wide and added by callers), so this is a
+                    // safety net: surface such a finding in EVERY session of the
+                    // attempt rather than silently dropping it, which would let a
+                    // future seq-less rule vanish from the history (Prime Directive 1).
+                    debug_assert!(
+                        false,
+                        "per_session: finding without an event seq: {}",
+                        finding.rule_id
+                    );
+                    for sid in &attempt_sessions {
+                        by_session.entry(*sid).or_default().push(finding.clone());
+                    }
+                }
+            }
+        }
+    }
+    by_session
 }
 
 /// The `ScormCall` events that occurred while their session was Initialized (after
@@ -417,7 +507,7 @@ fn objective_id_index(element: &str) -> Option<&str> {
 fn check_suspend_data_spm(events: &[SessionEvent], version: &str) -> Vec<Finding> {
     let spm = if version == "2004" { 64_000 } else { 4_096 };
     let mut findings = Vec::new();
-    for e in current_attempt(events) {
+    for e in events {
         if e.kind != EventKind::ScormCall || !is_set(&e.function) {
             continue;
         }
@@ -717,19 +807,19 @@ mod tests {
             "LMSCommit",
             "LMSFinish",
         ]);
-        assert!(check_session(&events).is_empty());
+        assert!(check_session(&events, false).is_empty());
     }
 
     #[test]
     fn a_valid_2004_session_has_no_findings() {
         let events = session(&["Initialize", "SetValue", "GetValue", "Commit", "Terminate"]);
-        assert!(check_session(&events).is_empty());
+        assert!(check_session(&events, false).is_empty());
     }
 
     #[test]
     fn get_before_initialize_is_flagged() {
         let events = session(&["LMSGetValue", "LMSInitialize", "LMSFinish"]);
-        let findings = check_session(&events);
+        let findings = check_session(&events, false);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
         assert!(findings[0].message.contains("LMSGetValue"));
@@ -747,7 +837,7 @@ mod tests {
             "LMSInitialize",
             "LMSFinish",
         ]);
-        let findings = check_session(&events);
+        let findings = check_session(&events, false);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
         assert!(findings[0].message.contains("LMSGetValue"));
@@ -756,7 +846,7 @@ mod tests {
     #[test]
     fn terminate_before_initialize_is_flagged() {
         let events = session(&["Terminate"]);
-        let findings = check_session(&events);
+        let findings = check_session(&events, false);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
     }
@@ -764,7 +854,7 @@ mod tests {
     #[test]
     fn call_after_terminate_is_flagged() {
         let events = session(&["LMSInitialize", "LMSFinish", "LMSSetValue"]);
-        let findings = check_session(&events);
+        let findings = check_session(&events, false);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_CALL_AFTER_TERMINATE);
     }
@@ -772,7 +862,7 @@ mod tests {
     #[test]
     fn redundant_initialize_is_flagged() {
         let events = session(&["LMSInitialize", "LMSInitialize", "LMSFinish"]);
-        let findings = check_session(&events);
+        let findings = check_session(&events, false);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_ALREADY_INITIALIZED);
     }
@@ -780,7 +870,7 @@ mod tests {
     #[test]
     fn initialize_after_terminate_is_after_termination_not_already_init() {
         let events = session(&["LMSInitialize", "LMSFinish", "LMSInitialize"]);
-        let findings = check_session(&events);
+        let findings = check_session(&events, false);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_CALL_AFTER_TERMINATE);
     }
@@ -788,7 +878,7 @@ mod tests {
     #[test]
     fn get_last_error_before_init_is_allowed() {
         let events = session(&["LMSGetLastError", "LMSInitialize", "LMSFinish"]);
-        assert!(check_session(&events).is_empty());
+        assert!(check_session(&events, false).is_empty());
     }
 
     #[test]
@@ -807,7 +897,7 @@ mod tests {
         store.record_scorm(vec![call("LMSInitialize"), call("LMSFinish")]);
         store.start_session();
         store.record_scorm(vec![call("LMSGetValue")]);
-        let findings = check_session(store.events());
+        let findings = check_session(store.events(), false);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_CALL_BEFORE_INIT);
     }
@@ -832,7 +922,7 @@ mod tests {
         store.record_scorm(calls(&["LMSInitialize", "LMSSetValue"])); // no Finish
         store.start_session();
         store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
-        let findings = check_session(store.events());
+        let findings = check_session(store.events(), false);
         assert_eq!(
             findings
                 .iter()
@@ -846,7 +936,7 @@ mod tests {
     fn the_current_session_is_not_flagged_never_terminated() {
         // A single, still-current session that hasn't terminated yet is fine.
         let events = session(&["LMSInitialize", "LMSSetValue"]);
-        assert!(check_session(&events)
+        assert!(check_session(&events, false)
             .iter()
             .all(|f| f.rule_id != RULE_NEVER_TERMINATED));
     }
@@ -858,7 +948,7 @@ mod tests {
         store.record_scorm(calls(&["LMSGetLastError"])); // never initialized
         store.start_session();
         store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
-        assert!(check_session(store.events())
+        assert!(check_session(store.events(), false)
             .iter()
             .all(|f| f.rule_id != RULE_NEVER_TERMINATED));
     }
@@ -872,7 +962,7 @@ mod tests {
         store.record_scorm(calls(&["LMSInitialize", "LMSSetValue"])); // no Finish
         store.record_force_kill();
         assert_eq!(
-            check_session(store.events())
+            check_session(store.events(), false)
                 .iter()
                 .filter(|f| f.rule_id == RULE_NEVER_TERMINATED)
                 .count(),
@@ -887,7 +977,7 @@ mod tests {
         store.start_session();
         store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
         store.record_force_kill();
-        assert!(check_session(store.events())
+        assert!(check_session(store.events(), false)
             .iter()
             .all(|f| f.rule_id != RULE_NEVER_TERMINATED));
     }
@@ -898,22 +988,119 @@ mod tests {
         store.start_session();
         store.record_scorm(calls(&["LMSGetLastError"])); // never initialized
         store.record_force_kill();
-        assert!(check_session(store.events())
+        assert!(check_session(store.events(), false)
             .iter()
             .all(|f| f.rule_id != RULE_NEVER_TERMINATED));
     }
 
     #[test]
     fn a_reset_discards_the_prior_attempts_findings() {
-        // Attempt 1 misbehaves (Get before init); reset; attempt 2 is clean.
-        // Findings scope to the current attempt, so attempt 1's finding is gone.
+        // Attempt 1 misbehaves (Get before init); reset; attempt 2 is clean. The
+        // live verdict scopes to the current attempt — the caller passes it; the
+        // engine no longer collapses attempts itself (SES-04) — so attempt 1's
+        // finding is gone from the live scope (but `per_session` still surfaces it).
         let mut store = SessionStore::default();
         store.start_session();
         store.record_scorm(calls(&["LMSGetValue", "LMSInitialize", "LMSFinish"]));
         store.record_reset();
         store.start_session();
         store.record_scorm(calls(&["LMSInitialize", "LMSFinish"]));
-        assert!(check_session(store.events()).is_empty());
+        assert!(check_session(crate::session::current_attempt(store.events()), false).is_empty());
+    }
+
+    // ── SES-04: per-session evaluation across attempts ──────────────────────
+
+    /// An accepted lifecycle/no-arg call (return "true", error 0).
+    fn accepted(function: &str) -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: function.to_string(),
+            args: vec![String::new()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    #[test]
+    fn per_session_attributes_findings_across_attempts() {
+        // Attempt 1 (session 1) writes an out-of-vocab status the LMS rejects →
+        // RT-STATUS-VOCAB. Reset. Attempt 2 (session 2) is clean.
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            accepted("LMSInitialize"),
+            set("cmi.core.lesson_status", "bogus", "405"),
+            accepted("LMSFinish"),
+        ]);
+        store.record_reset();
+        store.start_session();
+        store.record_scorm(vec![accepted("LMSInitialize"), accepted("LMSFinish")]);
+
+        let per = per_session(store.events(), "12", None);
+        // The error attributes to session 1; session 2 is clean — and both appear.
+        assert!(per[&1].iter().any(|f| f.rule_id == RULE_STATUS_VOCAB));
+        assert!(per[&2].is_empty());
+        // The LIVE verdict (current attempt) never sees session 1's error — the
+        // history surfacing it is exactly the SES-04 capability, and it does not
+        // change what the live panel shows (no regression).
+        assert!(
+            check_session(crate::session::current_attempt(store.events()), false)
+                .iter()
+                .all(|f| f.rule_id != RULE_STATUS_VOCAB)
+        );
+    }
+
+    #[test]
+    fn per_session_flags_superseded_but_not_the_reset_or_live_session() {
+        // Attempt 1: session 1 (initialized, never terminated) is SUPERSEDED by a
+        // relaunch (session 2, same attempt, also never terminated). The user then
+        // RESETS. Attempt 2: session 3 (live) is still running.
+        let mut store = SessionStore::default();
+        store.start_session(); // 1
+        store.record_scorm(vec![accepted("LMSInitialize")]);
+        store.start_session(); // 2 — supersedes 1 within attempt 1
+        store.record_scorm(vec![accepted("LMSInitialize")]);
+        store.record_reset();
+        store.start_session(); // 3 — live
+        store.record_scorm(vec![accepted("LMSInitialize")]);
+
+        let per = per_session(store.events(), "12", None);
+        // 1 was superseded mid-attempt → never-terminated is a real content fault.
+        assert!(per[&1].iter().any(|f| f.rule_id == RULE_NEVER_TERMINATED));
+        // 2 is the last of its (past) attempt — the user reset out of it, not a
+        // content fault → not flagged (matches the live-verdict semantics).
+        assert!(per[&2].iter().all(|f| f.rule_id != RULE_NEVER_TERMINATED));
+        // 3 is live (may still be running) → not flagged.
+        assert!(per[&3].iter().all(|f| f.rule_id != RULE_NEVER_TERMINATED));
+    }
+
+    #[test]
+    fn per_session_omits_the_package_wide_truncation_finding() {
+        // per_session returns pure per-session conformance findings; the package-wide
+        // truncation finding is added by callers (one per scope, not one per session).
+        let val = "z".repeat(70_000);
+        let mut store = SessionStore::default();
+        store.start_session();
+        let mut storm = vec![accepted("LMSInitialize")];
+        storm.extend((0..600).map(|_| set("cmi.suspend_data", &val, "0")));
+        store.record_scorm(storm);
+        let per = per_session(store.events(), "12", None);
+        assert!(per
+            .values()
+            .flatten()
+            .all(|f| f.rule_id != RULE_CAPTURE_TRUNCATED));
+    }
+
+    #[test]
+    fn per_session_includes_every_session_even_clean_ones() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![accepted("LMSInitialize"), accepted("LMSFinish")]);
+        store.start_session();
+        store.record_scorm(vec![accepted("LMSInitialize"), accepted("LMSFinish")]);
+        let per = per_session(store.events(), "12", None);
+        assert_eq!(per.len(), 2);
+        assert!(per[&1].is_empty() && per[&2].is_empty());
     }
 
     // ── Data-model / logical rules (S12-04/S20-04) ──────────────────────────
@@ -971,7 +1158,11 @@ mod tests {
         let mut seq = vec![init_call()];
         seq.extend(calls);
         store.record_scorm(seq);
-        check(store.events(), version, None)
+        let truncated = store
+            .events()
+            .iter()
+            .any(|e| e.kind == EventKind::CaptureTruncated);
+        check(store.events(), version, None, truncated)
     }
 
     fn ten_k_session() -> Vec<SessionEvent> {
@@ -997,7 +1188,7 @@ mod tests {
     #[test]
     fn ten_k_event_session_projections_are_bounded() {
         let events = ten_k_session();
-        let findings = check(&events, "12", None);
+        let findings = check(&events, "12", None, false);
         let coverage = crate::coverage::compute_coverage(&events, "12");
         let model = crate::cmi::project(&events);
         // init -> 10k identical score writes -> finish: no per-event finding
@@ -1018,7 +1209,7 @@ mod tests {
     fn perf_10k_event_projection() {
         let events = ten_k_session();
         let t = std::time::Instant::now();
-        let _ = check(&events, "12", None);
+        let _ = check(&events, "12", None, false);
         let _ = crate::coverage::compute_coverage(&events, "12");
         let _ = crate::cmi::project(&events);
         let elapsed = t.elapsed();
@@ -1041,7 +1232,11 @@ mod tests {
         let mut store = SessionStore::default();
         store.start_session();
         store.record_scorm(calls);
-        check(store.events(), version, Some(mastery))
+        let truncated = store
+            .events()
+            .iter()
+            .any(|e| e.kind == EventKind::CaptureTruncated);
+        check(store.events(), version, Some(mastery), truncated)
     }
 
     fn count(findings: &[Finding], rule: &str) -> usize {
@@ -1082,7 +1277,7 @@ mod tests {
             let mut s = SessionStore::default();
             s.start_session();
             s.record_scorm(vec![set("cmi.core.lesson_status", "completed", "301")]);
-            check(s.events(), "12", None)
+            check(s.events(), "12", None, false)
         };
         assert_eq!(count(&status, RULE_STATUS_VOCAB), 0, "{status:?}");
         assert_eq!(count(&status, RULE_CALL_BEFORE_INIT), 1);
@@ -1091,7 +1286,7 @@ mod tests {
             let mut s = SessionStore::default();
             s.start_session();
             s.record_scorm(vec![set("adl.nav.request", "continue", "132")]);
-            check(s.events(), "2004", None)
+            check(s.events(), "2004", None, false)
         };
         assert_eq!(count(&nav, RULE_NAV_REQUEST), 0, "{nav:?}");
         assert_eq!(count(&nav, RULE_CALL_BEFORE_INIT), 1);
@@ -1111,7 +1306,7 @@ mod tests {
                 },
                 set("cmi.interactions.0.learner_response", "true", "133"),
             ]);
-            check(s.events(), "2004", None)
+            check(s.events(), "2004", None, false)
         };
         assert_eq!(
             count(&interaction, RULE_INTERACTION_RESPONSE),

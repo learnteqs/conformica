@@ -16,6 +16,8 @@
 //! `generated_at`, is injected) so the whole document is byte-reproducible and
 //! unit-testable without the Tauri app.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::{self, Coverage};
@@ -226,9 +228,18 @@ pub struct ReportInputs {
 pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
     let scoped = scoped_events(&inp.events, &inp.request.sessions);
 
-    // findings.runtime: the SAME single call `get_session_findings` makes (which
-    // re-scopes to current_attempt + groups by session internally), attributed.
-    let runtime = rules::attributed(runtime::check(&scoped, inp.version, inp.mastery));
+    // findings.runtime: the SAME engine the live verdict uses, over the chosen scope
+    // (FR-VAL-07 — no rule re-derived). `Current` is `check(current_attempt)`, exactly
+    // the live `get_session_findings` call; `All`/`Ids` use the per-attempt
+    // `per_session` pass filtered to the selected sessions, so cross-attempt
+    // never-terminated semantics stay honest and the report can never claim more than
+    // it evaluated (the SES-04 hazard this resolves).
+    let runtime = rules::attributed(scoped_runtime(
+        &inp.events,
+        &inp.request.sessions,
+        inp.version,
+        inp.mastery,
+    ));
     let mut coverage = coverage::compute_coverage(&scoped, inp.version);
     if inp.declares_sequencing {
         coverage::note_sequencing(&mut coverage); // FR-S20-08
@@ -297,18 +308,11 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
     }
 }
 
-/// The events selected by the scope. `runtime::check`/`compute_coverage` re-scope
-/// to the current attempt internally, so for the default `Current` (the only
-/// scope the UI sends today) the runtime findings, coverage, and `session_reports`
-/// all agree.
-///
-/// NOTE for the deferred SES-04 wiring: `All`/`Ids` widen the events handed to
-/// `session_reports` (so the appendix can span attempts), but `runtime::check` /
-/// `compute_coverage` still collapse to the *current* attempt — so an `All`/`Ids`
-/// report would echo a broader `scope.sessions` than its verdict/coverage actually
-/// evaluate. Before exposing those scopes, either make runtime/coverage honor this
-/// slice or scope `session_reports` to the same attempt, so the report can never
-/// claim more than it evaluated (Prime Directive 1).
+/// The events selected by the scope, for coverage, the session appendix, and the
+/// `mode`/`verdict_scope` decision. `scoped_runtime` evaluates the matching runtime
+/// findings (SES-04): for `Current` both are the current attempt; for `All`/`Ids`
+/// both span the selected sessions, evaluated per attempt — so the report's verdict,
+/// coverage, and appendix all agree and none claims more than was evaluated.
 fn scoped_events(events: &[SessionEvent], scope: &SessionScope) -> Vec<SessionEvent> {
     let mut scoped = match scope {
         SessionScope::Current => current_attempt(events).to_vec(),
@@ -334,10 +338,68 @@ fn scoped_events(events: &[SessionEvent], scope: &SessionScope) -> Vec<SessionEv
     scoped
 }
 
+/// Runtime findings for the chosen scope, by the SAME engine the live verdict uses
+/// (FR-VAL-07). `Current` is `check(current_attempt)` — exactly the live
+/// `get_session_findings`. `All`/`Ids` use the per-attempt `per_session` pass
+/// (preserving cross-attempt never-terminated semantics) filtered to the selected
+/// sessions. Capture truncation is package-wide: a single truncation finding is
+/// present for any truncated package, whatever the scope (Prime Directive 1).
+fn scoped_runtime(
+    events: &[SessionEvent],
+    scope: &SessionScope,
+    version: &str,
+    mastery: Option<f64>,
+) -> Vec<Finding> {
+    let truncated = events.iter().any(|e| e.kind == EventKind::CaptureTruncated);
+    match scope {
+        // `check` emits the truncation finding itself when the flag is set.
+        SessionScope::Current => {
+            runtime::check(current_attempt(events), version, mastery, truncated)
+        }
+        _ => {
+            let in_scope = scope_session_ids(events, scope);
+            let mut out: Vec<Finding> = runtime::per_session(events, version, mastery)
+                .into_iter()
+                .filter(|(id, _)| in_scope.contains(id))
+                .flat_map(|(_, findings)| findings)
+                .collect();
+            if truncated {
+                out.push(runtime::capture_truncated_finding());
+            }
+            out
+        }
+    }
+}
+
+/// The session ids a scope selects — for filtering `per_session` to the report's
+/// chosen sessions.
+fn scope_session_ids(events: &[SessionEvent], scope: &SessionScope) -> BTreeSet<u64> {
+    match scope {
+        SessionScope::Current => current_attempt(events)
+            .iter()
+            .map(|e| e.session_id)
+            .collect(),
+        SessionScope::All => events.iter().map(|e| e.session_id).collect(),
+        SessionScope::Ids { ids } => ids.iter().copied().collect(),
+    }
+}
+
 /// Per-session metadata for the in-scope sessions, ordered by `session_id`, with
 /// the full log attached only when requested.
 fn session_reports(events: &[SessionEvent], include_logs: bool) -> Vec<SessionReport> {
-    let mut ids: Vec<u64> = events.iter().map(|e| e.session_id).collect();
+    // Exclude the package-wide CaptureTruncated marker from the appendix's session
+    // set: `scoped_events` carries it into every scope so the verdict can't launder
+    // truncation, but it keeps its ORIGINAL session_id — which may be outside the
+    // selected scope. Listing it would make the appendix claim a session the scope
+    // didn't select and that runtime/coverage never evaluated (a scope-claim lie;
+    // Prime Directive 1 — the report.rs:300 hazard via the appendix surface). The
+    // truncation still reaches the verdict via `in_session` + the runtime truncation
+    // finding, which read the marker directly.
+    let mut ids: Vec<u64> = events
+        .iter()
+        .filter(|e| e.kind != EventKind::CaptureTruncated)
+        .map(|e| e.session_id)
+        .collect();
     ids.sort_unstable();
     ids.dedup();
 
@@ -357,6 +419,17 @@ fn session_reports(events: &[SessionEvent], include_logs: bool) -> Vec<SessionRe
             }
         })
         .collect()
+}
+
+/// Summarize a single session's events (SES-04 history). Public so the
+/// session-history IPC reuses the exact summary the report embeds — one definition,
+/// no drift.
+pub fn summarize_session(events: &[SessionEvent], session_id: u64) -> SessionSummary {
+    let session: Vec<&SessionEvent> = events
+        .iter()
+        .filter(|e| e.session_id == session_id)
+        .collect();
+    summarize(&session)
 }
 
 fn summarize(session: &[&SessionEvent]) -> SessionSummary {
@@ -835,6 +908,146 @@ mod tests {
         };
         let report = build_report(&inputs, PINNED);
         assert_eq!(report.verdict.tier, VerdictTier::Indeterminate);
+    }
+
+    // ── SES-04: honest subset export (the report.rs:300 hazard, now resolved) ──
+
+    /// A 2-attempt package: session 1 writes an out-of-vocab status (RT-STATUS-VOCAB,
+    /// error) then terminates; reset; session 2 is clean. The basis for proving a
+    /// subset scope evaluates exactly the chosen sessions — no more, no less.
+    fn two_attempt_inputs(sessions: SessionScope) -> ReportInputs {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            plain("LMSInitialize"),
+            set("cmi.core.lesson_status", "bogus", "405"),
+            plain("LMSFinish"),
+        ]);
+        store.record_reset();
+        store.start_session();
+        store.record_scorm(vec![plain("LMSInitialize"), plain("LMSFinish")]);
+        ReportInputs {
+            package: LoadResult {
+                name: "two.zip".to_string(),
+                sha256: "0".repeat(64),
+                format: Some(Format::Scorm {
+                    version: ScormVersion::V12,
+                }),
+                label: Some("SCORM 1.2".to_string()),
+                findings: Vec::new(),
+            },
+            manifest_findings: Vec::new(),
+            events: store.events().to_vec(),
+            version: "12",
+            mastery: None,
+            declares_sequencing: false,
+            request: ScopeRequest {
+                sessions,
+                include_event_logs: false,
+                include_cmi_dump: false,
+            },
+        }
+    }
+
+    fn session_ids(report: &Report) -> Vec<u64> {
+        report.sessions.iter().map(|s| s.session_id).collect()
+    }
+
+    #[test]
+    fn subset_export_evaluates_only_the_selected_sessions() {
+        // Ids{[1]}: session 1's status error is in scope → non-conformant, appendix
+        // lists exactly session 1.
+        let one = build_report(
+            &two_attempt_inputs(SessionScope::Ids { ids: vec![1] }),
+            PINNED,
+        );
+        assert!(one
+            .findings
+            .runtime
+            .iter()
+            .any(|f| f.rule_id == crate::runtime::RULE_STATUS_VOCAB));
+        assert_eq!(one.verdict.tier, VerdictTier::NonConformant);
+        assert_eq!(session_ids(&one), vec![1]);
+
+        // Ids{[2]}: the clean session, with NO leakage of session 1's error.
+        let two = build_report(
+            &two_attempt_inputs(SessionScope::Ids { ids: vec![2] }),
+            PINNED,
+        );
+        assert!(two.findings.runtime.is_empty());
+        assert_eq!(two.verdict.tier, VerdictTier::Conformant);
+        assert_eq!(session_ids(&two), vec![2]);
+    }
+
+    #[test]
+    fn all_scope_spans_attempts_current_does_not() {
+        // All: both sessions in scope; session 1's error makes the report non-conformant
+        // and coverage counts both sessions.
+        let all = build_report(&two_attempt_inputs(SessionScope::All), PINNED);
+        assert!(all
+            .findings
+            .runtime
+            .iter()
+            .any(|f| f.rule_id == crate::runtime::RULE_STATUS_VOCAB));
+        assert_eq!(all.verdict.tier, VerdictTier::NonConformant);
+        assert_eq!(all.coverage.session_count, 2);
+
+        // Current (the default): only the clean post-reset attempt — the live verdict.
+        let current = build_report(&two_attempt_inputs(SessionScope::Current), PINNED);
+        assert!(current.findings.runtime.is_empty());
+        assert_eq!(current.verdict.tier, VerdictTier::Conformant);
+        assert_eq!(session_ids(&current), vec![2]);
+    }
+
+    #[test]
+    fn subset_export_still_reflects_package_wide_truncation() {
+        // A storm truncates in session 1; a report scoped to ONLY session 2 (which
+        // captured nothing) must still be Indeterminate — truncation is package-wide,
+        // so no subset can read clean over data we dropped (Prime Directive 1).
+        let mut store = SessionStore::default();
+        store.start_session();
+        let big = "y".repeat(70_000);
+        let mut storm = vec![plain("LMSInitialize")];
+        storm.extend((0..600).map(|_| set("cmi.suspend_data", &big, "0")));
+        store.record_scorm(storm);
+        store.record_reset();
+        store.start_session();
+        store.record_scorm(vec![plain("LMSInitialize"), plain("LMSFinish")]); // captures nothing
+
+        let inputs = ReportInputs {
+            package: LoadResult {
+                name: "p.zip".to_string(),
+                sha256: "0".repeat(64),
+                format: Some(Format::Scorm {
+                    version: ScormVersion::V12,
+                }),
+                label: Some("SCORM 1.2".to_string()),
+                findings: Vec::new(),
+            },
+            manifest_findings: Vec::new(),
+            events: store.events().to_vec(),
+            version: "12",
+            mastery: None,
+            declares_sequencing: false,
+            request: ScopeRequest {
+                sessions: SessionScope::Ids { ids: vec![2] },
+                include_event_logs: false,
+                include_cmi_dump: false,
+            },
+        };
+        let report = build_report(&inputs, PINNED);
+        assert_eq!(report.verdict.tier, VerdictTier::Indeterminate);
+        // ...and the appendix must NOT list session 1 (the truncated, out-of-scope
+        // session). The carried package-wide truncation marker keeps its original
+        // session_id; surfacing it here would make report.sessions claim a session
+        // the Ids{[2]} scope excluded and runtime/coverage never evaluated — the same
+        // scope-claim lie this PR closes, via the appendix surface (caught in the
+        // adversarial review of this change).
+        assert!(
+            !session_ids(&report).contains(&1),
+            "appendix leaked the out-of-scope truncated session: {:?}",
+            session_ids(&report)
+        );
     }
 
     #[test]
