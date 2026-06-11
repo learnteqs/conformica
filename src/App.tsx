@@ -29,6 +29,12 @@ import {
   type SessionHistoryEntry,
 } from "./lib/history";
 import { verdictLabel } from "./lib/verdict";
+import {
+  pendingNavRequest,
+  sessionTerminated,
+  type FlowItem,
+  type NavValidity,
+} from "./lib/nav";
 import type { RecentPackage } from "./lib/recent";
 import type { AboutInfo } from "./lib/about";
 import AboutDialog from "./components/AboutDialog";
@@ -57,6 +63,9 @@ function App() {
   // stage is torn down (terminate/force-kill clear stageTarget but not this).
   const [stageEntry, setStageEntry] = useState<string>("ab-initio");
   const [stageToken, setStageToken] = useState<string>("");
+  // The flow-only adl.nav.request_valid for the current launch (FR-S20-06), seeded
+  // into the wrapper so the content's request_valid reads answer truthfully.
+  const [stageNav, setStageNav] = useState<NavValidity | null>(null);
   const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
   // The simulated learner (FR-LCH-05): `learner` is the editable identity; it is
   // frozen into `stageLearner` at launch so editing it can never mutate a running
@@ -114,6 +123,18 @@ function App() {
   // another launch's data; consumed (deleted) when the wrapper claims it.
   const resumeSeedsRef = useRef<Map<string, string>>(new Map());
   const launchTokenRef = useRef(0);
+  // Multi-SCO auto-advance (FR-S20-07): sessions already advanced-from (honor a
+  // terminate once); the item ids visited in the current auto-walk (so a course that
+  // navigates back to an already-visited SCO can't spin — bounds the walk to distinct
+  // items, Prime Directive 2); and an epoch bumped by any user action that should
+  // cancel a pending advance (force-kill / terminate / reset / view history / launch).
+  // The chain + epoch reset on a user-initiated launch / load.
+  const autoAdvancedFrom = useRef<Set<number>>(new Set());
+  const autoAdvanceChain = useRef<Set<string>>(new Set());
+  const autoAdvanceEpoch = useRef(0);
+  function cancelAutoAdvance() {
+    autoAdvanceEpoch.current += 1;
+  }
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -262,6 +283,11 @@ function App() {
     setViewingSession(null);
     setExportScope("current");
     setSelectedSessions(new Set());
+    // Reset the multi-SCO auto-advance state for the new package.
+    setStageNav(null);
+    autoAdvancedFrom.current = new Set();
+    autoAdvanceChain.current = new Set();
+    cancelAutoAdvance();
     // Reset the per-package log filters/search too — a stale session filter would
     // otherwise silently empty a new package's log, and its dropdown may not render
     // (it only shows for >1 session), leaving no visible way to clear it.
@@ -321,14 +347,33 @@ function App() {
   // the stage at the wrapper. suspend_data (which can be large) is handed over by
   // the resume handshake keyed by a per-launch token, not the URL — resumeSeedsRef
   // holds it for that reply.
-  async function launchUnit(target: LaunchTarget | null) {
+  async function launchUnit(target: LaunchTarget | null, opts?: { auto?: boolean }) {
     if (!target) {
       setStageTarget(null);
       return;
     }
-    const resume = await invoke<ResumeState | null>("get_resume_state").catch(() => null);
+    // A user-initiated launch starts a fresh auto-walk and cancels any pending
+    // advance; an auto one extends the walk's visited set (the cycle guard).
+    if (opts?.auto) {
+      autoAdvanceChain.current.add(target.identifier);
+    } else {
+      autoAdvanceChain.current = new Set([target.identifier]);
+      cancelAutoAdvance();
+    }
+    // An auto-advance launches a NEXT, never-resumed activity in the flow, so it must
+    // start ab-initio — never inherit the just-terminated SCO's suspend_data, which
+    // is per-SCO (a corrupt cross-SCO resume would be a content-facing lie, PD1). The
+    // explicit Relaunch button (a user launch of the same unit) still resumes.
+    const resume = opts?.auto
+      ? null
+      : await invoke<ResumeState | null>("get_resume_state").catch(() => null);
     const token = String((launchTokenRef.current += 1));
     if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
+    // The flow-only request_valid for this unit (FR-S20-06), seeded into the wrapper.
+    const nav = await invoke<NavValidity>("nav_validity", { currentId: target.identifier }).catch(
+      () => null,
+    );
+    setStageNav(nav);
     setStageEntry(resume ? "resume" : "ab-initio");
     setStageToken(token);
     setStageLearner(learner); // freeze the identity for this session (LCH-05)
@@ -354,13 +399,16 @@ function App() {
     // attempt) and a (reset) marker enters the log. The user clicks Relaunch to
     // start the ab-initio attempt — rather than auto-rerunning, which would let a
     // deterministic SCO immediately re-write the model and mask the reset.
+    cancelAutoAdvance(); // a reset supersedes any in-flight auto-advance
     await invoke("reset_session").catch(() => {});
     setStageTarget(null);
   }
   function terminate() {
+    cancelAutoAdvance();
     setStageTarget(null);
   }
   async function forceKill() {
+    cancelAutoAdvance();
     await invoke("force_kill").catch(() => {});
     setStageTarget(null);
   }
@@ -380,9 +428,43 @@ function App() {
       returnToLive();
       return;
     }
+    cancelAutoAdvance(); // browsing history drops any in-flight auto-advance
     setViewingSession(id);
     setLogSession(id); // read-only: the log shows only this past session's events
   }
+
+  // Multi-SCO flow auto-advance (FR-S20-07): when the live SCO cleanly terminates
+  // with a pending adl.nav.request (continue/previous/choice), launch the unit Rust
+  // resolves in tree order — so a course walks SCO-to-SCO end to end. Each step is a
+  // session in the SES-04 history. Guarded (Prime Directive 2): a terminate is
+  // honored once; a step to an already-visited SCO is refused (so a cycle can't spin
+  // and a long linear course is never falsely capped); and an epoch check drops the
+  // launch if the user force-killed / terminated / switched to history / launched
+  // during the resolve round-trip.
+  useEffect(() => {
+    if (isViewingHistory || !stageTarget || !lastLaunch || events.length === 0) return;
+    const live = events[events.length - 1].session_id;
+    if (autoAdvancedFrom.current.has(live)) return;
+    const sessionEvents = events.filter((e) => e.session_id === live);
+    if (!sessionTerminated(sessionEvents)) return;
+    const request = pendingNavRequest(sessionEvents);
+    if (!request) return;
+    autoAdvancedFrom.current.add(live); // honor this terminate exactly once
+    const currentId = lastLaunch.identifier;
+    const epoch = autoAdvanceEpoch.current;
+    void invoke<FlowItem | null>("resolve_nav", { currentId, request })
+      .then((next) => {
+        if (autoAdvanceEpoch.current !== epoch) return; // superseded by a user action
+        // resolve_nav already returns null for out-of-range / ambiguous / non-advancing
+        // requests; also skip a self relaunch and a step back to a visited SCO (cycle).
+        if (!next || next.identifier === currentId) return;
+        if (autoAdvanceChain.current.has(next.identifier)) return;
+        void launchUnit(next.target, { auto: true });
+      })
+      .catch(() => {});
+    // launchUnit is a stable declaration; the effect re-runs on new events.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events, stageTarget, lastLaunch, isViewingHistory]);
 
   // Switch the export scope; default a fresh "selected" to every session so an
   // empty checkbox set never silently exports a static-only report.
@@ -600,7 +682,15 @@ function App() {
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageTarget
-      ? hostUrl(contentOrigin, stageTarget, scormVersion, stageLearner, stageEntry, stageToken)
+      ? hostUrl(
+          contentOrigin,
+          stageTarget,
+          scormVersion,
+          stageLearner,
+          stageEntry,
+          stageToken,
+          stageNav ?? undefined,
+        )
       : null;
 
   return (

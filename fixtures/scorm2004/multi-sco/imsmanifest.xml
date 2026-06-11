@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="conformica-multi-sco-2004" version="1.0"
+          xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
+          xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3"
+          xmlns:adlseq="http://www.adlnet.org/xsd/adlseq_v1p3"
+          xmlns:adlnav="http://www.adlnet.org/xsd/adlnav_v1p3"
+          xmlns:imsss="http://www.imsglobal.org/xsd/imsss"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>2004 4th Edition</schemaversion>
+  </metadata>
+  <!-- A 3-SCO linear course (FR-S20-07): the SCOs request `continue` on terminate;
+       Conformica honours each by launching the next in tree order, so the course is
+       walkable end-to-end into three sessions under one package run. The org-level
+       flow control mode is declared but not executed (FR-S20-08) — navigation is
+       flow-only. -->
+  <organizations default="org-1">
+    <organization identifier="org-1">
+      <title>Conformica 3-SCO Linear Course</title>
+      <imsss:sequencing>
+        <imsss:controlMode flow="true" choice="true"/>
+      </imsss:sequencing>
+      <item identifier="sco-1" identifierref="res-1">
+        <title>Lesson 1</title>
+      </item>
+      <item identifier="sco-2" identifierref="res-2">
+        <title>Lesson 2</title>
+      </item>
+      <item identifier="sco-3" identifierref="res-3">
+        <title>Lesson 3</title>
+      </item>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res-1" type="webcontent" adlcp:scormType="sco" href="sco1.html">
+      <file href="sco1.html"/>
+    </resource>
+    <resource identifier="res-2" type="webcontent" adlcp:scormType="sco" href="sco2.html">
+      <file href="sco2.html"/>
+    </resource>
+    <resource identifier="res-3" type="webcontent" adlcp:scormType="sco" href="sco3.html">
+      <file href="sco3.html"/>
+    </resource>
+  </resources>
+</manifest>

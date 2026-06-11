@@ -12,6 +12,8 @@ export function contentUrl(origin: string, launchPath: string): string {
 
 /** A launchable unit plus the manifest-derived CMI-init values (from Rust). */
 export interface LaunchTarget {
+  /** The item identifier — the flow-navigation key (FR-S20-06/07). */
+  identifier: string;
   url: string;
   mastery_score?: string;
   data_from_lms?: string;
@@ -48,6 +50,7 @@ export function hostUrl(
   learner: Learner,
   entry: string,
   token: string,
+  nav?: { continue: boolean; previous: boolean; choice: string[] },
 ): string {
   const params = new URLSearchParams({
     sco: `/${target.url.replace(/^\/+/, "")}`,
@@ -59,5 +62,13 @@ export function hostUrl(
   });
   if (target.data_from_lms != null) params.set("launchData", target.data_from_lms);
   if (target.mastery_score != null) params.set("masteryScore", target.mastery_score);
+  // FR-S20-06: the truthful flow-only adl.nav.request_valid the wrapper seeds before
+  // the SCO loads, so the content's request_valid reads don't lie. SCORM 2004 only —
+  // 1.2 has no adl.nav. `navChoice` is a JSON array of the valid (determinate) ids.
+  if (nav && version === "2004") {
+    params.set("navContinue", nav.continue ? "true" : "false");
+    params.set("navPrevious", nav.previous ? "true" : "false");
+    if (nav.choice.length > 0) params.set("navChoice", JSON.stringify(nav.choice));
+  }
   return `${origin}/__conformica__/host.html?${params.toString()}`;
 }
