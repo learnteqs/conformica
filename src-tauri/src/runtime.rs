@@ -21,6 +21,9 @@ pub const RULE_CALL_AFTER_TERMINATE: &str = "RT-CALL-AFTER-TERMINATE";
 pub const RULE_ALREADY_INITIALIZED: &str = "RT-ALREADY-INITIALIZED";
 /// A session was initialized but ended without `Terminate`/`LMSFinish`.
 pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
+/// Conformica truncated capture (a call storm or oversized values hit the
+/// per-session budget); the verdict reflects only the captured prefix (APP-04).
+pub const RULE_CAPTURE_TRUNCATED: &str = "RT-CAPTURE-TRUNCATED";
 /// Content attempted to set a status element to an out-of-vocabulary value (the
 /// LMS rejected it). Flagged from the rejected attempt (S12-04/S20-04).
 pub const RULE_STATUS_VOCAB: &str = "RT-STATUS-VOCAB";
@@ -107,6 +110,22 @@ pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
             is_last,
             force_killed.contains(session_id),
             &mut findings,
+        );
+    }
+    // If capture was truncated this attempt (a call storm / oversized values),
+    // the verdict is over a partial log — say so rather than report a clean pass
+    // over data we dropped (Prime Directive 1). A Warning keeps it off
+    // "Conformant" without asserting a specific content violation.
+    if events.iter().any(|e| e.kind == EventKind::CaptureTruncated) {
+        findings.push(
+            Finding::new(
+                RULE_CAPTURE_TRUNCATED,
+                Severity::Warning,
+                "capture was truncated (a call storm or oversized values exceeded Conformica's \
+                 per-session limit); the verdict reflects only the captured prefix and may be incomplete"
+                    .to_string(),
+            )
+            .with_citation(RTE),
         );
     }
     findings
@@ -913,6 +932,22 @@ mod tests {
             error_code: Some("0".to_string()),
             timestamp_ms: 0,
         }
+    }
+
+    // APP-04: when a storm truncates capture, the verdict must say so (a Warning)
+    // rather than report a clean pass over the data we dropped (Prime Directive 1).
+    #[test]
+    fn truncated_capture_is_flagged_as_a_warning() {
+        let val = "z".repeat(128 * 1024);
+        let storm: Vec<_> = (0..200)
+            .map(|_| set("cmi.suspend_data", &val, "0"))
+            .collect();
+        let findings = run(storm, "12");
+        let tr = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_CAPTURE_TRUNCATED)
+            .expect("a truncated session is flagged");
+        assert_eq!(tr.severity, Severity::Warning);
     }
 
     fn run(calls: Vec<crate::session::ScormCall>, version: &str) -> Vec<Finding> {

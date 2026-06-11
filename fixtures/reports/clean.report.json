@@ -4,7 +4,7 @@
   "tool": {
     "name": "conformica",
     "version": "0.1.0",
-    "ruleset_version": "1"
+    "ruleset_version": "2"
   },
   "generated_at": "1970-01-01T00:00:00Z",
   "mode": "session",
@@ -252,6 +252,14 @@
         "citation": "[SCORM12]/[SCORM2004] RTE",
         "area": "runtime",
         "attribution": "content"
+      },
+      {
+        "id": "RT-CAPTURE-TRUNCATED",
+        "title": "Capture truncated — verdict over a partial session",
+        "severity": "warning",
+        "citation": "[SCORM12]/[SCORM2004] RTE",
+        "area": "runtime",
+        "attribution": "environment"
       },
       {
         "id": "RT-STATUS-VOCAB",

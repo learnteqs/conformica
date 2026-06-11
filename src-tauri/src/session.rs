@@ -28,6 +28,11 @@ pub enum EventKind {
     Reset,
     /// The user force-killed the session (LCH-04) — abnormal termination.
     ForceKill,
+    /// Conformica truncated capture for this package: a call storm or oversized
+    /// values exceeded the per-session capture budget, so the log (and the
+    /// verdict derived from it) reflect only the captured prefix. Recorded so
+    /// the truncation is never silent (Prime Directives 1 & 2).
+    CaptureTruncated,
 }
 
 /// A captured SCORM API call as the content frame observed it, before the store
@@ -63,6 +68,35 @@ pub struct SessionEvent {
     pub error_code: Option<String>,
 }
 
+/// Per-captured-value byte cap. A single SCORM value (e.g. `suspend_data`) far
+/// above this is truncated for storage — kept well above the 64000-char 2004 SPM,
+/// so length-based conformance checks still see an over-limit value. Bounds the
+/// memory one oversized write can pin (Prime Directive 2).
+const MAX_EVENT_VALUE_BYTES: usize = 128 * 1024;
+
+/// Total captured-bytes budget for one package's session log. A call storm
+/// (millions of calls) or many oversized values would otherwise grow the
+/// append-only log without bound; once the budget is reached capture stops and a
+/// [`EventKind::CaptureTruncated`] marker is recorded (Prime Directives 1 & 2).
+const MAX_CAPTURE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Truncate a captured value to [`MAX_EVENT_VALUE_BYTES`] on a UTF-8 boundary,
+/// appending a visible note (never a silent cap). Short values pass through
+/// unchanged.
+fn cap_value(mut s: String) -> String {
+    if s.len() <= MAX_EVENT_VALUE_BYTES {
+        return s;
+    }
+    let original = s.len();
+    let mut end = MAX_EVENT_VALUE_BYTES;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+    s.push_str(&format!("…[truncated by Conformica: {original} bytes]"));
+    s
+}
+
 /// The append-only event log plus the current session counter. A new launch
 /// starts a new session; events accumulate across sessions in one ordered log.
 #[derive(Default)]
@@ -70,6 +104,11 @@ pub struct SessionStore {
     events: Vec<SessionEvent>,
     current_session: u64,
     next_seq: u64,
+    /// Running total of captured value bytes, against [`MAX_CAPTURE_BYTES`].
+    captured_bytes: u64,
+    /// Set once the budget is hit; further captured calls are dropped (the
+    /// `CaptureTruncated` marker is already in the log).
+    capture_truncated: bool,
 }
 
 impl SessionStore {
@@ -87,6 +126,27 @@ impl SessionStore {
     pub fn record_scorm(&mut self, calls: Vec<ScormCall>) -> Vec<SessionEvent> {
         let mut stored = Vec::with_capacity(calls.len());
         for call in calls {
+            // The budget was already hit this package; drop the storm's tail (the
+            // truncation marker is in the log and the verdict reflects it).
+            if self.capture_truncated {
+                break;
+            }
+            // Truncate any oversized value for storage (visible, not silent), then
+            // measure what will actually be kept.
+            let args: Vec<String> = call.args.into_iter().map(cap_value).collect();
+            let return_value = call.return_value.map(cap_value);
+            let size = (call.function.len()
+                + args.iter().map(String::len).sum::<usize>()
+                + return_value.as_deref().map_or(0, str::len)
+                + call.error_code.as_deref().map_or(0, str::len)) as u64;
+            // Stop before the append-only log can exceed the budget; record one
+            // marker so the log and the derived verdict are honest about the gap.
+            if self.captured_bytes.saturating_add(size) > MAX_CAPTURE_BYTES {
+                self.capture_truncated = true;
+                stored.push(self.marker(EventKind::CaptureTruncated, "(capture truncated)"));
+                break;
+            }
+            self.captured_bytes += size;
             let event = SessionEvent {
                 seq: self.next_seq,
                 session_id: self.current_session,
@@ -94,8 +154,8 @@ impl SessionStore {
                 kind: EventKind::ScormCall,
                 timestamp_ms: call.timestamp_ms,
                 function: call.function,
-                args: call.args,
-                return_value: call.return_value,
+                args,
+                return_value,
                 error_code: call.error_code,
             };
             self.next_seq += 1;
@@ -188,6 +248,57 @@ mod tests {
             error_code: None,
             timestamp_ms: ms,
         }
+    }
+
+    fn big_set(value: &str) -> ScormCall {
+        ScormCall {
+            function: "LMSSetValue".to_string(),
+            args: vec!["cmi.suspend_data".to_string(), value.to_string()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
+    // APP-04: a single oversized value is truncated for storage, never held whole.
+    #[test]
+    fn oversized_value_is_truncated_not_stored_whole() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        let huge = "x".repeat(300 * 1024); // 300 KiB, over MAX_EVENT_VALUE_BYTES
+        store.record_scorm(vec![big_set(&huge)]);
+        let stored = &store.events()[0].args[1];
+        assert!(stored.len() < huge.len());
+        assert!(stored.len() <= MAX_EVENT_VALUE_BYTES + 64); // cap + the short note
+        assert!(stored.contains("truncated by Conformica"));
+        // Length-based rules (e.g. the suspend_data SPM) still see an over-limit
+        // value — truncation doesn't mask the violation (Prime Directive 1).
+        assert!(stored.chars().count() > 64_000);
+    }
+
+    // APP-04: a call storm is capped at the byte budget with a visible marker,
+    // and the store never grows without bound (Prime Directive 2).
+    #[test]
+    fn a_call_storm_is_capped_with_a_truncation_marker() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        let val = "y".repeat(MAX_EVENT_VALUE_BYTES); // 128 KiB each
+        let storm: Vec<ScormCall> = (0..200).map(|_| big_set(&val)).collect();
+        store.record_scorm(storm);
+        let captured: u64 = store
+            .events()
+            .iter()
+            .map(|e| e.args.iter().map(String::len).sum::<usize>() as u64)
+            .sum();
+        // Bounded to roughly the budget (plus at most one final over-budget event).
+        assert!(captured <= MAX_CAPTURE_BYTES + MAX_EVENT_VALUE_BYTES as u64);
+        assert!(store
+            .events()
+            .iter()
+            .any(|e| e.kind == EventKind::CaptureTruncated));
+        // Once truncated, a later batch records nothing more — the storm tail is
+        // dropped rather than re-growing the log.
+        assert!(store.record_scorm(vec![big_set(&val)]).is_empty());
     }
 
     #[test]

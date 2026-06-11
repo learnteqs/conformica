@@ -17,7 +17,7 @@ use crate::{ingest, manifest, runtime};
 /// `tool.ruleset_version`. Bumps whenever a rule is added or its meaning changes —
 /// independently of the report's `schema_version` (document shape) and the binary
 /// version, so the corpus can grow without reshaping the report.
-pub const RULESET_VERSION: &str = "1";
+pub const RULESET_VERSION: &str = "2";
 
 /// The area a rule belongs to — which checker produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -295,6 +295,14 @@ pub const RULES: &[RuleMeta] = &[
         Attribution::Content,
     ),
     m(
+        runtime::RULE_CAPTURE_TRUNCATED,
+        "Capture truncated — verdict over a partial session",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Environment,
+    ),
+    m(
         runtime::RULE_STATUS_VOCAB,
         "Content set a status to an invalid vocabulary value",
         Severity::Error,
@@ -491,7 +499,7 @@ mod tests {
         assert!(meta(runtime::RULE_STATUS_VOCAB).is_some());
         assert!(meta(runtime::RULE_INTERACTION_RESPONSE).is_some());
         assert!(meta(runtime::RULE_MASTERY_SCORE).is_some());
-        assert_eq!(RULES.len(), 37);
+        assert_eq!(RULES.len(), 38);
     }
 
     #[test]
