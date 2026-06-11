@@ -89,6 +89,11 @@ enum State {
 /// Conformance findings for invalid-state calls across the session stream — one
 /// state machine per session, emitted in stable order (FR-VAL-07).
 pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
+    // Capture truncation is a PACKAGE-wide capture failure (the budget is shared
+    // across attempts), so detect it on the FULL log before attempt-scoping — once
+    // capture is truncated, no later attempt's verdict can be certified either,
+    // even though its own slice may look clean (Prime Directive 1).
+    let capture_truncated = events.iter().any(|e| e.kind == EventKind::CaptureTruncated);
     // Scope to the current attempt: a reset starts fresh, so the active findings
     // reflect this attempt only — the prior attempt stays in the log for audit
     // and its un-terminated session isn't a content fault the user preempted.
@@ -112,17 +117,18 @@ pub fn check_session(events: &[SessionEvent]) -> Vec<Finding> {
             &mut findings,
         );
     }
-    // If capture was truncated this attempt (a call storm / oversized values),
-    // the verdict is over a partial log — say so rather than report a clean pass
-    // over data we dropped (Prime Directive 1). A Warning keeps it off
-    // "Conformant" without asserting a specific content violation.
-    if events.iter().any(|e| e.kind == EventKind::CaptureTruncated) {
+    // If capture was truncated anywhere in this package, the verdict is over a
+    // partial log — emit the finding that drives the Indeterminate tier (rules::
+    // verdict_tier), so the report says "couldn't fully verify" rather than a clean
+    // pass over data we dropped (Prime Directive 1).
+    if capture_truncated {
         findings.push(
             Finding::new(
                 RULE_CAPTURE_TRUNCATED,
                 Severity::Warning,
                 "capture was truncated (a call storm or oversized values exceeded Conformica's \
-                 per-session limit); the verdict reflects only the captured prefix and may be incomplete"
+                 capture budget); the session could not be fully observed, so it cannot be \
+                 certified conformant or non-conformant"
                     .to_string(),
             )
             .with_citation(RTE),
@@ -934,20 +940,27 @@ mod tests {
         }
     }
 
-    // APP-04: when a storm truncates capture, the verdict must say so (a Warning)
-    // rather than report a clean pass over the data we dropped (Prime Directive 1).
+    // APP-04 / Prime Directive 1: a truncated session is Indeterminate, and — the
+    // bug the adversarial review caught — a real violation in the dropped tail must
+    // NOT let it read better than the same session un-truncated.
     #[test]
-    fn truncated_capture_is_flagged_as_a_warning() {
-        let val = "z".repeat(128 * 1024);
-        let storm: Vec<_> = (0..200)
+    fn truncated_capture_is_indeterminate_and_does_not_launder_a_tail_violation() {
+        // A benign accepted storm exhausts the budget while initialized, then a real
+        // violation (an out-of-vocab status write the LMS rejects) lands in the
+        // dropped tail.
+        let val = "z".repeat(70_000);
+        let mut storm: Vec<_> = (0..600)
             .map(|_| set("cmi.suspend_data", &val, "0"))
             .collect();
+        storm.push(set("cmi.core.lesson_status", "bogus", "405")); // would be RT-STATUS-VOCAB
         let findings = run(storm, "12");
-        let tr = findings
-            .iter()
-            .find(|f| f.rule_id == RULE_CAPTURE_TRUNCATED)
-            .expect("a truncated session is flagged");
-        assert_eq!(tr.severity, Severity::Warning);
+        assert!(findings.iter().any(|f| f.rule_id == RULE_CAPTURE_TRUNCATED));
+        // The verdict is Indeterminate — not Conformant/-with-warnings — and the
+        // un-observable tail can't make it pass.
+        assert_eq!(
+            crate::rules::verdict_tier(&findings),
+            crate::rules::VerdictTier::Indeterminate
+        );
     }
 
     fn run(calls: Vec<crate::session::ScormCall>, version: &str) -> Vec<Finding> {

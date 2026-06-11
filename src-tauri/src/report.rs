@@ -608,6 +608,7 @@ fn join_or(items: &[String], empty: &str) -> String {
 fn tier_display(tier: &VerdictTier) -> (&'static str, &'static str) {
     match tier {
         VerdictTier::NonConformant => ("Non-conformant", "error"),
+        VerdictTier::Indeterminate => ("Indeterminate — capture truncated", "indeterminate"),
         VerdictTier::ConformantWithWarnings => ("Conformant with warnings", "warning"),
         VerdictTier::Conformant => ("Conformant", "ok"),
     }
@@ -649,6 +650,7 @@ h3{font-size:.95rem;margin:.75rem 0 .25rem}small{color:#77777f;font-weight:400}\
 .verdict{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:.75rem 1rem;border-radius:6px;border-left:6px solid #999;margin:1rem 0}\
 .verdict__tier{font-size:1.15rem;font-weight:600}.verdict__counts{color:#55555f}\
 .verdict--error{background:#fdecec;border-left-color:#d23b3b}\
+.verdict--indeterminate{background:#eef0f4;border-left-color:#7a7f8a}\
 .verdict--warning{background:#fdf6e3;border-left-color:#d99a2b}\
 .verdict--ok{background:#e9f7ee;border-left-color:#2f9e54}\
 table{width:100%;border-collapse:collapse;font-size:.86rem}\
@@ -818,8 +820,9 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&json).unwrap();
 
             // The published recompute algorithm: union the finding groups named by
-            // verdict.scope, then any error → non-conformant; else any warning →
-            // conformant-with-warnings; else conformant.
+            // verdict.scope, then any error → non-conformant; else RT-CAPTURE-TRUNCATED
+            // → indeterminate; else any warning → conformant-with-warnings; else
+            // conformant.
             let scope = v["verdict"]["scope"].as_str().unwrap();
             let take = |p: &serde_json::Value| -> Vec<Finding> {
                 serde_json::from_value(p.clone()).unwrap()
@@ -833,8 +836,13 @@ mod tests {
             // (not the production `verdict_tier`), so the published recompute
             // instructions a third party follows are themselves under test.
             let has = |sev: Severity| union.iter().any(|f| f.severity == sev);
+            let truncated = union
+                .iter()
+                .any(|f| f.rule_id == crate::runtime::RULE_CAPTURE_TRUNCATED);
             let recomputed = if has(Severity::Error) {
                 "non-conformant"
+            } else if truncated {
+                "indeterminate"
             } else if has(Severity::Warning) {
                 "conformant-with-warnings"
             } else {

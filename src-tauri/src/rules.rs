@@ -404,6 +404,10 @@ pub fn attributed(mut findings: Vec<Finding>) -> Vec<Finding> {
 #[serde(rename_all = "kebab-case")]
 pub enum VerdictTier {
     NonConformant,
+    /// Capture was truncated (a call storm or oversized values), so the session
+    /// couldn't be fully observed — it can be certified neither conformant nor
+    /// non-conformant (FR-CNF-02 / Prime Directive 1).
+    Indeterminate,
     ConformantWithWarnings,
     Conformant,
 }
@@ -418,11 +422,19 @@ pub struct Verdict {
 }
 
 /// Pure verdict tier over a finding set (FR-CNF-02): any error → non-conformant;
-/// else any warning → conformant-with-warnings; else conformant. `info` findings
-/// don't move the tier.
+/// else a capture-truncated finding → indeterminate (the session couldn't be fully
+/// observed, so it can't be certified either way — Prime Directive 1); else any
+/// warning → conformant-with-warnings; else conformant. `info` findings don't move
+/// the tier. An observed error still dominates a truncation — a violation we *did*
+/// see is real — so truncation only matters when there's no error.
 pub fn verdict_tier(findings: &[Finding]) -> VerdictTier {
     if findings.iter().any(|f| f.severity == Severity::Error) {
         VerdictTier::NonConformant
+    } else if findings
+        .iter()
+        .any(|f| f.rule_id == runtime::RULE_CAPTURE_TRUNCATED)
+    {
+        VerdictTier::Indeterminate
     } else if findings.iter().any(|f| f.severity == Severity::Warning) {
         VerdictTier::ConformantWithWarnings
     } else {
@@ -465,6 +477,18 @@ mod tests {
                 finding("r", Severity::Error),
                 finding("r", Severity::Info),
             ]),
+            NonConformant
+        );
+        // A capture-truncated finding → Indeterminate (can't certify either way),
+        // dominating warnings/info but never an observed error.
+        let trunc = finding(runtime::RULE_CAPTURE_TRUNCATED, Severity::Warning);
+        assert_eq!(verdict_tier(std::slice::from_ref(&trunc)), Indeterminate);
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Warning), trunc.clone()]),
+            Indeterminate
+        );
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Error), trunc]),
             NonConformant
         );
     }
