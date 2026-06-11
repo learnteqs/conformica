@@ -729,18 +729,23 @@ pub fn run() {
             });
             Ok(())
         })
-        // Native menus (FR-APP-01): File (open/export/quit), Tools (opt-in .zip
-        // file-association), Help (about). The items emit a single "menu" event the
-        // inspector listens for and dispatches to the same actions as the UI
-        // buttons; `quit` is the predefined item and exits natively.
+        // Native menus (FR-APP-01): File (open/export[/quit]), Edit (text shortcuts),
+        // Tools (opt-in .zip file-association), Help (about). Items emit a single
+        // "menu" event the inspector dispatches to the same actions as the UI
+        // buttons. On macOS a proper application menu (with our About, Services,
+        // Hide, and Quit) leads the bar — without it the first submenu would occupy
+        // the app-menu slot and the menu would look non-native (the #23 gap).
         .menu(|app| {
-            use tauri::menu::{MenuBuilder, SubmenuBuilder};
+            use tauri::menu::{IsMenuItem, MenuBuilder, SubmenuBuilder};
+
+            // File — on macOS Quit lives in the application menu, not here.
             let file = SubmenuBuilder::new(app, "File")
                 .text("menu-open", "Open package...")
-                .text("menu-export", "Export report...")
-                .separator()
-                .quit()
-                .build()?;
+                .text("menu-export", "Export report...");
+            #[cfg(not(target_os = "macos"))]
+            let file = file.separator().quit();
+            let file = file.build()?;
+
             // Predefined edit items so text inputs (e.g. the learner editor) get the
             // standard shortcuts — overriding the menu drops the default Edit menu.
             let edit = SubmenuBuilder::new(app, "Edit")
@@ -755,12 +760,32 @@ pub fn run() {
             let tools = SubmenuBuilder::new(app, "Tools")
                 .text("menu-register-zip", "Register \"Open With\" for .zip...")
                 .build()?;
+
+            // macOS application menu (bold, app-named, first): our About (the custom
+            // license dialog), the standard Services/Hide/Show-All, and Quit.
+            #[cfg(target_os = "macos")]
+            let app_menu = SubmenuBuilder::new(app, "Conformica")
+                .text("menu-about", "About Conformica")
+                .separator()
+                .services()
+                .separator()
+                .hide()
+                .show_all()
+                .separator()
+                .quit()
+                .build()?;
+
+            // Help carries About only off macOS (it's in the app menu there).
+            #[cfg(not(target_os = "macos"))]
             let help = SubmenuBuilder::new(app, "Help")
                 .text("menu-about", "About Conformica")
                 .build()?;
-            MenuBuilder::new(app)
-                .items(&[&file, &edit, &tools, &help])
-                .build()
+
+            #[cfg(target_os = "macos")]
+            let items: Vec<&dyn IsMenuItem<_>> = vec![&app_menu, &file, &edit, &tools];
+            #[cfg(not(target_os = "macos"))]
+            let items: Vec<&dyn IsMenuItem<_>> = vec![&file, &edit, &tools, &help];
+            MenuBuilder::new(app).items(&items).build()
         })
         .on_menu_event(|app, event| {
             let action = match event.id().as_ref() {
