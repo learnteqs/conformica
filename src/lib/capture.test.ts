@@ -34,6 +34,30 @@ describe("capture12 (against real scorm-again)", () => {
     expect(calls.map((c) => c.timestamp_ms)).toEqual([1, 2, 3, 4]);
   });
 
+  it("truncates an oversized captured value at the source (APP-04 storm bound)", () => {
+    const { api, calls } = harness();
+    api.LMSInitialize("");
+    const huge = "x".repeat(300 * 1024); // 300 KiB, over MAX_CAPTURED_VALUE_CHARS
+    api.LMSSetValue("cmi.suspend_data", huge);
+    const captured = calls.find((c) => c.function === "LMSSetValue")!.args[1];
+    expect(captured.length).toBeLessThan(huge.length);
+    expect(captured).toContain("truncated by Conformica");
+    // Still over the 2004 SPM, so the length rule isn't masked (Prime Directive 1).
+    expect(captured.length).toBeGreaterThan(64_000);
+  });
+
+  it("does not note-truncate a multibyte value whose code points fit the cap", () => {
+    const { api, calls } = harness();
+    api.LMSInitialize("");
+    // 50000 astral chars = 100000 UTF-16 units (> the 70000-unit fast path) but
+    // only 50000 code POINTS (< the cap) — nothing is dropped, so no note.
+    const v = "😀".repeat(50_000);
+    api.LMSSetValue("cmi.suspend_data", v);
+    const captured = calls.find((c) => c.function === "LMSSetValue")!.args[1];
+    expect(captured).toBe(v);
+    expect(captured).not.toContain("truncated");
+  });
+
   it("captures an invalid-state call (LMSGetValue before LMSInitialize)", () => {
     const { api, calls } = harness();
     const value = api.LMSGetValue("cmi.core.lesson_status");

@@ -49,8 +49,42 @@
         "Commit", "GetLastError", "GetErrorString", "GetDiagnostic",
       ];
 
+      // APP-04: bound capture at the source so a synchronous call storm or an
+      // oversized value can't grow the queue (and the single IPC batch it flushes)
+      // without bound and OOM the webview or the Rust deserialize (Prime Directive
+      // 2). The bound is a cumulative BYTE budget (a call COUNT cap would not bound
+      // bytes: 500000 × a 128 KiB value ≈ 64 GiB). The Rust store applies the
+      // authoritative budget and records the honest CaptureTruncated marker that
+      // drives the Indeterminate verdict; these are the transient backstop. The
+      // per-value / per-arg caps mirror src/lib/capture.ts; the byte budget has no
+      // testable mirror (the queue lives here) and is exercised by the 3-OS smoke
+      // like the rest of this runtime document. The constants are pinned by
+      // scripts/check-config.mjs so they can't silently drift.
+      const MAX_CAPTURED_BYTES = 32 * 1024 * 1024; // mirror the Rust budget
+      const MAX_CAPTURED_VALUE_CHARS = 70000; // mirror the Rust per-value cap
+      const MAX_CALL_ARGS = 16;
+      function cap(v) {
+        if (v.length <= MAX_CAPTURED_VALUE_CHARS) return v; // units ≤ cap ⇒ points ≤ cap
+        // Truncate by code POINTS (matching the Rust char cap) without
+        // materializing a huge array: 2×cap code units hold at least cap points.
+        var points = Array.from(v.slice(0, MAX_CAPTURED_VALUE_CHARS * 2));
+        // Units exceeded the cap but the point count didn't — nothing dropped.
+        if (points.length <= MAX_CAPTURED_VALUE_CHARS) return v;
+        return points.slice(0, MAX_CAPTURED_VALUE_CHARS).join("") +
+          "…[truncated by Conformica: " + v.length + " code units]";
+      }
       let queue = [];
+      let capturedBytes = 0;
+      let captureTruncated = false;
       function emit(call) {
+        if (captureTruncated) return; // budget hit; storm tail dropped at source
+        var size = 64 + call.function.length + (call.return_value ? call.return_value.length : 0);
+        for (var k = 0; k < call.args.length; k++) size += call.args[k].length;
+        if (capturedBytes + size > MAX_CAPTURED_BYTES) {
+          captureTruncated = true;
+          return;
+        }
+        capturedBytes += size;
         queue.push(call);
         if (queue.length === 1) queueMicrotask(flush);
       }
@@ -68,8 +102,8 @@
             const returnValue = original(...args);
             emit({
               function: name,
-              args: args.map((a) => String(a)),
-              return_value: returnValue == null ? null : String(returnValue),
+              args: args.slice(0, MAX_CALL_ARGS).map((a) => cap(String(a))),
+              return_value: returnValue == null ? null : cap(String(returnValue)),
               error_code: String(originalGetLastError()),
               timestamp_ms: Date.now(),
             });

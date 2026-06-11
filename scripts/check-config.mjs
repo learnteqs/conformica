@@ -113,6 +113,18 @@ if (!libRs.includes("nav::guard()")) {
   fail("src-tauri/src/lib.rs: the nav::guard() plugin is not registered — the FR-LCH-02b navigation guard would be inert");
 }
 
+// ---- the host.html capture caps stay in place (APP-04) -----------------------
+// The runtime wrapper's source-side caps (a byte budget + per-value/arg caps)
+// bound a call storm before it reaches the Rust deserialize. They have no unit
+// test (the queue lives in runtime HTML), so pin their presence here — a reviewer
+// sees the chosen numbers and they can't silently drift from the Rust budget.
+const hostHtml = readFileSync("src-tauri/runtime/host.html", "utf8");
+for (const token of ["MAX_CAPTURED_BYTES", "MAX_CAPTURED_VALUE_CHARS", "MAX_CALL_ARGS", "captureTruncated"]) {
+  if (!hostHtml.includes(token)) {
+    fail(`src-tauri/runtime/host.html: the source-side capture cap "${token}" is missing — a call storm could reach the Rust deserialize unbounded (APP-04)`);
+  }
+}
+
 if (failures.length) {
   console.error("Isolation config guard FAILED (FR-LCH-02):\n  - " + failures.join("\n  - "));
   process.exit(1);

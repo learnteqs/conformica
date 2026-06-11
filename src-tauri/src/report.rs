@@ -234,7 +234,13 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
         coverage::note_sequencing(&mut coverage); // FR-S20-08
     }
 
-    let in_session = scoped.iter().any(|e| e.kind == EventKind::ScormCall);
+    // A truncation marker counts as "a session was attempted" — otherwise a
+    // package whose in-scope attempt captured nothing (because the budget was
+    // exhausted earlier) would be StaticOnly, and the runtime truncation finding
+    // would never reach the verdict (it would read clean — Prime Directive 1).
+    let in_session = scoped
+        .iter()
+        .any(|e| e.kind == EventKind::ScormCall || e.kind == EventKind::CaptureTruncated);
     let (mode, verdict_scope) = if in_session {
         (ReportMode::Session, VerdictScope::PackageSession)
     } else {
@@ -304,7 +310,7 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
 /// slice or scope `session_reports` to the same attempt, so the report can never
 /// claim more than it evaluated (Prime Directive 1).
 fn scoped_events(events: &[SessionEvent], scope: &SessionScope) -> Vec<SessionEvent> {
-    match scope {
+    let mut scoped = match scope {
         SessionScope::Current => current_attempt(events).to_vec(),
         SessionScope::All => events.to_vec(),
         SessionScope::Ids { ids } => events
@@ -312,7 +318,20 @@ fn scoped_events(events: &[SessionEvent], scope: &SessionScope) -> Vec<SessionEv
             .filter(|e| ids.contains(&e.session_id))
             .cloned()
             .collect(),
+    };
+    // Capture truncation is a PACKAGE-wide failure (the budget is shared), so a
+    // scoped report must still reflect it even when the marker falls outside the
+    // chosen scope — otherwise a scope excluding it could read clean over data we
+    // dropped (Prime Directive 1). Carry any truncation marker into every scope.
+    if !scoped.iter().any(|e| e.kind == EventKind::CaptureTruncated) {
+        if let Some(marker) = events
+            .iter()
+            .find(|e| e.kind == EventKind::CaptureTruncated)
+        {
+            scoped.push(marker.clone());
+        }
     }
+    scoped
 }
 
 /// Per-session metadata for the in-scope sessions, ordered by `session_id`, with
@@ -608,6 +627,7 @@ fn join_or(items: &[String], empty: &str) -> String {
 fn tier_display(tier: &VerdictTier) -> (&'static str, &'static str) {
     match tier {
         VerdictTier::NonConformant => ("Non-conformant", "error"),
+        VerdictTier::Indeterminate => ("Indeterminate — capture truncated", "indeterminate"),
         VerdictTier::ConformantWithWarnings => ("Conformant with warnings", "warning"),
         VerdictTier::Conformant => ("Conformant", "ok"),
     }
@@ -649,6 +669,7 @@ h3{font-size:.95rem;margin:.75rem 0 .25rem}small{color:#77777f;font-weight:400}\
 .verdict{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;padding:.75rem 1rem;border-radius:6px;border-left:6px solid #999;margin:1rem 0}\
 .verdict__tier{font-size:1.15rem;font-weight:600}.verdict__counts{color:#55555f}\
 .verdict--error{background:#fdecec;border-left-color:#d23b3b}\
+.verdict--indeterminate{background:#eef0f4;border-left-color:#7a7f8a}\
 .verdict--warning{background:#fdf6e3;border-left-color:#d99a2b}\
 .verdict--ok{background:#e9f7ee;border-left-color:#2f9e54}\
 table{width:100%;border-collapse:collapse;font-size:.86rem}\
@@ -778,6 +799,44 @@ mod tests {
     type Fixture = (&'static str, fn() -> ReportInputs);
     const FIXTURES: &[Fixture] = &[("clean", clean_inputs), ("rich", rich_inputs)];
 
+    // APP-04 round-3 regression / Prime Directive 1: a scoped report must NOT
+    // launder a package-wide truncation that falls outside the chosen scope. Here
+    // a storm truncates in session 1; the report is scoped to the post-reset
+    // current attempt (session 2, which captured nothing) — it must still be
+    // Indeterminate, not a clean pass over the session we dropped.
+    #[test]
+    fn scoped_report_does_not_launder_truncation() {
+        let mut store = SessionStore::default();
+        store.start_session();
+        let big = "y".repeat(70_000);
+        let mut storm = vec![plain("LMSInitialize")];
+        storm.extend((0..600).map(|_| set("cmi.suspend_data", &big, "0")));
+        store.record_scorm(storm); // budget exhausted; marker tagged session 1
+        store.record_reset();
+        store.start_session();
+        store.record_scorm(vec![plain("LMSInitialize"), plain("LMSFinish")]); // captures nothing
+
+        let inputs = ReportInputs {
+            package: LoadResult {
+                name: "p.zip".to_string(),
+                sha256: "0".repeat(64),
+                format: Some(Format::Scorm {
+                    version: ScormVersion::V12,
+                }),
+                label: Some("SCORM 1.2".to_string()),
+                findings: Vec::new(),
+            },
+            manifest_findings: Vec::new(),
+            events: store.events().to_vec(),
+            version: "12",
+            mastery: None,
+            declares_sequencing: false,
+            request: ScopeRequest::default(), // Current — excludes the session-1 marker
+        };
+        let report = build_report(&inputs, PINNED);
+        assert_eq!(report.verdict.tier, VerdictTier::Indeterminate);
+    }
+
     #[test]
     fn reports_match_their_golden() {
         for (name, build) in FIXTURES {
@@ -818,8 +877,9 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&json).unwrap();
 
             // The published recompute algorithm: union the finding groups named by
-            // verdict.scope, then any error → non-conformant; else any warning →
-            // conformant-with-warnings; else conformant.
+            // verdict.scope, then any error → non-conformant; else RT-CAPTURE-TRUNCATED
+            // → indeterminate; else any warning → conformant-with-warnings; else
+            // conformant.
             let scope = v["verdict"]["scope"].as_str().unwrap();
             let take = |p: &serde_json::Value| -> Vec<Finding> {
                 serde_json::from_value(p.clone()).unwrap()
@@ -833,8 +893,13 @@ mod tests {
             // (not the production `verdict_tier`), so the published recompute
             // instructions a third party follows are themselves under test.
             let has = |sev: Severity| union.iter().any(|f| f.severity == sev);
+            let truncated = union
+                .iter()
+                .any(|f| f.rule_id == crate::runtime::RULE_CAPTURE_TRUNCATED);
             let recomputed = if has(Severity::Error) {
                 "non-conformant"
+            } else if truncated {
+                "indeterminate"
             } else if has(Severity::Warning) {
                 "conformant-with-warnings"
             } else {

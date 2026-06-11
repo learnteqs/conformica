@@ -41,6 +41,13 @@ pub const RULE_FORMAT_MANIFEST_UNREADABLE: &str = "ING-FORMAT-MANIFEST-UNREADABL
 const MAX_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// Cap on entry count — defends against archives with millions of tiny entries.
 const MAX_ENTRIES: usize = 100_000;
+/// Cap on a single entry's name length and path depth. The byte/entry caps bound
+/// file CONTENT and entry COUNT but not the directory-creation work one name can
+/// force: an entry named `a/` repeated tens of thousands of times would issue that
+/// many `mkdir`s for a few bytes of content. Real package paths are short and
+/// shallow; these are generous (Prime Directive 2).
+const MAX_ENTRY_NAME_BYTES: usize = 4096;
+const MAX_PATH_SEGMENTS: usize = 64;
 /// How much of `imsmanifest.xml` format detection reads into memory.
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
@@ -189,6 +196,22 @@ fn extract_entries_bounded<R: Read + Seek>(
                 .with_location(Location::file(raw_name)));
             }
         };
+
+        // Reject a pathologically long or deep name before materializing its
+        // directory tree — bounds the per-entry mkdir work the byte/entry caps
+        // don't (one deep name = tens of thousands of mkdirs).
+        if relative.as_os_str().len() > MAX_ENTRY_NAME_BYTES
+            || relative.components().count() > MAX_PATH_SEGMENTS
+        {
+            return Err(Finding::new(
+                RULE_ARCHIVE_TOO_LARGE,
+                Severity::Error,
+                format!(
+                    "archive entry '{raw_name}' has a name longer than {MAX_ENTRY_NAME_BYTES} bytes or deeper than {MAX_PATH_SEGMENTS} path segments; extraction aborted"
+                ),
+            )
+            .with_location(Location::file(raw_name)));
+        }
 
         let target = dest.join(&relative);
         if is_dir {
@@ -717,6 +740,18 @@ mod tests {
 
     fn archive(bytes: Vec<u8>) -> ZipArchive<Cursor<Vec<u8>>> {
         ZipArchive::new(Cursor::new(bytes)).unwrap()
+    }
+
+    // APP-04: one entry with a pathologically deep name is rejected before it can
+    // force tens of thousands of mkdirs from a few bytes (Prime Directive 2).
+    #[test]
+    fn deeply_nested_entry_name_is_rejected() {
+        let name = "a/".repeat(MAX_PATH_SEGMENTS + 10) + "f.txt";
+        let dest = tempfile::tempdir().unwrap();
+        let mut zip = archive(zip_bytes(&[(name.as_str(), b"x")]));
+        let err = extract_entries(&mut zip, dest.path())
+            .expect_err("a pathologically deep name is rejected");
+        assert_eq!(err.rule_id, RULE_ARCHIVE_TOO_LARGE);
     }
 
     #[test]

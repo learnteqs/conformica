@@ -578,6 +578,10 @@ body {
   border-left-color: #e06c6c;
 }
 
+.verdict--indeterminate {
+  border-left-color: #8a8f9a;
+}
+
 .conformance__clean {
   color: var(--ok);
   font-size: 0.85rem;
