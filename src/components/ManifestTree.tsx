@@ -109,6 +109,7 @@ function ItemList({
                 url
                   ? () =>
                       onLaunch({
+                        identifier: item.identifier,
                         url,
                         mastery_score: item.mastery_score,
                         data_from_lms: item.data_from_lms,
@@ -223,6 +224,7 @@ function ItemDetail({
             type="button"
             onClick={() =>
               onLaunch({
+                identifier: item.identifier,
                 url,
                 mastery_score: item.mastery_score,
                 data_from_lms: item.data_from_lms,

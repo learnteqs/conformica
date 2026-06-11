@@ -59,11 +59,12 @@ fn collect(items: &[Item], out: &mut Vec<FlowItem>) {
 
 /// Truthful `adl.nav.request_valid.*` for the currently-launched item (FR-S20-06),
 /// in the flow-only model: `continue` is valid iff the item is not last in flow
-/// order, `previous` iff not first, `choice` is valid for every launchable item
-/// (any position), and `jump` is never valid (not implemented). An item not in the
-/// flow (no current launch, or an unknown id) yields `continue`/`previous` false —
-/// Conformica won't claim a step it can't take — while `choice` still lists every
-/// launchable item, since a choice target is absolute and doesn't depend on where
+/// order, `previous` iff not first, `choice` is valid for every DETERMINATE
+/// launchable item (exactly one non-empty id; any position), and `jump` is never
+/// valid (not implemented). An item not in the flow (no current launch, an unknown,
+/// or an ambiguous/duplicated id) yields `continue`/`previous` false — Conformica
+/// won't claim a step it can't place — while `choice` lists the determinate
+/// launchable ids, since a choice target is absolute and doesn't depend on where
 /// you are.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NavValidity {
@@ -72,8 +73,9 @@ pub struct NavValidity {
     pub continue_: bool,
     /// `request_valid.previous`.
     pub previous: bool,
-    /// The launchable item ids that are valid `choice` targets (all of them, in flow
-    /// order). The wrapper sets `request_valid.choice.{id}` for each.
+    /// The DETERMINATE launchable item ids that are valid `choice` targets (each
+    /// names exactly one launchable item; empty/duplicated ids are excluded). The
+    /// wrapper sets `request_valid.choice.{id} = "true"` for each.
     pub choice: Vec<String>,
 }
 
@@ -397,5 +399,39 @@ mod tests {
         // validity ↔ resolve stay consistent across the duplicated keyspace.
         assert_eq!(v.continue_, resolve_nav(&m, "a", "continue").is_some());
         assert_eq!(v.previous, resolve_nav(&m, "a", "previous").is_some());
+    }
+
+    #[test]
+    fn the_three_sco_fixture_walks_in_tree_order() {
+        // Ties the committed FR-S20-07 fixture (fixtures/scorm2004/multi-sco) to the
+        // flow model, headless: the manifest parses to three SCOs in order, validity
+        // is truthful at each position, and continue walks 1→2→3 then stops. The
+        // end-to-end webview walk (the SCOs requesting continue, the inspector
+        // auto-launching) is an on-device smoke; this pins the model it rests on.
+        let xml = std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../fixtures/scorm2004/multi-sco/imsmanifest.xml"),
+        )
+        .expect("read the multi-sco fixture manifest");
+        let (manifest, _) = crate::manifest::parse(&xml);
+        let m = manifest.expect("the fixture manifest parses");
+        assert_eq!(ids(&flow_items(&m)), vec!["sco-1", "sco-2", "sco-3"]);
+
+        // request_valid is truthful at the ends and the middle.
+        assert!(!nav_validity(&m, "sco-1").previous && nav_validity(&m, "sco-1").continue_);
+        let mid = nav_validity(&m, "sco-2");
+        assert!(mid.previous && mid.continue_);
+        assert!(nav_validity(&m, "sco-3").previous && !nav_validity(&m, "sco-3").continue_);
+
+        // continue walks the course end to end, then stops at the last SCO.
+        assert_eq!(
+            resolve_nav(&m, "sco-1", "continue").unwrap().identifier,
+            "sco-2"
+        );
+        assert_eq!(
+            resolve_nav(&m, "sco-2", "continue").unwrap().identifier,
+            "sco-3"
+        );
+        assert!(resolve_nav(&m, "sco-3", "continue").is_none());
     }
 }

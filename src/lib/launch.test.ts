@@ -26,7 +26,7 @@ describe("hostUrl", () => {
   const query = (url: string) => new URLSearchParams(url.split("?")[1]);
 
   it("builds the wrapper URL with a root-relative sco, version, learner, entry, token", () => {
-    const url = hostUrl("content://localhost", { url: "index.html" }, "12", learner, "ab-initio", "1");
+    const url = hostUrl("content://localhost", { identifier: "item-1", url: "index.html" }, "12", learner, "ab-initio", "1");
     expect(url.startsWith("content://localhost/__conformica__/host.html?")).toBe(true);
     const q = query(url);
     expect(q.get("sco")).toBe("/index.html");
@@ -41,7 +41,7 @@ describe("hostUrl", () => {
   it("includes manifest launch_data and mastery_score when present, and a resume entry", () => {
     const url = hostUrl(
       "http://content.localhost",
-      { url: "/sub/a.html?p=1", data_from_lms: "seed", mastery_score: "0.8" },
+      { identifier: "item-a", url: "/sub/a.html?p=1", data_from_lms: "seed", mastery_score: "0.8" },
       "2004",
       learner,
       "resume",
@@ -59,7 +59,7 @@ describe("hostUrl", () => {
     // The learner id/name are now user-editable (FR-LCH-05); adversarial characters
     // must be percent-encoded, not break out into other params or a fragment.
     const hostile = { id: "x&version=2004&token=evil#frag", name: '&=?/ a"q\'' };
-    const url = hostUrl("content://localhost", { url: "index.html" }, "12", hostile, "ab-initio", "9");
+    const url = hostUrl("content://localhost", { identifier: "item-1", url: "index.html" }, "12", hostile, "ab-initio", "9");
     const q = query(url);
     // The injection attempt does not override the real params…
     expect(q.get("version")).toBe("12");
@@ -70,5 +70,38 @@ describe("hostUrl", () => {
     // …and the raw URL has no unencoded injection or fragment.
     expect(url).not.toContain("&version=2004");
     expect(url.includes("#")).toBe(false);
+  });
+
+  it("passes flow nav validity for 2004 (request_valid seeding, FR-S20-06)", () => {
+    const nav = { continue: true, previous: false, choice: ["a", "b"] };
+    const url = hostUrl(
+      "content://localhost",
+      { identifier: "a", url: "a.html" },
+      "2004",
+      learner,
+      "ab-initio",
+      "1",
+      nav,
+    );
+    const q = query(url);
+    expect(q.get("navContinue")).toBe("true");
+    expect(q.get("navPrevious")).toBe("false");
+    expect(q.get("navChoice")).toBe(JSON.stringify(["a", "b"]));
+  });
+
+  it("omits nav validity for SCORM 1.2 (no adl.nav) and when not provided", () => {
+    const nav = { continue: true, previous: true, choice: ["a"] };
+    const url12 = hostUrl(
+      "content://localhost",
+      { identifier: "a", url: "a.html" },
+      "12",
+      learner,
+      "ab-initio",
+      "1",
+      nav,
+    );
+    expect(query(url12).get("navContinue")).toBeNull();
+    const none = hostUrl("content://localhost", { identifier: "a", url: "a.html" }, "2004", learner, "ab-initio", "1");
+    expect(query(none).get("navContinue")).toBeNull();
   });
 });

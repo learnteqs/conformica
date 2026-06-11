@@ -29,7 +29,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 npm ci
 npm run tauri build                 # release build (faithful CSP, no dev server)
 #   add  -- --debug  for a faster build
-./scripts/smoke-fixtures.sh         # writes hostile.zip / session.zip / minimal.zip to $TMPDIR (or pass a dir)
+./scripts/smoke-fixtures.sh         # writes hostile/session/minimal/multi-sco .zip to $TMPDIR (or pass a dir)
 ```
 
 Release bundle locations:
@@ -139,6 +139,29 @@ The menu wiring and the file-association *construction* are unit-tested; the men
 4. Delete the `v0.0.0-signtest.1` draft + tag, then push the real `v0.1.0-alpha.1`.
 
 - [ ] codesign + notarize Accepted &nbsp;&nbsp;[ ] `spctl` accepts on-device
+
+---
+
+## 5. S20-07 multi-SCO flow walk — the 3-SCO `continue` course
+
+Exercises the only part of multi-SCO navigation that can't be unit-tested: the
+webview auto-advance and the content's `adl.nav.request_valid` reads (FR-S20-06/07).
+`multi-sco.zip` is built by `./scripts/smoke-fixtures.sh` (step 0).
+
+1. **Load** `multi-sco.zip`. **Lesson 1** auto-launches. Its on-page log should show
+   `request_valid.continue = true` and `request_valid.previous = false` — the truthful
+   flow-only values Conformica seeded (not scorm-again's `unknown` default).
+2. It requests `continue` and terminates; **Conformica auto-launches Lesson 2** (no
+   click). Lesson 2 shows both `continue` and `previous` = `true`, requests `continue`.
+3. **Lesson 3** auto-launches and shows `request_valid.continue = false (expected
+   false)` in green (it's the last SCO), `previous = true`. It terminates **without** a
+   nav request, so the walk **ends** — no further launch.
+4. Open the **Sessions** switcher (right of the Stage): exactly **three** sessions,
+   each browseable read-only (FR-SES-04). The acceptance: *a 3-SCO linear course
+   completed SCO-to-SCO via continue → three sessions in one package run.*
+
+- [ ] Lessons auto-advance 1→2→3, no clicks &nbsp;&nbsp;[ ] `request_valid` reads
+  true/true/false at the right SCOs &nbsp;&nbsp;[ ] exactly three sessions, walk stops at 3
 
 ---
 

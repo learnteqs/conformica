@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lesson 3 of 3</title>
+    <style>
+      body { font: 14px/1.6 system-ui, sans-serif; padding: 1rem; }
+      li.ok { color: #137333; }
+    </style>
+  </head>
+  <body>
+    <h1>Lesson 3 of 3</h1>
+    <p>The last SCO: <code>continue</code> must read <code>false</code> (nothing
+      follows). It completes and terminates without a nav request, so the walk ends —
+      three sessions in the package run (FR-S20-07).</p>
+    <ul id="log"></ul>
+    <script>
+      function findAPI(win) {
+        var n = 0;
+        while (win.API_1484_11 == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API_1484_11;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        if (ok) li.className = "ok";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 2004 API not found via the parent walk", false);
+      } else {
+        API.Initialize("");
+        // FR-S20-06: this is the last SCO, so continue is FALSE; previous is true.
+        var cont = API.GetValue("adl.nav.request_valid.continue");
+        line("request_valid.continue = " + cont + " (expected false)", cont === "false");
+        line("request_valid.previous = " + API.GetValue("adl.nav.request_valid.previous"), true);
+        API.SetValue("cmi.completion_status", "completed");
+        API.SetValue("cmi.success_status", "passed");
+        API.Terminate("");
+        line("terminated — last lesson, the walk ends here", true);
+      }
+    </script>
+  </body>
+</html>

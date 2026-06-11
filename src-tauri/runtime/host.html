@@ -39,6 +39,13 @@
       // Per-launch token echoed in the resume request so the inspector returns
       // THIS launch's suspend_data even if a rapid relaunch moved on.
       const token = params.get("token") || "";
+      // Flow-only adl.nav.request_valid (FR-S20-06), computed by Rust from the
+      // manifest's launchable items in tree order. "true"/"false" for continue and
+      // previous; navChoice is a JSON array of the valid (determinate) choice ids.
+      // SCORM 2004 only — 1.2 has no adl.nav.
+      const navContinue = params.get("navContinue");
+      const navPrevious = params.get("navPrevious");
+      const navChoice = params.get("navChoice");
 
       const METHODS_12 = [
         "LMSInitialize", "LMSFinish", "LMSGetValue", "LMSSetValue",
@@ -122,6 +129,23 @@
         if (learnerName) api.cmi.learner_name = learnerName;
         if (launchData != null) api.cmi.launch_data = launchData;
         api.cmi.entry = entry;
+        // Seed adl.nav.request_valid for the flow-only model (FR-S20-06) BEFORE the
+        // SCO initializes — the setters are read-only once Initialized. No sequencing
+        // is configured, so scorm-again's own SN engine stays dormant (FR-S20-08) and
+        // the request_valid getters return these static values to the content.
+        const rv = api.cmi.adl.nav.request_valid;
+        if (navContinue) rv.continue = navContinue; // "true" / "false"
+        if (navPrevious) rv.previous = navPrevious;
+        if (navChoice) {
+          try {
+            const ids = JSON.parse(navChoice);
+            if (Array.isArray(ids) && ids.length) {
+              const map = {};
+              for (const id of ids) map[String(id)] = "true";
+              rv.choice = map; // unlisted targets read "unknown", never a false "true"
+            }
+          } catch (e) {}
+        }
         window.API_1484_11 = api;
         capture(api, METHODS_2004, "GetLastError");
       } else {

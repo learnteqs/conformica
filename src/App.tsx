@@ -29,6 +29,12 @@ import {
   type SessionHistoryEntry,
 } from "./lib/history";
 import { verdictLabel } from "./lib/verdict";
+import {
+  pendingNavRequest,
+  sessionTerminated,
+  type FlowItem,
+  type NavValidity,
+} from "./lib/nav";
 import type { RecentPackage } from "./lib/recent";
 import type { AboutInfo } from "./lib/about";
 import AboutDialog from "./components/AboutDialog";
@@ -57,6 +63,9 @@ function App() {
   // stage is torn down (terminate/force-kill clear stageTarget but not this).
   const [stageEntry, setStageEntry] = useState<string>("ab-initio");
   const [stageToken, setStageToken] = useState<string>("");
+  // The flow-only adl.nav.request_valid for the current launch (FR-S20-06), seeded
+  // into the wrapper so the content's request_valid reads answer truthfully.
+  const [stageNav, setStageNav] = useState<NavValidity | null>(null);
   const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
   // The simulated learner (FR-LCH-05): `learner` is the editable identity; it is
   // frozen into `stageLearner` at launch so editing it can never mutate a running
@@ -114,6 +123,11 @@ function App() {
   // another launch's data; consumed (deleted) when the wrapper claims it.
   const resumeSeedsRef = useRef<Map<string, string>>(new Map());
   const launchTokenRef = useRef(0);
+  // Multi-SCO auto-advance (FR-S20-07): the sessions already advanced-from (so a
+  // terminate is honored once), and a chain counter that caps a runaway walk (a
+  // pathological self/cycling course) — reset on a user-initiated launch / load.
+  const autoAdvancedFrom = useRef<Set<number>>(new Set());
+  const autoAdvanceCount = useRef(0);
 
   // Keep the latest package in a ref so the once-registered drop listener can
   // decide whether to prompt without re-subscribing on every load.
@@ -262,6 +276,10 @@ function App() {
     setViewingSession(null);
     setExportScope("current");
     setSelectedSessions(new Set());
+    // Reset the multi-SCO auto-advance state for the new package.
+    setStageNav(null);
+    autoAdvancedFrom.current = new Set();
+    autoAdvanceCount.current = 0;
     // Reset the per-package log filters/search too — a stale session filter would
     // otherwise silently empty a new package's log, and its dropdown may not render
     // (it only shows for >1 session), leaving no visible way to clear it.
@@ -321,14 +339,22 @@ function App() {
   // the stage at the wrapper. suspend_data (which can be large) is handed over by
   // the resume handshake keyed by a per-launch token, not the URL — resumeSeedsRef
   // holds it for that reply.
-  async function launchUnit(target: LaunchTarget | null) {
+  async function launchUnit(target: LaunchTarget | null, opts?: { auto?: boolean }) {
     if (!target) {
       setStageTarget(null);
       return;
     }
+    // A user-initiated launch resets the auto-advance chain; an auto one extends it.
+    if (opts?.auto) autoAdvanceCount.current += 1;
+    else autoAdvanceCount.current = 0;
     const resume = await invoke<ResumeState | null>("get_resume_state").catch(() => null);
     const token = String((launchTokenRef.current += 1));
     if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
+    // The flow-only request_valid for this unit (FR-S20-06), seeded into the wrapper.
+    const nav = await invoke<NavValidity>("nav_validity", { currentId: target.identifier }).catch(
+      () => null,
+    );
+    setStageNav(nav);
     setStageEntry(resume ? "resume" : "ab-initio");
     setStageToken(token);
     setStageLearner(learner); // freeze the identity for this session (LCH-05)
@@ -383,6 +409,34 @@ function App() {
     setViewingSession(id);
     setLogSession(id); // read-only: the log shows only this past session's events
   }
+
+  // Multi-SCO flow auto-advance (FR-S20-07): when the live SCO cleanly terminates
+  // with a pending adl.nav.request (continue/previous/choice), launch the unit Rust
+  // resolves in tree order — so a course walks SCO-to-SCO end to end. Each step is a
+  // session in the SES-04 history. Guarded so a terminate is honored once, a
+  // choice-to-self can't spin, and a pathological cycle is capped (Prime Directive 2).
+  const MAX_AUTO_ADVANCE = 100;
+  useEffect(() => {
+    if (isViewingHistory || !stageTarget || !lastLaunch || events.length === 0) return;
+    const live = events[events.length - 1].session_id;
+    if (autoAdvancedFrom.current.has(live)) return;
+    const sessionEvents = events.filter((e) => e.session_id === live);
+    if (!sessionTerminated(sessionEvents)) return;
+    const request = pendingNavRequest(sessionEvents);
+    if (!request) return;
+    autoAdvancedFrom.current.add(live); // honor this terminate exactly once
+    if (autoAdvanceCount.current >= MAX_AUTO_ADVANCE) return;
+    const currentId = lastLaunch.identifier;
+    void invoke<FlowItem | null>("resolve_nav", { currentId, request })
+      .then((next) => {
+        // Skip a choice-to-self relaunch (it would spin); resolve_nav already
+        // returns null for out-of-range / ambiguous / non-launch-advancing requests.
+        if (next && next.identifier !== currentId) void launchUnit(next.target, { auto: true });
+      })
+      .catch(() => {});
+    // launchUnit is a stable declaration; the effect re-runs on new events.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events, stageTarget, lastLaunch, isViewingHistory]);
 
   // Switch the export scope; default a fresh "selected" to every session so an
   // empty checkbox set never silently exports a static-only report.
@@ -600,7 +654,15 @@ function App() {
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
     contentOrigin && stageTarget
-      ? hostUrl(contentOrigin, stageTarget, scormVersion, stageLearner, stageEntry, stageToken)
+      ? hostUrl(
+          contentOrigin,
+          stageTarget,
+          scormVersion,
+          stageLearner,
+          stageEntry,
+          stageToken,
+          stageNav ?? undefined,
+        )
       : null;
 
   return (
