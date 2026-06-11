@@ -37,6 +37,12 @@
         // FR-S20-06: with two SCOs after this one, continue is valid here, previous is not.
         line("request_valid.continue = " + API.GetValue("adl.nav.request_valid.continue"), true);
         line("request_valid.previous = " + API.GetValue("adl.nav.request_valid.previous"), true);
+        // Exercise the choice round-trip too (the most scorm-again-version-fragile
+        // seed): a launchable sibling reads "true"; an unknown target reads "unknown".
+        var choiceB = API.GetValue("adl.nav.request_valid.choice.{target=sco-2}");
+        line("request_valid.choice.{target=sco-2} = " + choiceB + " (expected true)", choiceB === "true");
+        var choiceX = API.GetValue("adl.nav.request_valid.choice.{target=nope}");
+        line("request_valid.choice.{target=nope} = " + choiceX + " (expected unknown)", choiceX === "unknown");
         API.SetValue("cmi.completion_status", "completed");
         API.SetValue("cmi.success_status", "passed");
         line("requested continue → " + API.SetValue("adl.nav.request", "continue"), true);
