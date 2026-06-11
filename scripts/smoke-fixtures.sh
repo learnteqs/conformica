@@ -9,6 +9,7 @@ set -euo pipefail
 out="${1:-${TMPDIR:-/tmp}}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$out"
+out="$(cd "$out" && pwd)" # absolutize: each zip runs from inside its fixture dir
 
 zip_fixture() { # <fixture-subdir> <output-name>
   local dir="$root/fixtures/$1" name="$2"
