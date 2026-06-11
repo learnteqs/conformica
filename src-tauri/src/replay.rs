@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::findings::Finding;
-use crate::session::{ScormCall, SessionStore};
+use crate::session::{current_attempt, EventKind, ScormCall, SessionStore};
 use crate::{rules, runtime};
 
 /// A recorded session: the SCORM version, the manifest masteryscore (for the
@@ -76,10 +76,16 @@ fn replay(rec: &RecordedSession) -> Vec<Finding> {
             }
         }
     }
+    // Mirror the live `get_session_findings` path exactly: scope to the current
+    // attempt, with the package-wide truncation flag (the engine no longer re-scopes
+    // — SES-04), so the goldens stay the live verdict's findings.
+    let events = store.events();
+    let truncated = events.iter().any(|e| e.kind == EventKind::CaptureTruncated);
     rules::attributed(runtime::check(
-        store.events(),
+        current_attempt(events),
         &rec.version,
         rec.mastery_score,
+        truncated,
     ))
 }
 

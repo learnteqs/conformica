@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use crate::session::{current_attempt, EventKind, SessionEvent};
+use crate::session::{EventKind, SessionEvent};
 
 /// Major optional CMI groups whose (non-)use we report at feature granularity.
 /// `core` is mandatory, so it's reported as exercised, never as untested.
@@ -42,16 +42,17 @@ pub struct Coverage {
     pub groups_untested: Vec<String>,
     /// Notices about what wasn't exercised or doesn't apply.
     pub notices: Vec<String>,
-    /// Sessions (launches) in the current attempt.
+    /// Sessions (launches) in the evaluated scope.
     pub session_count: usize,
 }
 
-/// Feature-level coverage for the current attempt (FR-CNF-03). `version` is
-/// `"12"` or `"2004"`. Manifest validation always ran (a package is loaded); the
+/// Feature-level coverage for the given scope (FR-CNF-03). `events` is already
+/// scoped by the caller — `current_attempt` for the live verdict, or the selected
+/// sessions for a subset report (SES-04); the function does not re-scope. `version`
+/// is `"12"` or `"2004"`. Manifest validation always ran (a package is loaded); the
 /// SCORM runtime counts as exercised only if the content made API calls — so a
 /// SCO that only calls Initialize/Terminate shows an untouched data model.
 pub fn compute_coverage(events: &[SessionEvent], version: &str) -> Coverage {
-    let events = current_attempt(events);
     let calls: Vec<&SessionEvent> = events
         .iter()
         .filter(|e| e.kind == EventKind::ScormCall)
@@ -187,17 +188,26 @@ mod tests {
     }
 
     #[test]
-    fn coverage_scopes_to_the_current_attempt() {
+    fn coverage_honors_the_caller_scope() {
+        use crate::session::current_attempt;
         let mut store = SessionStore::default();
         store.start_session();
         store.record_scorm(vec![set("cmi.interactions.0.id")]); // pre-reset
         store.record_reset();
         store.start_session();
         store.record_scorm(vec![set("cmi.core.lesson_status")]); // post-reset
-        let c = compute_coverage(store.events(), "12");
-        // The pre-reset interactions use is not counted in the fresh attempt.
-        assert_eq!(c.groups_exercised, vec!["core"]);
-        assert!(c.groups_untested.contains(&"interactions".to_string()));
+                                                                 // Scoped to the current attempt (the live verdict's scope), the pre-reset
+                                                                 // interactions use is not counted.
+        let current = compute_coverage(current_attempt(store.events()), "12");
+        assert_eq!(current.groups_exercised, vec!["core"]);
+        assert!(current
+            .groups_untested
+            .contains(&"interactions".to_string()));
+        // Over the whole log (an All-scope report), both attempts' use is counted —
+        // the engine no longer collapses to the current attempt (SES-04).
+        let all = compute_coverage(store.events(), "12");
+        assert_eq!(all.groups_exercised, vec!["core", "interactions"]);
+        assert_eq!(all.session_count, 2);
     }
 
     /// A GetValue read with the given error code.

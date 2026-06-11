@@ -378,11 +378,89 @@ fn get_session_events_since(
 fn get_session_findings(state: tauri::State<'_, AppState>) -> Vec<Finding> {
     let version = scorm_version(&state);
     let mastery = *state.launch_mastery_score.lock().unwrap();
+    let store = state.session.lock().unwrap();
+    let events = store.events();
+    // The live verdict is over the current attempt; capture truncation is a
+    // package-wide failure read from the FULL log (the engine no longer re-scopes).
+    let truncated = events
+        .iter()
+        .any(|e| e.kind == session::EventKind::CaptureTruncated);
     rules::attributed(runtime::check(
-        state.session.lock().unwrap().events(),
+        session::current_attempt(events),
         version,
         mastery,
+        truncated,
     ))
+}
+
+/// One session in the SES-04 history surface: its summary, the coverage-qualified
+/// verdict tier it would headline (package-static findings ∪ this session's runtime
+/// ∪ any package-wide capture truncation), and this run's own runtime finding counts.
+#[derive(Serialize)]
+struct SessionHistoryEntry {
+    session_id: u64,
+    /// The live (most recent) session — the only one that may still be running.
+    is_current: bool,
+    tier: rules::VerdictTier,
+    summary: report::SessionSummary,
+    /// Counts over THIS session's runtime findings (so the user sees per-run issues,
+    /// separate from the package-wide static findings the tier also folds in).
+    errors: usize,
+    warnings: usize,
+    infos: usize,
+}
+
+/// The per-session history (FR-SES-04): every session in the open package's log,
+/// each with its verdict and summary, ordered oldest→newest. Read-only — the
+/// canonical store is untouched; this just projects per-session verdicts the UI
+/// switcher browses. Each session's tier is computed by the SAME engine the live
+/// verdict uses (no re-derivation), evaluated per attempt so past sessions are
+/// judged honestly (SES-04).
+#[tauri::command]
+fn get_session_history(state: tauri::State<'_, AppState>) -> Vec<SessionHistoryEntry> {
+    let version = scorm_version(&state);
+    let mastery = *state.launch_mastery_score.lock().unwrap();
+    let load = state.load_findings.lock().unwrap().clone();
+    let manifest = state.manifest_findings.lock().unwrap().clone();
+    let store = state.session.lock().unwrap();
+    let events = store.events();
+    let truncated = events
+        .iter()
+        .any(|e| e.kind == session::EventKind::CaptureTruncated);
+    let live = events.iter().map(|e| e.session_id).max();
+    runtime::per_session(events, version, mastery)
+        .into_iter()
+        .map(|(session_id, runtime_findings)| {
+            let runtime_findings = rules::attributed(runtime_findings);
+            let (mut errors, mut warnings, mut infos) = (0usize, 0usize, 0usize);
+            for f in &runtime_findings {
+                match f.severity {
+                    Severity::Error => errors += 1,
+                    Severity::Warning => warnings += 1,
+                    Severity::Info => infos += 1,
+                }
+            }
+            // The tier this session would headline: package-static ∪ this session's
+            // runtime ∪ the package-wide truncation finding if capture was truncated
+            // (so a truncated package's sessions read Indeterminate, never falsely
+            // clean — Prime Directive 1).
+            let mut all = load.clone();
+            all.extend(manifest.iter().cloned());
+            all.extend(runtime_findings.iter().cloned());
+            if truncated {
+                all.push(runtime::capture_truncated_finding());
+            }
+            SessionHistoryEntry {
+                session_id,
+                is_current: Some(session_id) == live,
+                tier: rules::verdict_tier(&all),
+                summary: report::summarize_session(events, session_id),
+                errors,
+                warnings,
+                infos,
+            }
+        })
+        .collect()
 }
 
 /// The open package's SCORM version ("12"/"2004") from its detected label, for
@@ -497,8 +575,13 @@ fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let manifest = state.manifest_findings.lock().unwrap().clone();
     let declares_sequencing = *state.declares_sequencing.lock().unwrap();
     let store = state.session.lock().unwrap();
-    let runtime = runtime::check(store.events(), version, mastery);
-    let mut coverage = coverage::compute_coverage(store.events(), version);
+    let events = store.events();
+    let truncated = events
+        .iter()
+        .any(|e| e.kind == session::EventKind::CaptureTruncated);
+    let scoped = session::current_attempt(events);
+    let runtime = runtime::check(scoped, version, mastery, truncated);
+    let mut coverage = coverage::compute_coverage(scoped, version);
     if declares_sequencing {
         coverage::note_sequencing(&mut coverage); // FR-S20-08
     }
@@ -811,6 +894,7 @@ pub fn run() {
             get_session_events,
             get_session_events_since,
             get_session_findings,
+            get_session_history,
             get_rules,
             get_verdict,
             get_cmi_model,

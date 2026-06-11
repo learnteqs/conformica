@@ -12,7 +12,8 @@
     "severity": "error",
     "attribution": "content",
     "message": "the session was initialized but never terminated (no Terminate/LMSFinish)",
-    "citation": "[SCORM12]/[SCORM2004] RTE"
+    "citation": "[SCORM12]/[SCORM2004] RTE",
+    "event_seq": 5
   },
   {
     "rule_id": "RT-STATUS-VOCAB",
