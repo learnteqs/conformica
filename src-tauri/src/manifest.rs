@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, ParsingOptions};
 use serde::Serialize;
 
 use crate::findings::{Finding, Location, Severity};
@@ -134,6 +134,33 @@ pub struct Resource {
 /// above any real manifest's prefix count; a guard against a pathological loop.
 const MAX_UNDECLARED_PREFIXES: usize = 32;
 
+/// Cap on roxmltree's node arena. roxmltree pre-sizes its arena from the number of
+/// `<` bytes and holds every node in a flat Vec, so a manifest packed with millions
+/// of tiny elements (a ~64 MiB `<item/>` bomb) would allocate hundreds of MiB with
+/// no bound. Far above any real manifest; exceeding it surfaces as a malformed-XML
+/// finding like any other parse error (Prime Directive 2).
+const MAX_XML_NODES: u32 = 1_000_000;
+
+/// Namespace recovery re-parses and re-copies the WHOLE document once per missing
+/// prefix (up to `MAX_UNDECLARED_PREFIXES` times), so on a multi-MiB document it
+/// becomes a re-parse/re-copy storm. Real manifests needing recovery are a few KiB;
+/// above this size we skip recovery (a single parse reports the namespace error)
+/// rather than thrash (Prime Directive 2).
+const MAX_NAMESPACE_RECOVERY_BYTES: usize = 1024 * 1024;
+
+/// Parse XML with the node-arena cap applied (see [`MAX_XML_NODES`]). All manifest
+/// parsing goes through here so no path can build an unbounded arena. `allow_dtd`
+/// stays at its default (false), so DTD/entity-expansion bombs remain rejected.
+fn parse_xml(xml: &str) -> Result<Document<'_>, roxmltree::Error> {
+    Document::parse_with_options(
+        xml,
+        ParsingOptions {
+            nodes_limit: MAX_XML_NODES,
+            ..Default::default()
+        },
+    )
+}
+
 /// Recover from undeclared namespace prefixes by declaring each on the root with a
 /// placeholder URI (Conformica matches by local name, so the URI is irrelevant).
 /// roxmltree reports one undeclared prefix at a time, so declare-and-retry until it
@@ -143,7 +170,7 @@ fn declare_missing_namespaces(xml: &str) -> (Option<String>, Vec<String>) {
     let mut current = xml.to_string();
     let mut recovered: Vec<String> = Vec::new();
     for _ in 0..MAX_UNDECLARED_PREFIXES {
-        match Document::parse(&current) {
+        match parse_xml(&current) {
             Err(roxmltree::Error::UnknownNamespace(prefix, _)) if !recovered.contains(&prefix) => {
                 match inject_root_namespace(&current, &prefix) {
                     Some(next) => {
@@ -221,7 +248,9 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
     // malformation, rather than refusing to inspect a package a real LMS would run.
     // `repaired` owns the rewritten XML so `doc` can borrow it.
     let mut undeclared: Vec<String> = Vec::new();
-    let repaired = if let Err(roxmltree::Error::UnknownNamespace(..)) = Document::parse(xml) {
+    let repaired = if xml.len() <= MAX_NAMESPACE_RECOVERY_BYTES
+        && matches!(parse_xml(xml), Err(roxmltree::Error::UnknownNamespace(..)))
+    {
         let (rewritten, found) = declare_missing_namespaces(xml);
         undeclared = found;
         rewritten
@@ -229,7 +258,7 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         None
     };
 
-    let doc = match Document::parse(repaired.as_deref().unwrap_or(xml)) {
+    let doc = match parse_xml(repaired.as_deref().unwrap_or(xml)) {
         Ok(doc) => doc,
         Err(err) => {
             findings.push(
@@ -1273,6 +1302,43 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_MALFORMED_XML);
         assert_eq!(findings[0].severity, Severity::Error);
+    }
+
+    // APP-04: a manifest packed with more elements than MAX_XML_NODES must be
+    // rejected, never grow roxmltree's arena without bound (Prime Directive 2).
+    #[test]
+    fn node_bomb_is_capped_not_oom() {
+        let mut xml = String::from("<manifest><organizations/><resources>");
+        xml.push_str(&"<x/>".repeat(MAX_XML_NODES as usize + 50_000));
+        xml.push_str("</resources></manifest>");
+        let (manifest, findings) = parse(&xml); // returns rather than aborting
+        assert!(manifest.is_none());
+        assert!(findings.iter().any(|f| f.rule_id == RULE_MALFORMED_XML));
+    }
+
+    // APP-04: DTD-based entity bombs and external-entity XXE are rejected up front
+    // (allow_dtd stays false), so they can't expand or read the filesystem.
+    #[test]
+    fn entity_bombs_and_xxe_are_rejected() {
+        let laughs = "<?xml version=\"1.0\"?><!DOCTYPE m [<!ENTITY a \"AAAAAAAA\">\
+            <!ENTITY b \"&a;&a;&a;&a;\"><!ENTITY c \"&b;&b;&b;&b;\">]><manifest>&c;</manifest>";
+        let (m, f) = parse(laughs);
+        assert!(m.is_none() && !f.is_empty());
+        let xxe = "<?xml version=\"1.0\"?><!DOCTYPE m [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>\
+            <manifest>&x;</manifest>";
+        let (m2, f2) = parse(xxe);
+        assert!(m2.is_none() && !f2.is_empty());
+    }
+
+    // APP-04: an over-1MiB manifest with an undeclared prefix skips the namespace
+    // recovery loop (its 32x reparse/recopy storm), returning promptly.
+    #[test]
+    fn large_undeclared_namespace_manifest_does_not_thrash() {
+        let mut xml = String::from("<manifest>");
+        xml.push_str(&"<x/>".repeat(300_000)); // ~1.2 MiB, over the recovery gate
+        xml.push_str("<imsss:item/></manifest>"); // imsss: is undeclared
+        let (_manifest, findings) = parse(&xml);
+        assert!(!findings.is_empty()); // reported malformed, not recovered/thrashed
     }
 
     #[test]
