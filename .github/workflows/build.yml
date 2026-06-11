@@ -1,0 +1,108 @@
+name: build
+
+# Proves the desktop bundles actually BUILD on all three OSes — no code signing,
+# no release. `verify` compiles the app and the frontend but never runs the Tauri
+# bundler, so a `tauri.conf.json` / icon / bundle-config regression would otherwise
+# surface only at release-tag time (release.yml). This runs the bundler on demand
+# and whenever packaging-relevant config changes, and uploads the unsigned
+# installers as workflow artifacts so a build can be grabbed and tested without
+# cutting a release. Signing/notarization + the published draft stay in release.yml.
+on:
+  workflow_dispatch:
+  # Packaging-relevant changes run the bundler on both the PR and the merge, so a
+  # bundle-config regression is caught before it reaches a release tag. The path
+  # filter keeps the (slow) 3-OS bundle build off ordinary code/docs changes —
+  # `verify` already compiles the app + frontend on every PR.
+  pull_request:
+    paths: &packaging-paths
+      - "src-tauri/tauri.conf.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/icons/**"
+      - "src-tauri/capabilities/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/build.yml"
+  push:
+    branches: [main]
+    paths: *packaging-paths
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Mirror release.yml so the check exercises the same artifacts: a
+          # universal macOS bundle, an AppImage built on 22.04 (glibc 2.35) for
+          # broad compatibility, and the Windows installers.
+          - os: macos-latest
+            args: "--target universal-apple-darwin"
+          - os: ubuntu-22.04
+            args: ""
+          - os: windows-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux Tauri prerequisites
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libxdo-dev \
+            patchelf \
+            build-essential \
+            file \
+            libfuse2
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ""
+
+      - name: Add macOS universal targets
+        if: matrix.os == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build the bundle (unsigned)
+        # linuxdeploy / appimagetool are AppImages; on FUSE-less runners they must
+        # extract-and-run. No signing env is set, so the bundler produces unsigned
+        # installers and never fails for want of certs.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm run tauri build -- ${{ matrix.args }}
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformica-${{ matrix.os }}-unsigned
+          # Bundles land under target/<triple?>/release/bundle/<type>/… — the
+          # universal macOS build uses the target-triple subdir, the others don't.
+          path: |
+            src-tauri/target/**/release/bundle/**/*.dmg
+            src-tauri/target/**/release/bundle/**/*.app/**
+            src-tauri/target/**/release/bundle/**/*.AppImage
+            src-tauri/target/**/release/bundle/**/*.deb
+            src-tauri/target/**/release/bundle/**/*.msi
+            src-tauri/target/**/release/bundle/**/*.exe
+          if-no-files-found: error
+          retention-days: 14
