@@ -8,6 +8,7 @@
 mod cmi;
 mod content;
 mod coverage;
+mod fileassoc;
 pub mod findings;
 pub mod ingest;
 pub mod manifest;
@@ -426,6 +427,16 @@ struct Component {
     role: &'static str,
 }
 
+/// Register Conformica as a `.zip` "Open With" handler (FR-APP-01) — user-initiated
+/// from the Tools menu, never at install. Per-OS side effect; returns a message to
+/// show (success, or on macOS an explanation). See `fileassoc`.
+#[tauri::command]
+fn register_open_with() -> Result<String, String> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot find the running executable: {e}"))?;
+    fileassoc::register_zip_open_with(&exe)
+}
+
 #[tauri::command]
 fn about_info() -> AboutInfo {
     AboutInfo {
@@ -718,6 +729,49 @@ pub fn run() {
             });
             Ok(())
         })
+        // Native menus (FR-APP-01): File (open/export/quit), Tools (opt-in .zip
+        // file-association), Help (about). The items emit a single "menu" event the
+        // inspector listens for and dispatches to the same actions as the UI
+        // buttons; `quit` is the predefined item and exits natively.
+        .menu(|app| {
+            use tauri::menu::{MenuBuilder, SubmenuBuilder};
+            let file = SubmenuBuilder::new(app, "File")
+                .text("menu-open", "Open package...")
+                .text("menu-export", "Export report...")
+                .separator()
+                .quit()
+                .build()?;
+            // Predefined edit items so text inputs (e.g. the learner editor) get the
+            // standard shortcuts — overriding the menu drops the default Edit menu.
+            let edit = SubmenuBuilder::new(app, "Edit")
+                .undo()
+                .redo()
+                .separator()
+                .cut()
+                .copy()
+                .paste()
+                .select_all()
+                .build()?;
+            let tools = SubmenuBuilder::new(app, "Tools")
+                .text("menu-register-zip", "Register \"Open With\" for .zip...")
+                .build()?;
+            let help = SubmenuBuilder::new(app, "Help")
+                .text("menu-about", "About Conformica")
+                .build()?;
+            MenuBuilder::new(app)
+                .items(&[&file, &edit, &tools, &help])
+                .build()
+        })
+        .on_menu_event(|app, event| {
+            let action = match event.id().as_ref() {
+                "menu-open" => "open",
+                "menu-export" => "export",
+                "menu-about" => "about",
+                "menu-register-zip" => "register-zip",
+                _ => return,
+            };
+            let _ = app.emit("menu", action);
+        })
         .invoke_handler(tauri::generate_handler![
             server_port,
             server_health,
@@ -742,7 +796,8 @@ pub fn run() {
             get_recent,
             record_recent,
             file_exists,
-            about_info
+            about_info,
+            register_open_with
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

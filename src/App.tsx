@@ -9,7 +9,7 @@ import {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { type Finding, type LoadResult } from "./lib/findings";
@@ -473,6 +473,33 @@ function App() {
     });
     if (typeof selected === "string") await loadPath(selected);
   }
+
+  // Opt-in OS file-association for .zip (FR-APP-01) — the user triggers it from the
+  // Tools menu; only then is the association written. Native dialog shows the result
+  // (on macOS, an explanation of why it can't register at runtime).
+  async function registerOpenWith() {
+    try {
+      const msg = await invoke<string>("register_open_with");
+      await message(msg, { title: "Register “Open With”" });
+    } catch (e) {
+      await message(String(e), { title: "Register “Open With”", kind: "warning" });
+    }
+  }
+
+  // Native-menu actions (FR-APP-01): the Rust menu emits "menu" with the action;
+  // dispatch to the same handlers as the toolbar. The ref keeps the latest closures
+  // (so export sees the current package) while the listener subscribes only once.
+  const onMenuRef = useRef<(action: string) => void>(() => {});
+  onMenuRef.current = (action: string) => {
+    if (action === "open") void pickPackage();
+    else if (action === "export") void exportReport("json");
+    else if (action === "about") void openAbout();
+    else if (action === "register-zip") void registerOpenWith();
+  };
+  useEffect(() => {
+    const unlisten = listen<string>("menu", (e) => onMenuRef.current(e.payload));
+    return () => void unlisten.then((u) => u());
+  }, []);
 
   // Window drag-drop of a `.zip` (FR-ING-01).
   useEffect(() => {
