@@ -64,6 +64,20 @@ npm run verify         # the full check suite (lint, tests, build) — same as C
 npm run tauri build    # produce a release binary
 ```
 
+No pre-built binaries are published yet (early development) — build from source to try it. The check suite (`npm run verify`) and release builds run on macOS, Windows, and Linux in CI.
+
+## Quickstart
+
+With the app running (`npm run tauri dev`, or a binary from `npm run tauri build`):
+
+1. **Load a package** — drag a SCORM `.zip` onto the window, or use **File ▸ Open package…**. It's extracted into a private workspace (defended against zip-slip and decompression bombs), with the detected format/version and a SHA-256.
+2. **Inspect the manifest** — browse the `imsmanifest.xml` tree and its validation findings.
+3. **Launch a SCO** — click a launchable item to run it in the sandboxed content frame, with an editable simulated learner.
+4. **Watch it talk to the LMS** — the live **API-call log** (filter / search / copy), the **CMI data-model browser** (current values, per-element write history and permissions), and the **conformance panel** — a coverage-qualified verdict with findings grouped by severity that jump to the call that triggered them.
+5. **Export a report** — a self-describing, versioned JSON plus a single-file offline HTML, to share or archive.
+
+Everything runs locally — no upload, no account. (Phase 1 covers **SCORM 1.2 / 2004**; xAPI, cmi5, and AICC arrive in later phases.)
+
 ## Contributing
 
 Contributions are very welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md). Good first areas: testing against real-world packages and filing the ones that misbehave.
