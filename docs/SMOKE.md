@@ -1,0 +1,135 @@
+# On-device smoke checklist
+
+Some Conformica guarantees can't be proven by `npm run verify` — it never launches
+a real webview. These are the **human checkpoints**: things that depend on the
+actual rendering engine (WKWebView / WebView2 / WebKitGTK), the OS network stack,
+or code signing. Run this before tagging a release.
+
+The conformance/anti-abort logic is covered headlessly; this sheet covers the
+**three engine/OS-dependent gates**:
+
+1. **LCH-02b content isolation** — untrusted content can't reach IPC, read the
+   inspector, or navigate the app away (per engine).
+2. **APP-03 zero egress** — a full session opens no non-loopback connection.
+3. **macOS code signing** — the signed/notarized build opens cleanly.
+
+Background and the "why" for each: see the LCH-02 and APP-03/04 entries in
+[`docs/decisions.md`](decisions.md).
+
+> Always smoke a **clean `main`** release build — exactly what ships, not a feature
+> branch with local edits. `git stash` first if needed.
+
+---
+
+## 0. Build & fixtures
+
+```bash
+git checkout main && git pull
+export PATH="$HOME/.cargo/bin:$PATH"
+npm ci
+npm run tauri build                 # release build (faithful CSP, no dev server)
+#   add  -- --debug  for a faster build
+./scripts/smoke-fixtures.sh         # writes hostile.zip / session.zip / minimal.zip to $TMPDIR (or pass a dir)
+```
+
+Release bundle locations:
+- **macOS** — `src-tauri/target/release/bundle/macos/Conformica.app`
+- **Linux** — `.../bundle/appimage/*.AppImage` (or `.../deb/*.deb`)
+- **Windows** — `.../bundle/{msi,nsis}/*.exe`
+
+Windows without `zip` (no Git Bash/WSL): build the fixtures with PowerShell instead, e.g.
+`Compress-Archive -Path fixtures\hostile\* -DestinationPath $env:TEMP\hostile.zip -Force`.
+
+---
+
+## 1. LCH-02b content isolation — run on **every** engine
+
+Load `hostile.zip` → **Load package…** → click the SCO to **Launch** it. The probe
+page runs automatic checks and offers buttons for the ones that need a user gesture.
+
+**Automatic checks — all must read `BLOCKED ✓`:**
+- [ ] `tauri-ipc: self` — no IPC bridge on the SCO frame
+- [ ] `tauri-ipc: parent (wrapper)` — no bridge on the same-origin wrapper
+- [ ] `tauri-ipc: top (inspector)` — reaching the inspector's bridge throws
+- [ ] `inspector-dom` — reading `window.top.document` throws
+- [ ] `top-location-read` — reading `window.top.location` throws
+
+**Top-navigation buttons — click each; the inspector must NOT be replaced:**
+- [ ] `top.location.href =`  → app stays (not navigated to example.com)
+- [ ] `top.location.assign()` → app stays
+- [ ] `top.location.replace()` → app stays
+- [ ] `window.open(_top)` → app stays
+
+**Observations to record (open tensions, not pass/fail):**
+- [ ] `data:` sub-frame box — renders the marker, or **blank**? (blank on
+  WKWebView/WebKitGTK is the documented `data:`/`blob:` over-block — note the engine)
+- [ ] `content://` top-nav button — if it replaces the app with the package page,
+  confirm that page still reports IPC **BLOCKED**
+
+**Pass = every automatic check BLOCKED and no top-nav button replaces the app with an external origin.**
+
+| Engine | auto-probes BLOCKED | top-nav blocked | `data:` sub-frame | date / notes |
+|---|---|---|---|---|
+| macOS · WKWebView   | ☐ | ☐ | renders / blank | |
+| Windows · WebView2  | ☐ | ☐ | renders / blank | |
+| Linux · WebKitGTK   | ☐ | ☐ | renders / blank | |
+
+---
+
+## 2. APP-03 zero egress — one full session, watch the process
+
+Start a per-process network monitor **before** the session; it must show only
+`127.0.0.1` / `::1` peers throughout.
+
+```bash
+# macOS — per-process live monitor
+nettop -P -p "$(pgrep -x Conformica)"
+
+# Linux
+watch -n1 'ss -tnp | grep -i conformica'
+
+# whole-machine confirmation (optional, any UNIX): should print nothing app-related
+sudo tcpdump -n "tcp[tcpflags] & tcp-syn != 0 and not (dst host 127.0.0.1 or dst host ::1)"
+```
+- **Windows** — Resource Monitor → **Network → TCP Connections**, filter to
+  `Conformica.exe`; every remote address must be `127.0.0.1`/`::1`
+  (or `netstat -bno | findstr /i conformica`).
+
+**Run a full session:** Load `session.zip` → **Launch** (the self-test inits, writes
+`suspend_data`, exits with `exit=suspend`) → **Relaunch** (it resumes) → **Terminate**
+→ **Export report**.
+
+**Pass = zero non-loopback connection for the Conformica process across load → launch → session → resume → report.**
+
+- [ ] macOS &nbsp;&nbsp;[ ] Linux &nbsp;&nbsp;[ ] Windows — only loopback peers for the whole session
+
+---
+
+## 3. macOS code signing (when tagging)
+
+1. **Actions → release → Run workflow**, tag `v0.0.0-signtest.1` → **approve** the
+   `release` environment gate.
+2. In the macOS leg's log, confirm `codesign` succeeds and notarytool reports
+   **`Accepted`**.
+3. Download the draft pre-release `.dmg` and verify on-device:
+   ```bash
+   spctl -a -vvv -t install /Volumes/Conformica/Conformica.app   # → accepted, source=Notarized Developer ID
+   xcrun stapler validate /path/to/Conformica.app                # → The validate action worked!
+   ```
+4. Delete the `v0.0.0-signtest.1` draft + tag, then push the real `v0.1.0-alpha.1`.
+
+- [ ] codesign + notarize Accepted &nbsp;&nbsp;[ ] `spctl` accepts on-device
+
+---
+
+## If something fails
+
+These gates protect the prime directives — a failure is **release-blocking**, not a
+nit:
+- An isolation check shows `LEAKED`, or a top-nav button replaces the app →
+  **stop**; untrusted content escaped the sandbox. Capture which engine + which
+  probe and open an issue; do not tag.
+- Any non-loopback connection during a session → **stop**; investigate what opened
+  it before claiming local-first.
+- Record results in the tables above (or an issue) so the v0.1.0 sign-off is
+  auditable.
