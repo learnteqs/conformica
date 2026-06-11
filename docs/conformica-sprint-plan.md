@@ -163,7 +163,7 @@ _Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-or
 
 - [ ] Hostile/fuzz package suite (malformed zips, manifests, runtime call storms): zero process aborts — any package-induced crash is release-blocking (APP-04).
   _Status (2026-06-11, see the APP-04 entry in `docs/decisions.md`):_ a multi-agent fuzz-corpus pass fixed four OOM/hang gaps (roxmltree node cap, namespace-recovery size gate, zip name/depth cap, runtime capture budget + truncation) and added a Rust + TS proving suite asserting zero abort on the corpus. The one piece still on-device is the `host.html` call-count cap (runtime HTML, smoke-validated).
-- [ ] Zero-egress test: packet capture over a full SCORM session shows no outbound traffic (APP-03). _(Headless invariants already hold/tested — loopback-only bind, content CSP `connect-src 'none'`; the packet capture is on-device, with the smoke.)_
+- [ ] Zero-egress test: packet capture over a full SCORM session shows no outbound traffic (APP-03). _(Status 2026-06-11: zero-egress-by-construction is now CI-guarded — `scripts/check-egress.mjs` (`verify:egress`) pins no-HTTP-client / loopback-only bind / content `connect-src 'none'`, on top of the existing runtime loopback + CSP tests. The literal packet-capture acceptance is on-device; the runbook is in `docs/SMOKE.md`.)_
 - [ ] Performance checks scripted per NFR-04: cold start, 100 MB ingest, event latency p95, 10k-event navigation.
 - [ ] Shell completion: native menus, about dialog with license inventory, OS file-association for package zips (APP-01, NFR-08).
 - [ ] Packaging: installers/bundles for Windows/macOS/Linux from CI.
