@@ -15,20 +15,28 @@ export interface CapturedCall {
 type ApiObject = Record<string, (...args: unknown[]) => unknown>;
 
 /**
- * Per-captured-value char cap (mirrors the Rust store's MAX_EVENT_VALUE_BYTES).
+ * Per-captured-value cap (mirrors the Rust store's MAX_EVENT_VALUE_CHARS = 70000).
  * A single oversized value — e.g. a megabyte `suspend_data` — is truncated for
  * CAPTURE only (the SCO still receives the real value) so it can't bloat the IPC
- * batch or the Rust deserialize (APP-04 / Prime Directive 2). Kept well above the
- * 64000-char 2004 SPM, so length-based conformance checks still see an over-limit
- * value. The truncation is visible (a note), never silent.
+ * batch or the Rust deserialize (APP-04 / Prime Directive 2). Truncated by code
+ * POINTS and kept above the 64000-char 2004 SPM, so a multibyte value never drops
+ * below the SPM at the source and mask a violation (Prime Directive 1). Visible
+ * (a note), never silent.
  */
-export const MAX_CAPTURED_VALUE_CHARS = 128 * 1024;
+export const MAX_CAPTURED_VALUE_CHARS = 70_000;
+
+/** SCORM methods take ≤2 args; cap captured args so a hostile call can't carry
+ * thousands of values (mirrors the Rust store's MAX_CALL_ARGS). */
+export const MAX_CALL_ARGS = 16;
 
 function cap(value: string): string {
-  return value.length > MAX_CAPTURED_VALUE_CHARS
-    ? value.slice(0, MAX_CAPTURED_VALUE_CHARS) +
-        `…[truncated by Conformica: ${value.length} chars]`
-    : value;
+  if (value.length <= MAX_CAPTURED_VALUE_CHARS) return value; // units ≤ cap ⇒ points ≤ cap
+  // Truncate by code POINTS (matching the Rust char cap) without materializing a
+  // huge array: the first 2×cap code units hold at least `cap` code points.
+  const head = Array.from(value.slice(0, MAX_CAPTURED_VALUE_CHARS * 2))
+    .slice(0, MAX_CAPTURED_VALUE_CHARS)
+    .join("");
+  return head + `…[truncated by Conformica: ${value.length} code units]`;
 }
 
 const SCORM12_METHODS = [
@@ -74,7 +82,7 @@ function captureApi(
       const returnValue = original(...args);
       emit({
         function: name,
-        args: args.map((arg) => cap(String(arg))),
+        args: args.slice(0, MAX_CALL_ARGS).map((arg) => cap(String(arg))),
         return_value: returnValue == null ? null : cap(String(returnValue)),
         error_code: String(originalGetLastError()),
         timestamp_ms: now(),
