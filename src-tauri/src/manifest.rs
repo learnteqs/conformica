@@ -365,6 +365,10 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
 /// for it (FR-LCH-03 / S12-05 / S20-05).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LaunchTarget {
+    /// The item identifier this launch corresponds to — the key the flow navigation
+    /// model uses to place the launch in tree order (FR-S20-07) and answer
+    /// `adl.nav.request_valid.*` (FR-S20-06).
+    pub identifier: String,
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mastery_score: Option<String>,
@@ -373,8 +377,11 @@ pub struct LaunchTarget {
 }
 
 impl LaunchTarget {
-    fn of(item: &Item) -> Option<Self> {
+    /// The launch target for a launchable item, or `None` for a container item.
+    /// Crate-visible so the flow navigation model (`flow.rs`) can build it.
+    pub(crate) fn of(item: &Item) -> Option<Self> {
         Some(Self {
+            identifier: item.identifier.clone(),
             url: item.launch_url.clone()?,
             mastery_score: item.mastery_score.clone(),
             data_from_lms: item.data_from_lms.clone(),

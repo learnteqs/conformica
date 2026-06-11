@@ -10,6 +10,7 @@ mod content;
 mod coverage;
 mod fileassoc;
 pub mod findings;
+mod flow;
 pub mod ingest;
 pub mod manifest;
 mod nav;
@@ -77,6 +78,11 @@ struct AppState {
     /// when the manifest is parsed so the coverage statement can carry the honest
     /// "not exercised" notice. Phase 1 never executes sequencing.
     declares_sequencing: Mutex<bool>,
+    /// The parsed manifest, cached when `get_manifest` runs so the flow-navigation
+    /// commands (`resolve_nav`/`nav_validity`, FR-S20-06/07) can answer without
+    /// re-reading and re-parsing the manifest on every nav. `None` until the
+    /// manifest is parsed, or if it failed to parse.
+    parsed_manifest: Mutex<Option<manifest::Manifest>>,
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -209,6 +215,9 @@ async fn load_package(
         // bleed into the verdict).
         state.manifest_findings.lock().unwrap().clear();
         *state.declares_sequencing.lock().unwrap() = false;
+        // Drop the prior package's parsed manifest so a non-SCORM load (which never
+        // calls get_manifest) can't leave the old nav model answering nav commands.
+        *state.parsed_manifest.lock().unwrap() = None;
     }
     Ok(outcome.result)
 }
@@ -276,6 +285,9 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
         .as_ref()
         .map(manifest::declares_sequencing)
         .unwrap_or(false);
+    // Cache the parsed manifest so the flow-navigation commands answer without
+    // re-parsing (None if the parse failed — they then have no nav model).
+    *state.parsed_manifest.lock().unwrap() = result.manifest.clone();
     Ok(result)
 }
 
@@ -299,6 +311,41 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
         manifest: parsed,
         findings: rules::attributed(findings),
         default_launch,
+    }
+}
+
+/// Resolve a content navigation request to the unit to launch next (FR-S20-07): the
+/// inspector calls this when a SCO terminates with a pending `adl.nav.request`, then
+/// launches the returned unit (auto-advance). `None` when there is no parsed
+/// manifest, the request is out of range, or it names no launchable target.
+/// Flow-only — see `flow` and the FR-S20-08 sequencing boundary.
+#[tauri::command]
+fn resolve_nav(
+    state: tauri::State<'_, AppState>,
+    current_id: String,
+    request: String,
+) -> Option<flow::FlowItem> {
+    state
+        .parsed_manifest
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| flow::resolve_nav(m, &current_id, &request))
+}
+
+/// Truthful `adl.nav.request_valid.*` for the currently-launched item (FR-S20-06),
+/// in the flow-only model: the inspector hands these to the content wrapper so
+/// scorm-again answers the content's `request_valid` reads honestly rather than its
+/// permissive default. With no parsed manifest, nothing is navigable.
+#[tauri::command]
+fn nav_validity(state: tauri::State<'_, AppState>, current_id: String) -> flow::NavValidity {
+    match state.parsed_manifest.lock().unwrap().as_ref() {
+        Some(m) => flow::nav_validity(m, &current_id),
+        None => flow::NavValidity {
+            continue_: false,
+            previous: false,
+            choice: Vec::new(),
+        },
     }
 }
 
@@ -909,6 +956,8 @@ pub fn run() {
             load_package,
             current_package,
             get_manifest,
+            resolve_nav,
+            nav_validity,
             content_origin,
             start_scorm_session,
             record_scorm_events,
