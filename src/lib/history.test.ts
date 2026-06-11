@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { findingSummary, terminationLabel, type SessionHistoryEntry } from "./history";
+import {
+  exportScopeRequest,
+  findingSummary,
+  terminationLabel,
+  type SessionHistoryEntry,
+} from "./history";
 
 function entry(over: Partial<SessionHistoryEntry>): SessionHistoryEntry {
   return {
@@ -44,5 +49,33 @@ describe("findingSummary", () => {
     expect(findingSummary(entry({ errors: 2, warnings: 1, infos: 3 }))).toBe(
       "2 errors · 1 warning · 3 info",
     );
+  });
+});
+
+describe("exportScopeRequest", () => {
+  it("omits sessions for the current scope (the Rust default)", () => {
+    expect(exportScopeRequest("current", new Set([1, 2]), false)).toEqual({
+      include_event_logs: false,
+    });
+  });
+
+  it("sends the all-sessions scope", () => {
+    expect(exportScopeRequest("all", new Set(), true)).toEqual({
+      include_event_logs: true,
+      sessions: "all",
+    });
+  });
+
+  it("sends the selected ids ascending (deterministic request)", () => {
+    expect(exportScopeRequest("selected", new Set([3, 1, 2]), false)).toEqual({
+      include_event_logs: false,
+      sessions: { ids: [1, 2, 3] },
+    });
+  });
+
+  it("falls back to current when selected is empty (never silently static-only)", () => {
+    expect(exportScopeRequest("selected", new Set(), true)).toEqual({
+      include_event_logs: true,
+    });
   });
 });

@@ -46,3 +46,30 @@ export function findingSummary(entry: SessionHistoryEntry): string {
   if (entry.infos) parts.push(`${entry.infos} info`);
   return parts.length ? parts.join(" · ") : "no findings";
 }
+
+/** The export-scope choices the UI offers (FR-REP-03 "any subset"). */
+export type ExportScope = "current" | "all" | "selected";
+
+/** The FR-REP-03 selection sent to the report commands. Mirrors Rust `ScopeRequest`:
+ * `sessions` omitted ⇒ the current attempt (the default). */
+export interface ScopeRequest {
+  include_event_logs: boolean;
+  sessions?: "all" | { ids: number[] };
+}
+
+/** Build the scope a report export sends: the current attempt (default), all
+ * sessions, or the chosen subset (ascending ids, for a deterministic request). An
+ * empty "selected" set falls back to current, so an export is never silently
+ * static-only. Pure, so the scope→request mapping is unit-tested. */
+export function exportScopeRequest(
+  scope: ExportScope,
+  selectedSessions: Set<number>,
+  includeEventLogs: boolean,
+): ScopeRequest {
+  const base: ScopeRequest = { include_event_logs: includeEventLogs };
+  if (scope === "all") return { ...base, sessions: "all" };
+  if (scope === "selected" && selectedSessions.size > 0) {
+    return { ...base, sessions: { ids: [...selectedSessions].sort((a, b) => a - b) } };
+  }
+  return base; // current attempt (the default scope)
+}

@@ -22,8 +22,10 @@ import { mergeEventsBySeq, type SessionEvent } from "./lib/session";
 import { isTrustedCaptureMessage } from "./lib/bridge";
 import { cmiMatches, filterEvents, sessionIds, type LogSeverity } from "./lib/search";
 import {
+  exportScopeRequest,
   findingSummary,
   terminationLabel,
+  type ExportScope,
   type SessionHistoryEntry,
 } from "./lib/history";
 import { verdictLabel } from "./lib/verdict";
@@ -90,7 +92,7 @@ function App() {
   const [viewingSession, setViewingSession] = useState<number | null>(null);
   // Export scope selection (FR-REP-03 "any subset"): the current attempt (default),
   // all sessions, or a chosen set of session ids.
-  const [exportScope, setExportScope] = useState<"current" | "all" | "selected">("current");
+  const [exportScope, setExportScope] = useState<ExportScope>("current");
   const [selectedSessions, setSelectedSessions] = useState<Set<number>>(new Set());
   // Global search (FR-UI-07) + log filters (FR-UI-02). The search term is shared
   // across the log, data model, and findings; severity/kind/session scope the log.
@@ -384,7 +386,7 @@ function App() {
 
   // Switch the export scope; default a fresh "selected" to every session so an
   // empty checkbox set never silently exports a static-only report.
-  function changeExportScope(scope: "current" | "all" | "selected") {
+  function changeExportScope(scope: ExportScope) {
     setExportScope(scope);
     if (scope === "selected" && selectedSessions.size === 0) {
       setSelectedSessions(new Set(history.map((h) => h.session_id)));
@@ -397,20 +399,6 @@ function App() {
       else next.add(id);
       return next;
     });
-  }
-  // The FR-REP-03 scope the export sends: current attempt (default), all sessions,
-  // or the chosen subset. An empty selection falls back to current so a report is
-  // never silently static-only.
-  function exportRequest(): {
-    include_event_logs: boolean;
-    sessions?: "all" | { ids: number[] };
-  } {
-    const base = { include_event_logs: includeEventLogs };
-    if (exportScope === "all") return { ...base, sessions: "all" };
-    if (exportScope === "selected" && selectedSessions.size > 0) {
-      return { ...base, sessions: { ids: [...selectedSessions].sort((a, b) => a - b) } };
-    }
-    return base; // current attempt (the default scope)
   }
 
   // The conformance panel's jump-link: scroll the triggering API call into view
@@ -439,7 +427,7 @@ function App() {
       await invoke("save_report", {
         path,
         format,
-        request: exportRequest(),
+        request: exportScopeRequest(exportScope, selectedSessions, includeEventLogs),
       });
       setExportStatus(`Saved ${format.toUpperCase()} report`);
     } catch (err) {
@@ -452,7 +440,7 @@ function App() {
     if (!pkg) return;
     try {
       const json = await invoke<string>("export_report_json", {
-        request: exportRequest(),
+        request: exportScopeRequest(exportScope, selectedSessions, includeEventLogs),
       });
       await navigator.clipboard.writeText(json);
       setExportStatus("Copied JSON to clipboard");
@@ -886,6 +874,10 @@ function App() {
                   onChange={(e) =>
                     setLogSession(e.target.value === "all" ? "all" : Number(e.target.value))
                   }
+                  // While browsing history the session switcher owns the selection;
+                  // disable this filter so the two can't desync (it shows the viewed
+                  // session, pinned, until "Return to current session").
+                  disabled={isViewingHistory}
                   aria-label="Filter by session"
                 >
                   <option value="all">all sessions</option>
