@@ -467,6 +467,30 @@ mod tests {
         );
     }
 
+    // APP-04: pathological Range headers (overflowing, inverted, garbage) must
+    // never panic — they fall back to a full response or a 416 (Prime Directive 2).
+    #[test]
+    fn pathological_range_headers_never_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("clip.mp4"), b"0123456789").unwrap();
+        for spec in [
+            "bytes=99999999999999999999-",  // start > u64::MAX
+            "bytes=18446744073709551615-0", // u64::MAX start, start>end
+            "bytes=5-2",                    // inverted
+            "bytes=-99999999999999999999",  // overflowing suffix
+            "bytes=abc-def",                // non-numeric
+            "bytes=,,,",                    // garbage
+        ] {
+            let status = serve(dir.path(), &req_range("/clip.mp4", spec)).status();
+            assert!(
+                status == StatusCode::OK
+                    || status == StatusCode::PARTIAL_CONTENT
+                    || status == StatusCode::RANGE_NOT_SATISFIABLE,
+                "range {spec:?} produced {status}"
+            );
+        }
+    }
+
     #[test]
     fn serves_a_sco_with_relative_assets_from_a_fixture() {
         // The relative-assets SCO references ./assets/style.css and ./assets/logo.svg;
