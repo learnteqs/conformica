@@ -105,7 +105,27 @@ sudo tcpdump -n "tcp[tcpflags] & tcp-syn != 0 and not (dst host 127.0.0.1 or dst
 
 ---
 
-## 3. macOS code signing (when tagging)
+## 3. APP-01 app shell — native menus + opt-in file-association
+
+The menu wiring and the file-association *construction* are unit-tested; the menu
+**rendering** and the **OS registration** are on-device. Run on each OS.
+
+- **Menus present + working** — `File ▸ Open package…` opens the picker; `File ▸
+  Export report…` exports (with a package loaded); `Help ▸ About Conformica` opens
+  the About dialog; `File ▸ Quit` exits; the `Edit` menu's Cut/Copy/Paste/Select-All
+  work in the learner-id inputs.
+  - [ ] macOS &nbsp; [ ] Windows &nbsp; [ ] Linux
+- **Tools ▸ Register "Open With" for .zip** — click it; a dialog reports the result.
+  - **Windows / Linux:** then check a SCORM `.zip` in the file manager offers
+    Conformica under "Open With" (it should **not** be the default handler).
+    - [ ] Windows &nbsp; [ ] Linux — appears in Open-With, not default
+  - **macOS:** the dialog should *explain* that macOS can't register at runtime
+    (handlers are bundle-declared), not claim success.
+    - [ ] macOS — shows the explanation, no false success
+
+---
+
+## 4. macOS code signing (when tagging)
 
 1. **Actions → release → Run workflow**, tag `v0.0.0-signtest.1` → **approve** the
    `release` environment gate.
