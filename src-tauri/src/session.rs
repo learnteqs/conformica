@@ -24,6 +24,11 @@ pub enum Transport {
 pub enum EventKind {
     /// A captured SCORM API call.
     ScormCall,
+    /// A launch began (FR-UI-06 auditability): the session-control surface acted —
+    /// a unit was launched with a chosen simulated-learner identity. Recorded so
+    /// every state-changing control (launch-with-identity, reset, force-kill) leaves
+    /// an explicit, auditable mark; not a SCORM call (the runtime checkers ignore it).
+    SessionStart,
     /// The user reset to a fresh attempt (SES-05) — an attempt boundary.
     Reset,
     /// The user force-killed the session (LCH-04) — abnormal termination.
@@ -125,6 +130,34 @@ impl SessionStore {
     pub fn start_session(&mut self) -> u64 {
         self.current_session += 1;
         self.current_session
+    }
+
+    /// Record a session-start marker for the current session (FR-UI-06): a launch
+    /// with its simulated-learner identity, so the learner editor's effect — like
+    /// reset and force-kill — leaves an explicit, auditable event. Call right after
+    /// [`start_session`](Self::start_session) so it carries the new session id and
+    /// precedes the SCO's first call. Not a SCORM call, so the runtime checkers
+    /// ignore it; it just timestamps the launch and freezes the identity into the
+    /// record. Returns the stored marker for the live UI stream.
+    pub fn record_session_start(
+        &mut self,
+        learner_id: String,
+        learner_name: String,
+    ) -> SessionEvent {
+        let event = SessionEvent {
+            seq: self.next_seq,
+            session_id: self.current_session,
+            transport: Transport::Scorm,
+            kind: EventKind::SessionStart,
+            timestamp_ms: 0,
+            function: "(session start)".to_string(),
+            args: vec![learner_id, learner_name],
+            return_value: None,
+            error_code: None,
+        };
+        self.next_seq += 1;
+        self.events.push(event.clone());
+        event
     }
 
     /// Append captured SCORM calls in order, stamping each with a monotonic
@@ -455,6 +488,22 @@ mod tests {
         assert_eq!(marker.session_id, sid); // the killed session
                                             // No new session started; the kill is in the log.
         assert_eq!(store.events().last().unwrap().kind, EventKind::ForceKill);
+    }
+
+    #[test]
+    fn session_start_marker_records_the_learner_for_audit() {
+        let mut store = SessionStore::default();
+        let id = store.start_session();
+        let marker = store.record_session_start("learner-7".to_string(), "Ada".to_string());
+        assert_eq!(marker.kind, EventKind::SessionStart);
+        assert_eq!(marker.session_id, id);
+        assert_eq!(marker.args, vec!["learner-7", "Ada"]); // FR-UI-06 audit payload
+        assert_eq!(store.events()[0].kind, EventKind::SessionStart);
+        // It is not a SCORM call: it precedes the SCO's first call and doesn't grow
+        // the call record beyond the marker + the real call.
+        store.record_scorm(vec![call("LMSInitialize", 1)]);
+        assert_eq!(store.events().len(), 2);
+        assert_eq!(store.events()[1].kind, EventKind::ScormCall);
     }
 
     #[test]

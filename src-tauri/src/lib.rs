@@ -314,10 +314,33 @@ fn content_origin() -> String {
     }
 }
 
-/// Begin a new SCORM session (the inspector calls this when a SCO launches).
+/// The simulated-learner identity a launch runs under (FR-LCH-05). Frozen at launch
+/// and recorded in the session-start marker for audit (FR-UI-06).
+#[derive(serde::Deserialize)]
+struct Learner {
+    id: String,
+    name: String,
+}
+
+/// Begin a new SCORM session (the inspector calls this when a SCO launches) under
+/// the chosen learner identity. Records a session-start marker (FR-UI-06 audit) and
+/// streams it live so the launch — like reset and force-kill — is an explicit event
+/// in the log; returns the new session id.
 #[tauri::command]
-fn start_scorm_session(state: tauri::State<'_, AppState>) -> u64 {
-    state.session.lock().unwrap().start_session()
+fn start_scorm_session(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    learner: Learner,
+) -> Result<u64, String> {
+    let marker = {
+        let mut store = state.session.lock().unwrap();
+        store.start_session();
+        store.record_session_start(learner.id, learner.name)
+    };
+    let id = marker.session_id;
+    app.emit("session:events", [marker])
+        .map_err(|err| err.to_string())?;
+    Ok(id)
 }
 
 /// Record a batch of captured SCORM API calls and stream the stored events to

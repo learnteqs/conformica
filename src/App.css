@@ -253,6 +253,107 @@ body {
   border-color: #5a3a3a;
 }
 
+/* Session-start audit marker (UI-06): understated, not a warning like reset/kill. */
+.call--session-start {
+  color: var(--muted);
+  font-style: normal;
+}
+
+/* Session history switcher (FR-SES-04): one chip per session, colored by verdict. */
+.sessions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sessions__label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.sessions__list {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 3px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.session-chip:hover {
+  border-color: var(--muted);
+}
+
+.session-chip--active {
+  background: #2f3a4d;
+  border-top-color: var(--muted);
+}
+
+/* Verdict tier accent on the chip's bottom border. */
+.session-chip--conformant {
+  border-bottom-color: var(--ok);
+}
+.session-chip--conformant-with-warnings {
+  border-bottom-color: var(--warn);
+}
+.session-chip--non-conformant {
+  border-bottom-color: #e06c6c;
+}
+.session-chip--indeterminate {
+  border-bottom-color: #8a8f9a;
+}
+
+.session-chip__live {
+  font-size: 0.6rem;
+  color: var(--ok);
+}
+
+/* Read-only history-browse banner. */
+.history-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: #2b2b31;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.history-banner__back {
+  font: inherit;
+  font-size: 0.76rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.history-banner__back:hover {
+  border-color: var(--muted);
+}
+
 .cmi {
   list-style: none;
   margin: 0 0 0.5rem;
@@ -759,6 +860,32 @@ body {
   font-size: 0.74rem;
   color: var(--ok);
   margin-left: auto;
+}
+
+/* Subset-export session picker (FR-REP-03 "any subset"). */
+.export__sessions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+}
+
+.export__session {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.export__opt select {
+  font: inherit;
+  font-size: 0.74rem;
+  background: #2c2c32;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  padding: 0.1rem 0.25rem;
 }
 
 /* Global search + log filters (FR-UI-02 / UI-07). */

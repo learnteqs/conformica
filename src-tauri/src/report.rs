@@ -115,7 +115,8 @@ pub struct RuleSet {
 pub struct FindingSet {
     #[serde(rename = "static")]
     pub static_findings: StaticFindings,
-    /// `runtime::check` output over the in-scope attempt (RT-*). Empty in static-only mode.
+    /// Runtime findings (RT-*) over the in-scope sessions — `scoped_runtime`. Empty
+    /// in static-only mode.
     pub runtime: Vec<Finding>,
 }
 
