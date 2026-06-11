@@ -29,6 +29,29 @@ pub fn note_sequencing(coverage: &mut Coverage) {
     coverage.notices.push(SEQUENCING_NOTICE.to_string());
 }
 
+/// Coverage for a package Conformica did NOT run a SCORM conformance evaluation on —
+/// a recognized-but-unsupported format (`label = Some("cmi5")`), an unrecognized one,
+/// or one it couldn't open (`label = None`). No SCORM areas ran, so the verdict
+/// (Indeterminate for an un-evaluatable format; the findings carry the specifics) is
+/// honestly qualified rather than dressed in SCORM-framed coverage that never
+/// happened (FR-CNF-03 / Prime Directive 1). Used by `get_verdict`/`build_report`
+/// whenever the package is not a supported SCORM package.
+pub fn not_evaluated(label: Option<&str>) -> Coverage {
+    let notice = match label {
+        Some(fmt) => format!(
+            "Conformica recognized {fmt} but does not evaluate it in Phase 1 (SCORM 1.2 / 2004 only) — no SCORM conformance was assessed; see the findings."
+        ),
+        None => "Conformica did not assess SCORM conformance for this package — it is not a recognized, supported SCORM package (see the findings).".to_string(),
+    };
+    Coverage {
+        areas_run: Vec::new(),
+        groups_exercised: Vec::new(),
+        groups_untested: Vec::new(),
+        notices: vec![notice],
+        session_count: 0,
+    }
+}
+
 /// What a verdict's scope actually exercised (FR-CNF-03).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Coverage {

@@ -335,10 +335,10 @@
     "static": {
       "ingest": [
         {
-          "rule_id": "ING-FORMAT-UNSUPPORTED",
+          "rule_id": "ING-HASH-UNREADABLE",
           "severity": "warning",
           "attribution": "package",
-          "message": "recognized format not yet supported"
+          "message": "could not hash the package for its identity"
         }
       ],
       "manifest": [

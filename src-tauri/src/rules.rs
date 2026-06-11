@@ -428,7 +428,19 @@ pub struct Verdict {
 /// the tier. An observed error still dominates a truncation — a violation we *did*
 /// see is real — so truncation only matters when there's no error.
 pub fn verdict_tier(findings: &[Finding]) -> VerdictTier {
-    if findings.iter().any(|f| f.severity == Severity::Error) {
+    // A package Conformica could not evaluate against a supported spec — a
+    // recognized-but-unsupported format (cmi5/xAPI/AICC) or one it could not
+    // recognize at all — yields NO conformance verdict, only Indeterminate. Checked
+    // FIRST so the unrecognized finding's load-Error severity can't masquerade as a
+    // NonConformant *conformance* verdict: Conformica never claims Conformant on a
+    // package it didn't test, nor a conformance failure it didn't evaluate (Prime
+    // Directive 1). The finding itself explains which case it is.
+    if findings.iter().any(|f| {
+        f.rule_id == ingest::RULE_FORMAT_UNSUPPORTED
+            || f.rule_id == ingest::RULE_FORMAT_UNRECOGNIZED
+    }) {
+        VerdictTier::Indeterminate
+    } else if findings.iter().any(|f| f.severity == Severity::Error) {
         VerdictTier::NonConformant
     } else if findings
         .iter()
@@ -489,6 +501,37 @@ mod tests {
         );
         assert_eq!(
             verdict_tier(&[finding("r", Severity::Error), trunc]),
+            NonConformant
+        );
+    }
+
+    #[test]
+    fn an_unevaluated_format_is_indeterminate_never_conformant_or_non_conformant() {
+        use VerdictTier::*;
+        // A recognized-but-unsupported format (cmi5/xAPI/AICC) is a Warning; without
+        // this rule it would headline "Conformant with warnings" — a false-positive
+        // conformance claim on a package Conformica never evaluated (Prime Directive 1).
+        let unsupported = finding(ingest::RULE_FORMAT_UNSUPPORTED, Severity::Warning);
+        assert_eq!(
+            verdict_tier(std::slice::from_ref(&unsupported)),
+            Indeterminate
+        );
+        // An unrecognized format is a load Error; it must NOT masquerade as a
+        // NonConformant *conformance* verdict — Conformica didn't evaluate it.
+        let unrecognized = finding(ingest::RULE_FORMAT_UNRECOGNIZED, Severity::Error);
+        assert_eq!(
+            verdict_tier(std::slice::from_ref(&unrecognized)),
+            Indeterminate
+        );
+        // The not-evaluated rule is checked first, so it wins over the error fold.
+        assert_eq!(
+            verdict_tier(&[unrecognized, finding("r", Severity::Error)]),
+            Indeterminate
+        );
+        // It does NOT fire for an actual SCORM package (no format finding): a real
+        // error there is still NonConformant.
+        assert_eq!(
+            verdict_tier(&[finding("RT-NEVER-TERMINATED", Severity::Error)]),
             NonConformant
         );
     }
