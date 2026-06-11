@@ -42,8 +42,9 @@ Build and run the real app (`npm run tauri build`; bundle paths in
 real ~100 MB package for the ingest-responsiveness check.
 
 - **Cold start ≤ 3 s** — from launching the bundle to the empty-state being
-  interactive (not the splash). Stopwatch, or `time open -W Conformica.app` (macOS) /
-  wall-clock; record the median of a few cold launches.
+  interactive (not the splash). Stopwatch / screen-recording (`open -W` measures the
+  app's whole lifetime, not readiness — don't use it); record the median of a few
+  cold launches (first launch after a reboot or `purge` is the true cold case).
   - [ ] macOS &nbsp; [ ] Windows &nbsp; [ ] Linux — ≤ 3 s
 - **UI interactive during ingestion** — load a large (≥ 100 MB) package; while it
   extracts, confirm the window is **not frozen** (it moves, the loading state

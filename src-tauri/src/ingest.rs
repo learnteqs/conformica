@@ -753,11 +753,23 @@ mod tests {
         let manifest =
             fs::read(crate::testsupport::fixtures_root().join("scorm12/minimal/imsmanifest.xml"))
                 .unwrap();
-        let big = vec![0u8; 100 * 1024 * 1024]; // 100 MB asset
-        let zip = zip_bytes(&[
-            ("imsmanifest.xml", manifest.as_slice()),
-            ("content/big.bin", big.as_slice()),
-        ]);
+        // A real 100 MB package is mostly already-compressed media, so model it as a
+        // 100 MB asset STORED uncompressed (not deflated) with a non-zero fill — so
+        // the .zip is genuinely ~100 MB and extraction does a real 100 MB read+write,
+        // not a trivial inflate of zeros written to a sparse file (which would make
+        // the number meaningless).
+        let big = vec![0xABu8; 100 * 1024 * 1024];
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let zip = {
+            let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+            w.start_file("imsmanifest.xml", SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(&manifest).unwrap();
+            w.start_file("content/big.bin", stored).unwrap();
+            w.write_all(&big).unwrap();
+            w.finish().unwrap().into_inner()
+        };
         let dir = tempfile::tempdir().unwrap();
         let zip_path = dir.path().join("pkg.zip");
         fs::write(&zip_path, &zip).unwrap();
