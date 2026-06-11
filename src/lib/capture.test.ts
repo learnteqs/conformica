@@ -46,6 +46,18 @@ describe("capture12 (against real scorm-again)", () => {
     expect(captured.length).toBeGreaterThan(64_000);
   });
 
+  it("does not note-truncate a multibyte value whose code points fit the cap", () => {
+    const { api, calls } = harness();
+    api.LMSInitialize("");
+    // 50000 astral chars = 100000 UTF-16 units (> the 70000-unit fast path) but
+    // only 50000 code POINTS (< the cap) — nothing is dropped, so no note.
+    const v = "😀".repeat(50_000);
+    api.LMSSetValue("cmi.suspend_data", v);
+    const captured = calls.find((c) => c.function === "LMSSetValue")!.args[1];
+    expect(captured).toBe(v);
+    expect(captured).not.toContain("truncated");
+  });
+
   it("captures an invalid-state call (LMSGetValue before LMSInitialize)", () => {
     const { api, calls } = harness();
     const value = api.LMSGetValue("cmi.core.lesson_status");

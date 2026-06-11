@@ -33,10 +33,14 @@ function cap(value: string): string {
   if (value.length <= MAX_CAPTURED_VALUE_CHARS) return value; // units ≤ cap ⇒ points ≤ cap
   // Truncate by code POINTS (matching the Rust char cap) without materializing a
   // huge array: the first 2×cap code units hold at least `cap` code points.
-  const head = Array.from(value.slice(0, MAX_CAPTURED_VALUE_CHARS * 2))
-    .slice(0, MAX_CAPTURED_VALUE_CHARS)
-    .join("");
-  return head + `…[truncated by Conformica: ${value.length} code units]`;
+  const points = Array.from(value.slice(0, MAX_CAPTURED_VALUE_CHARS * 2));
+  // Units exceeded the cap but the code-point count didn't (surrogate pairs) —
+  // nothing is actually dropped, so don't truncate or add a misleading note.
+  if (points.length <= MAX_CAPTURED_VALUE_CHARS) return value;
+  return (
+    points.slice(0, MAX_CAPTURED_VALUE_CHARS).join("") +
+    `…[truncated by Conformica: ${value.length} code units]`
+  );
 }
 
 const SCORM12_METHODS = [

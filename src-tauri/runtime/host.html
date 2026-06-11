@@ -67,10 +67,11 @@
         if (v.length <= MAX_CAPTURED_VALUE_CHARS) return v; // units ≤ cap ⇒ points ≤ cap
         // Truncate by code POINTS (matching the Rust char cap) without
         // materializing a huge array: 2×cap code units hold at least cap points.
-        var head = Array.from(v.slice(0, MAX_CAPTURED_VALUE_CHARS * 2))
-          .slice(0, MAX_CAPTURED_VALUE_CHARS)
-          .join("");
-        return head + "…[truncated by Conformica: " + v.length + " code units]";
+        var points = Array.from(v.slice(0, MAX_CAPTURED_VALUE_CHARS * 2));
+        // Units exceeded the cap but the point count didn't — nothing dropped.
+        if (points.length <= MAX_CAPTURED_VALUE_CHARS) return v;
+        return points.slice(0, MAX_CAPTURED_VALUE_CHARS).join("") +
+          "…[truncated by Conformica: " + v.length + " code units]";
       }
       let queue = [];
       let capturedBytes = 0;
