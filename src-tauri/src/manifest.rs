@@ -146,7 +146,7 @@ const MAX_XML_NODES: u32 = 1_000_000;
 /// becomes a re-parse/re-copy storm. Real manifests needing recovery are a few KiB;
 /// above this size we skip recovery (a single parse reports the namespace error)
 /// rather than thrash (Prime Directive 2).
-const MAX_NAMESPACE_RECOVERY_BYTES: usize = 1024 * 1024;
+const MAX_NAMESPACE_RECOVERY_BYTES: usize = 256 * 1024;
 
 /// Parse XML with the node-arena cap applied (see [`MAX_XML_NODES`]). All manifest
 /// parsing goes through here so no path can build an unbounded arena. `allow_dtd`
@@ -208,19 +208,32 @@ fn inject_root_namespace(xml: &str, prefix: &str) -> Option<String> {
 /// inside a preceding comment (a comment may contain the literal text). Indices
 /// are on ASCII `<manifest`/`<!--`/`-->` boundaries, so slicing stays valid.
 fn root_manifest_tag_end(xml: &str) -> Option<usize> {
-    let mut from = 0;
-    loop {
-        let abs = from + xml[from..].find("<manifest")?;
-        let before = &xml[..abs];
-        // Inside an unclosed comment if the last `<!--` comes after the last `-->`.
-        let in_comment = before
-            .rfind("<!--")
-            .is_some_and(|open| before.rfind("-->").is_none_or(|close| open > close));
-        if !in_comment {
-            return Some(abs + "<manifest".len());
+    // Single forward pass tracking comment state — O(n), not the O(n^2) of
+    // rfind-ing the whole prefix at every `<manifest` occurrence (which a manifest
+    // full of comment-embedded `<manifest` literals would weaponize). Byte-based so
+    // an index never lands mid-codepoint; all the markers are ASCII.
+    let bytes = xml.as_bytes();
+    let mut i = 0;
+    let mut in_comment = false;
+    while i < bytes.len() {
+        let rest = &bytes[i..];
+        if in_comment {
+            if rest.starts_with(b"-->") {
+                in_comment = false;
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if rest.starts_with(b"<!--") {
+            in_comment = true;
+            i += 4;
+        } else if rest.starts_with(b"<manifest") {
+            return Some(i + "<manifest".len());
+        } else {
+            i += 1;
         }
-        from = abs + "<manifest".len();
     }
+    None
 }
 
 /// Parse `imsmanifest.xml` into a [`Manifest`] tree plus parse-level findings.
@@ -1330,15 +1343,18 @@ mod tests {
         assert!(m2.is_none() && !f2.is_empty());
     }
 
-    // APP-04: an over-1MiB manifest with an undeclared prefix skips the namespace
-    // recovery loop (its 32x reparse/recopy storm), returning promptly.
+    // APP-04: an over-gate manifest with an undeclared prefix SKIPS the namespace
+    // recovery loop (its 32x reparse/recopy storm) — proven by the malformed-XML
+    // finding rather than the "recovered & flagged" (VAL-UNDECLARED-NS) path.
     #[test]
-    fn large_undeclared_namespace_manifest_does_not_thrash() {
+    fn large_undeclared_namespace_manifest_skips_recovery() {
         let mut xml = String::from("<manifest>");
-        xml.push_str(&"<x/>".repeat(300_000)); // ~1.2 MiB, over the recovery gate
+        xml.push_str(&"<x/>".repeat(150_000)); // ~600 KiB, over MAX_NAMESPACE_RECOVERY_BYTES
         xml.push_str("<imsss:item/></manifest>"); // imsss: is undeclared
-        let (_manifest, findings) = parse(&xml);
-        assert!(!findings.is_empty()); // reported malformed, not recovered/thrashed
+        let (manifest, findings) = parse(&xml);
+        assert!(manifest.is_none());
+        assert!(findings.iter().any(|f| f.rule_id == RULE_MALFORMED_XML));
+        assert!(!findings.iter().any(|f| f.rule_id == RULE_UNDECLARED_NS));
     }
 
     #[test]
