@@ -77,11 +77,33 @@ pub struct NavValidity {
     pub choice: Vec<String>,
 }
 
+/// Whether `id` names exactly one launchable item — the condition under which a
+/// flow position or a choice target is DETERMINATE. A missing (empty) identifier
+/// names nothing; a duplicated one is a `VAL-DUPLICATE-IDENTIFIER` error and is
+/// ambiguous. In both cases Conformica declines to navigate by that id rather than
+/// guess a first match — so `request_valid` never claims, and `resolve_nav` never
+/// performs, a navigation it cannot pin to a single unit (Prime Directive 1). (Such
+/// packages already earn a manifest-validation error; the nav model simply refuses
+/// to compound it with a wrong navigation.)
+fn determinate(items: &[FlowItem], id: &str) -> bool {
+    !id.is_empty() && items.iter().filter(|i| i.identifier == id).count() == 1
+}
+
 /// Compute the truthful nav validity for `current_id` against the flow model.
 pub fn nav_validity(manifest: &Manifest, current_id: &str) -> NavValidity {
     let items = flow_items(manifest);
-    let choice = items.iter().map(|i| i.identifier.clone()).collect();
-    let pos = items.iter().position(|i| i.identifier == current_id);
+    // `choice` lists only DETERMINATE targets — the ids `resolve_nav` would actually
+    // launch — so the valid list never claims a choice the resolver refuses (empty
+    // or duplicated ids are excluded; a duplicated id appears in neither slot).
+    let choice = items
+        .iter()
+        .map(|i| i.identifier.clone())
+        .filter(|id| determinate(&items, id))
+        .collect();
+    // continue/previous need an unambiguous current position.
+    let pos = determinate(&items, current_id)
+        .then(|| items.iter().position(|i| i.identifier == current_id))
+        .flatten();
     NavValidity {
         continue_: pos.is_some_and(|i| i + 1 < items.len()),
         previous: pos.is_some_and(|i| i > 0),
@@ -98,10 +120,18 @@ pub fn nav_validity(manifest: &Manifest, current_id: &str) -> NavValidity {
 pub fn resolve_nav(manifest: &Manifest, current_id: &str, request: &str) -> Option<FlowItem> {
     let items = flow_items(manifest);
     let request = request.trim();
-    // A choice target is absolute — it doesn't depend on the current position, and
-    // is valid iff the target is a launchable item (containers aren't in `items`).
+    // A choice target is absolute — it doesn't depend on the current position — and
+    // resolves iff it names exactly one launchable item (containers aren't in
+    // `items`; an empty or duplicated id is not determinate).
     if let Some(target_id) = parse_choice_target(request) {
+        if !determinate(&items, &target_id) {
+            return None;
+        }
         return items.into_iter().find(|i| i.identifier == target_id);
+    }
+    // continue/previous step from the current item — only if it is unambiguous.
+    if !determinate(&items, current_id) {
+        return None;
     }
     let pos = items.iter().position(|i| i.identifier == current_id)?;
     match request {
@@ -324,5 +354,48 @@ mod tests {
         // A dangling default falls back to the first organization.
         m.default_organization = Some("nope".to_string());
         assert_eq!(ids(&flow_items(&m)), vec!["x"]);
+    }
+
+    // ── Adversarial-review regressions: only DETERMINATE ids navigate ──────────
+
+    #[test]
+    fn an_empty_choice_target_is_not_listed_as_valid() {
+        // A launchable item with a MISSING identifier (id "") — already a
+        // VAL-MISSING-IDENTIFIER error — names nothing the resolver can launch, so it
+        // must NOT appear in request_valid.choice, or validity would claim a choice
+        // the resolver refuses (the invariant break the adversarial review caught;
+        // the consistency test missed it because `sco()` only builds non-empty ids).
+        let m = manifest(vec![sco(""), sco("b")]);
+        let v = nav_validity(&m, "b");
+        assert_eq!(v.choice, vec!["b".to_string()]); // "" excluded
+        assert!(resolve_nav(&m, "b", "{target=}choice").is_none());
+        // The invariant: every id validity lists actually resolves.
+        for id in &v.choice {
+            assert!(resolve_nav(&m, "b", &format!("{{target={id}}}choice")).is_some());
+        }
+    }
+
+    #[test]
+    fn duplicate_identifiers_refuse_navigation_rather_than_guessing() {
+        // A VAL-DUPLICATE-IDENTIFIER package: "a" reused at the start and the end.
+        // First-match position() would invert continue/previous for the LAST "a" and
+        // auto-advance to the wrong SCO; the model instead refuses to navigate by an
+        // ambiguous id rather than compound an already-flagged manifest with a wrong
+        // navigation (Prime Directive 1).
+        let m = manifest(vec![sco("a"), sco("b"), sco("a")]);
+        let v = nav_validity(&m, "a");
+        assert!(!v.continue_ && !v.previous); // ambiguous current → no step
+        assert_eq!(v.choice, vec!["b".to_string()]); // "a" (duplicated) not choosable
+        assert!(resolve_nav(&m, "a", "continue").is_none());
+        assert!(resolve_nav(&m, "a", "previous").is_none());
+        assert!(resolve_nav(&m, "a", "{target=a}choice").is_none());
+        // The unambiguous neighbour still navigates.
+        assert_eq!(
+            resolve_nav(&m, "b", "{target=b}choice").unwrap().identifier,
+            "b"
+        );
+        // validity ↔ resolve stay consistent across the duplicated keyspace.
+        assert_eq!(v.continue_, resolve_nav(&m, "a", "continue").is_some());
+        assert_eq!(v.previous, resolve_nav(&m, "a", "previous").is_some());
     }
 }
