@@ -387,7 +387,19 @@ fn scope_session_ids(events: &[SessionEvent], scope: &SessionScope) -> BTreeSet<
 /// Per-session metadata for the in-scope sessions, ordered by `session_id`, with
 /// the full log attached only when requested.
 fn session_reports(events: &[SessionEvent], include_logs: bool) -> Vec<SessionReport> {
-    let mut ids: Vec<u64> = events.iter().map(|e| e.session_id).collect();
+    // Exclude the package-wide CaptureTruncated marker from the appendix's session
+    // set: `scoped_events` carries it into every scope so the verdict can't launder
+    // truncation, but it keeps its ORIGINAL session_id — which may be outside the
+    // selected scope. Listing it would make the appendix claim a session the scope
+    // didn't select and that runtime/coverage never evaluated (a scope-claim lie;
+    // Prime Directive 1 — the report.rs:300 hazard via the appendix surface). The
+    // truncation still reaches the verdict via `in_session` + the runtime truncation
+    // finding, which read the marker directly.
+    let mut ids: Vec<u64> = events
+        .iter()
+        .filter(|e| e.kind != EventKind::CaptureTruncated)
+        .map(|e| e.session_id)
+        .collect();
     ids.sort_unstable();
     ids.dedup();
 
@@ -1025,6 +1037,17 @@ mod tests {
         };
         let report = build_report(&inputs, PINNED);
         assert_eq!(report.verdict.tier, VerdictTier::Indeterminate);
+        // ...and the appendix must NOT list session 1 (the truncated, out-of-scope
+        // session). The carried package-wide truncation marker keeps its original
+        // session_id; surfacing it here would make report.sessions claim a session
+        // the Ids{[2]} scope excluded and runtime/coverage never evaluated — the same
+        // scope-claim lie this PR closes, via the appendix surface (caught in the
+        // adversarial review of this change).
+        assert!(
+            !session_ids(&report).contains(&1),
+            "appendix leaked the out-of-scope truncated session: {:?}",
+            session_ids(&report)
+        );
     }
 
     #[test]
