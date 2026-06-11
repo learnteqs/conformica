@@ -130,21 +130,29 @@
         if (launchData != null) api.cmi.launch_data = launchData;
         api.cmi.entry = entry;
         // Seed adl.nav.request_valid for the flow-only model (FR-S20-06) BEFORE the
-        // SCO initializes — the setters are read-only once Initialized. No sequencing
-        // is configured, so scorm-again's own SN engine stays dormant (FR-S20-08) and
-        // the request_valid getters return these static values to the content.
-        const rv = api.cmi.adl.nav.request_valid;
-        if (navContinue) rv.continue = navContinue; // "true" / "false"
-        if (navPrevious) rv.previous = navPrevious;
-        if (navChoice) {
-          try {
+        // SCO initializes — the setters are read-only once Initialized. `adl` is a
+        // sibling of `cmi` on the API (api.adl, NOT api.cmi.adl). No sequencing is
+        // configured, so scorm-again's SN engine stays dormant (FR-S20-08) and the
+        // request_valid getters return these static values to the content. Wrapped so
+        // a seeding hiccup can NEVER stop the SCO from launching (Prime Directive 2).
+        try {
+          const rv = api.adl.nav.request_valid;
+          if (navContinue) rv.continue = navContinue; // "true" / "false"
+          if (navPrevious) rv.previous = navPrevious;
+          if (navChoice) {
             const ids = JSON.parse(navChoice);
             if (Array.isArray(ids) && ids.length) {
               const map = {};
+              // Bare item ids: that is the key `_isTargetValid` reads back. (The
+              // public `choice` setter wants `{target=ID}` keys but the reader looks
+              // up bare ids, so they don't round-trip — `setAll` stores verbatim.)
               for (const id of ids) map[String(id)] = "true";
-              rv.choice = map; // unlisted targets read "unknown", never a false "true"
+              rv.choice.setAll(map); // unlisted targets read "unknown", never a false "true"
             }
-          } catch (e) {}
+          }
+        } catch (e) {
+          // request_valid is a fidelity aid the content reads; if seeding fails the
+          // SCO still launches (with scorm-again's permissive default).
         }
         window.API_1484_11 = api;
         capture(api, METHODS_2004, "GetLastError");
