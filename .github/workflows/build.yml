@@ -31,9 +31,17 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: this only reads the repo and uploads artifacts (the Actions
+# API, not repo contents). No signing/release here — that's release.yml.
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build (${{ matrix.os }})
+    # Bound a stuck bundler rather than letting it run to the 6h default (a hung
+    # build is a CI hang, not a useful signal).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -92,14 +100,14 @@ jobs:
         run: npm run tauri build -- ${{ matrix.args }}
 
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: conformica-${{ matrix.os }}-unsigned
           # Bundles land under target/<triple?>/release/bundle/<type>/… — the
           # universal macOS build uses the target-triple subdir, the others don't.
+          # Just the installers (the .dmg already contains the .app).
           path: |
             src-tauri/target/**/release/bundle/**/*.dmg
-            src-tauri/target/**/release/bundle/**/*.app/**
             src-tauri/target/**/release/bundle/**/*.AppImage
             src-tauri/target/**/release/bundle/**/*.deb
             src-tauri/target/**/release/bundle/**/*.msi

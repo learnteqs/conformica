@@ -149,8 +149,11 @@ webview auto-advance and the content's `adl.nav.request_valid` reads (FR-S20-06/
 `multi-sco.zip` is built by `./scripts/smoke-fixtures.sh` (step 0).
 
 1. **Load** `multi-sco.zip`. **Lesson 1** auto-launches. Its on-page log should show
-   `request_valid.continue = true` and `request_valid.previous = false` — the truthful
-   flow-only values Conformica seeded (not scorm-again's `unknown` default).
+   `request_valid.continue = true`, `request_valid.previous = false`, and the choice
+   round-trip `choice.{target=sco-2} = true` / `choice.{target=nope} = unknown` — the
+   truthful flow-only values Conformica seeded (not scorm-again's `unknown` default).
+   All four lines green confirms the `request_valid` seed reaches content, including
+   the version-fragile `choice` path.
 2. It requests `continue` and terminates; **Conformica auto-launches Lesson 2** (no
    click). Lesson 2 shows both `continue` and `previous` = `true`, requests `continue`.
 3. **Lesson 3** auto-launches and shows `request_valid.continue = false (expected
@@ -160,8 +163,9 @@ webview auto-advance and the content's `adl.nav.request_valid` reads (FR-S20-06/
    each browseable read-only (FR-SES-04). The acceptance: *a 3-SCO linear course
    completed SCO-to-SCO via continue → three sessions in one package run.*
 
-- [ ] Lessons auto-advance 1→2→3, no clicks &nbsp;&nbsp;[ ] `request_valid` reads
-  true/true/false at the right SCOs &nbsp;&nbsp;[ ] exactly three sessions, walk stops at 3
+- [ ] Lessons auto-advance 1→2→3, no clicks &nbsp;&nbsp;[ ] `request_valid`
+  continue/previous/choice reads correct at the right SCOs (all green on each page)
+  &nbsp;&nbsp;[ ] exactly three sessions, walk stops at 3
 
 ---
 

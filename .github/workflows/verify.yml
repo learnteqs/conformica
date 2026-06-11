@@ -10,6 +10,10 @@ concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: verify only checks out and runs the lint/test/build suite.
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: verify (${{ matrix.os }})
