@@ -40,17 +40,19 @@ pub fn register_zip_open_with(exe: &Path) -> Result<String, String> {
     }
 }
 
-pub const MACOS_NOTE: &str =
+#[cfg(target_os = "macos")]
+const MACOS_NOTE: &str =
     "On macOS, file-type handlers are declared in the app bundle, so Conformica \
      can't register .zip at runtime without claiming it for every zip. Use \
-     drag-and-drop or Load package… — or, in Finder, a .zip's Get Info ▸ Open with.";
+     drag-and-drop or Load package... - or, in Finder, a .zip's Get Info > Open with.";
 
 // ── Pure constructors (unit-tested on any OS; the side effects below are not) ──
 // Used by the linux/windows side effects + the tests; on other targets only the
 // tests reference them, so allow dead_code rather than cfg them out of test reach.
 
 /// The freedesktop `.desktop` entry that makes the running binary an `application/zip`
-/// handler. `%f` passes the opened file path to Conformica.
+/// handler. The `Exec` program is double-quoted so a binary path with spaces (e.g.
+/// an AppImage under `~/My Apps/`) parses correctly; `%f` passes the opened file.
 #[allow(dead_code)]
 pub(crate) fn desktop_entry(exe: &str) -> String {
     format!(
@@ -58,7 +60,7 @@ pub(crate) fn desktop_entry(exe: &str) -> String {
          Type=Application\n\
          Name=Conformica\n\
          Comment=Inspect a SCORM package\n\
-         Exec={exe} %f\n\
+         Exec=\"{exe}\" %f\n\
          MimeType={ZIP_MIME};\n\
          Categories=Development;Education;\n\
          Terminal=false\n"
@@ -145,9 +147,13 @@ mod tests {
     fn desktop_entry_declares_the_zip_mime_and_passes_the_file() {
         let d = desktop_entry("/opt/conformica/conformica");
         assert!(d.contains("MimeType=application/zip;"));
-        assert!(d.contains("Exec=/opt/conformica/conformica %f")); // %f = the opened file
+        // The Exec program is double-quoted; %f passes the opened file.
+        assert!(d.contains("Exec=\"/opt/conformica/conformica\" %f"));
         assert!(d.starts_with("[Desktop Entry]"));
         assert!(d.contains("Type=Application"));
+        // A binary path with spaces stays quoted (parses as one argument).
+        let spaced = desktop_entry("/home/me/My Apps/conformica");
+        assert!(spaced.contains("Exec=\"/home/me/My Apps/conformica\" %f"));
     }
 
     #[test]
