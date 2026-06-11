@@ -167,7 +167,7 @@ _Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-or
 - [ ] Performance checks scripted per NFR-04: cold start, 100 MB ingest, event latency p95, 10k-event navigation. _(Status 2026-06-11: headless metrics scripted as `npm run perf` (100 MB ingest ≈ 0.1 s, 10k-event projection ≈ 0.002 s — both far under budget), with the 10k-event data layer gated for correctness in `npm run verify`. Cold start / event-path p95 / UI-during-ingest are on-device — procedure + budgets in `docs/PERF.md`.)_
 - [ ] Shell completion: native menus, about dialog with license inventory, OS file-association for package zips (APP-01, NFR-08). _(Status 2026-06-11: native menus (File/Edit/Tools/Help) wired to the existing actions; About dialog/NFR-08 done; file-association is opt-in via Tools ▸ "Register Open With for .zip" — runtime registration on Windows/Linux, with macOS honestly declining (bundle-declared only). Menu rendering + the OS registration are on-device — see `docs/SMOKE.md` §3.)_
 - [ ] Packaging: installers/bundles for Windows/macOS/Linux from CI.
-- [ ] Docs: README build-from-source finalized (it's marked provisional), short user quickstart.
+- [x] Docs: README build-from-source finalized (it's marked provisional), short user quickstart. _(2026-06-11: build-from-source confirmed + a "no pre-built binaries yet / CI on 3 OSes" note; added a Quickstart covering the Phase-1 SCORM load → launch → inspect → export flow.)_
 - [ ] Tag `v0.1.0` after human sign-off.
 
 **Exit:** **FSD §6 phase gate** — every Phase-1 Must FR's acceptance tests green in CI; **human checkpoint #4** — manual smoke on all three OSes with real-world packages.
