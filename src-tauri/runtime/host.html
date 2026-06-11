@@ -49,8 +49,27 @@
         "Commit", "GetLastError", "GetErrorString", "GetDiagnostic",
       ];
 
+      // APP-04: bound capture at the source so a synchronous call storm or an
+      // oversized value can't grow the queue (and the single IPC batch it flushes)
+      // without bound and OOM the webview or the Rust deserialize (Prime Directive
+      // 2). The Rust store applies the authoritative byte budget and records the
+      // honest CaptureTruncated marker; these are the transient backstop. The
+      // per-value cap mirrors src/lib/capture.ts (MAX_CAPTURED_VALUE_CHARS); the
+      // call-count cap has no testable mirror (the queue lives here), so it is
+      // exercised by the 3-OS smoke like the rest of this runtime document.
+      const MAX_CAPTURED_CALLS = 500000;
+      const MAX_CAPTURED_VALUE_CHARS = 128 * 1024;
+      function cap(v) {
+        return v.length > MAX_CAPTURED_VALUE_CHARS
+          ? v.slice(0, MAX_CAPTURED_VALUE_CHARS) +
+              "…[truncated by Conformica: " + v.length + " chars]"
+          : v;
+      }
       let queue = [];
+      let captured = 0;
       function emit(call) {
+        if (captured >= MAX_CAPTURED_CALLS) return; // storm tail dropped at source
+        captured += 1;
         queue.push(call);
         if (queue.length === 1) queueMicrotask(flush);
       }
@@ -68,8 +87,8 @@
             const returnValue = original(...args);
             emit({
               function: name,
-              args: args.map((a) => String(a)),
-              return_value: returnValue == null ? null : String(returnValue),
+              args: args.map((a) => cap(String(a))),
+              return_value: returnValue == null ? null : cap(String(returnValue)),
               error_code: String(originalGetLastError()),
               timestamp_ms: Date.now(),
             });

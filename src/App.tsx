@@ -722,6 +722,7 @@ function App() {
                 <option value="scorm-call">calls</option>
                 <option value="reset">resets</option>
                 <option value="force-kill">kills</option>
+                <option value="capture-truncated">truncations</option>
               </select>
               {sessions.length > 1 && (
                 <select

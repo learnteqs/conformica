@@ -14,6 +14,23 @@ export interface CapturedCall {
 
 type ApiObject = Record<string, (...args: unknown[]) => unknown>;
 
+/**
+ * Per-captured-value char cap (mirrors the Rust store's MAX_EVENT_VALUE_BYTES).
+ * A single oversized value — e.g. a megabyte `suspend_data` — is truncated for
+ * CAPTURE only (the SCO still receives the real value) so it can't bloat the IPC
+ * batch or the Rust deserialize (APP-04 / Prime Directive 2). Kept well above the
+ * 64000-char 2004 SPM, so length-based conformance checks still see an over-limit
+ * value. The truncation is visible (a note), never silent.
+ */
+export const MAX_CAPTURED_VALUE_CHARS = 128 * 1024;
+
+function cap(value: string): string {
+  return value.length > MAX_CAPTURED_VALUE_CHARS
+    ? value.slice(0, MAX_CAPTURED_VALUE_CHARS) +
+        `…[truncated by Conformica: ${value.length} chars]`
+    : value;
+}
+
 const SCORM12_METHODS = [
   "LMSInitialize",
   "LMSFinish",
@@ -57,8 +74,8 @@ function captureApi(
       const returnValue = original(...args);
       emit({
         function: name,
-        args: args.map((arg) => String(arg)),
-        return_value: returnValue == null ? null : String(returnValue),
+        args: args.map((arg) => cap(String(arg))),
+        return_value: returnValue == null ? null : cap(String(returnValue)),
         error_code: String(originalGetLastError()),
         timestamp_ms: now(),
       });
