@@ -225,4 +225,23 @@ describe("SCORM 2004 measure-init seeding (FR-S20-05)", () => {
       api.cmi.scaled_passing_score = "2";
     }).toThrow();
   });
+
+  it("rejects a non-canonical decimal form — which is why Rust canonicalizes before seeding", () => {
+    // scorm-again's setter regex is stricter than an xs:decimal: it rejects a leading
+    // dot, a leading '+', a bare trailing dot, and over-precision. A conformant manifest
+    // may write ".5"/"+0.6"/"1." — seeding those raw would THROW and (under host.html's
+    // catch) silently drop a value FR-S20-05 mandates. Rust canonicalizes them first, so
+    // the value the host actually receives is accepted and seeded.
+    const api = new Scorm2004API({ autocommit: false }) as unknown as SeedableApi;
+    expect(() => {
+      api.cmi.completion_threshold = ".5";
+    }).toThrow();
+    expect(() => {
+      api.cmi.scaled_passing_score = "+0.6";
+    }).toThrow();
+    // The canonical forms Rust emits instead are accepted and read back by content.
+    const ok = seeded("0.5", "0.6");
+    expect(ok.GetValue("cmi.completion_threshold")).toBe("0.5");
+    expect(ok.GetValue("cmi.scaled_passing_score")).toBe("0.6");
+  });
 });

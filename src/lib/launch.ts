@@ -68,8 +68,9 @@ export function hostUrl(
   if (target.mastery_score != null) params.set("masteryScore", target.mastery_score);
   // FR-S20-05: the 2004 measure-init thresholds the wrapper seeds onto cmi before the
   // SCO reads them. SCORM 2004 only — neither element exists in 1.2. Rust has already
-  // applied the spec gating (completedByMeasure / satisfiedByMeasure) and range checks,
-  // so a present value is always a well-formed one to seed.
+  // applied the spec gating (completedByMeasure / satisfiedByMeasure), the range
+  // checks, and canonicalized to a decimal the host's setter accepts, so a present
+  // value is ready to seed verbatim.
   if (version === "2004") {
     if (target.completion_threshold != null)
       params.set("completionThreshold", target.completion_threshold);

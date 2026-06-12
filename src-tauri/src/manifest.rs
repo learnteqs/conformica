@@ -877,10 +877,14 @@ fn parse_sequencing(item_el: Node<'_, '_>) -> Option<Sequencing> {
     })
 }
 
+/// Parse an `xs:boolean` attribute. Its lexical space is `{true, false, 1, 0}` — the
+/// sequencing control-mode flags and `completedByMeasure`/`satisfiedByMeasure` are all
+/// `xs:boolean`, so the numeric literals are accepted alongside the word forms;
+/// dropping `="1"` would silently discard a schema-valid seed (FR-S20-05).
 fn parse_bool_attr(node: Node<'_, '_>, local: &str) -> Option<bool> {
     match attr(node, local)?.trim().to_ascii_lowercase().as_str() {
-        "true" => Some(true),
-        "false" => Some(false),
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
         _ => None,
     }
 }
@@ -925,14 +929,47 @@ fn parse_scaled_passing_score(item_el: Node<'_, '_>) -> Option<String> {
     seed_in_range(&value, -1.0, 1.0)
 }
 
-/// A manifest measure becomes a CMI seed only if it is a plain decimal within the
-/// element's inclusive range; otherwise `None`. The original lexical form is kept so
-/// the seed mirrors the manifest (e.g. `"0.8"`, not `"0.8000000"`); the host's
-/// read-only setter applies its own format/range check as the final backstop. `NaN`
-/// and the infinities fail the range comparison and are rejected here.
+/// A manifest measure becomes a CMI seed only if it parses to a decimal within the
+/// element's inclusive range; otherwise `None` (`NaN`/infinities fail the range test
+/// and are rejected). The returned string is one the host's read-only setter
+/// (`scorm-again`) actually accepts: that setter re-validates with a stricter lexical
+/// regex than `f64::parse` — it requires a leading integer digit, forbids a leading
+/// `+`, a bare trailing `.`, an exponent, and caps the digits. So a value the manifest
+/// already wrote in that shape is preserved verbatim (e.g. `"0.8"`, not `"0.8000000"`),
+/// and a spec-valid-but-non-canonical `xs:decimal` (`".5"`, `"+0.6"`, `"1."`, or an
+/// over-precise/zero-padded form) is re-emitted in canonical decimal so it is still
+/// SEEDED rather than silently thrown away at the host. Either way Rust never forwards
+/// a value the host would reject and drop (FR-S20-05; Prime Directive 1).
 fn seed_in_range(value: &str, lo: f64, hi: f64) -> Option<String> {
     let parsed: f64 = value.parse().ok()?;
-    (parsed >= lo && parsed <= hi).then(|| value.to_string())
+    if !(parsed >= lo && parsed <= hi) {
+        return None;
+    }
+    if is_scorm_decimal(value) {
+        Some(value.to_string())
+    } else {
+        // Rust's f64 `Display` is the shortest round-tripping decimal with no exponent;
+        // for a value bounded to [-1, 1] that is ≤1 integer digit and ≤17 fraction
+        // digits — inside scorm-again's 10/18 caps — so the canonical form always
+        // satisfies `is_scorm_decimal`.
+        Some(parsed.to_string())
+    }
+}
+
+/// Whether `s` matches the lexical shape `scorm-again`'s 2004 real-type setters accept:
+/// `^-?[0-9]{1,10}(\.[0-9]{1,18})?$` — a mandatory leading integer digit (no leading
+/// `+` or `.`), an optional fraction of 1–18 digits (no bare trailing `.`), no
+/// exponent. Checked directly so no regex dependency is pulled in.
+fn is_scorm_decimal(s: &str) -> bool {
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (s, None),
+    };
+    let digits = |part: &str, max: usize| {
+        (1..=max).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    digits(int_part, 10) && frac_part.is_none_or(|f| digits(f, 18))
 }
 
 fn build_launch_url(base: Option<&str>, href: &str, parameters: Option<&str>) -> String {
@@ -2131,6 +2168,77 @@ mod tests {
         let target = default_launch(&parse(xml).0.unwrap()).unwrap();
         assert_eq!(target.completion_threshold.as_deref(), Some("0.8"));
         assert_eq!(target.scaled_passing_score.as_deref(), Some("0.6"));
+    }
+
+    #[test]
+    fn measure_seeds_are_canonicalized_to_a_host_acceptable_decimal() {
+        // Spec-valid xs:decimal lexical forms that scorm-again's setter regex rejects
+        // (leading dot, leading +, bare trailing dot, over-precision/zero-padding) must
+        // still be SEEDED — canonicalized — not advertised then silently dropped at the
+        // host (FR-S20-05). The adversarial review caught Rust forwarding the verbatim
+        // ".5"/"+0.6"/"1." which the host's 406-throwing setter threw away.
+        let ct = |v: &str| {
+            item_with(&format!(
+                r#"<adlcp:completionThreshold minProgressMeasure="{v}"/>"#
+            ))
+            .completion_threshold
+        };
+        assert_eq!(ct(".5").as_deref(), Some("0.5"));
+        assert_eq!(ct("+0.5").as_deref(), Some("0.5"));
+        assert_eq!(ct("1.").as_deref(), Some("1"));
+        assert_eq!(ct("0.5000000000000000000").as_deref(), Some("0.5")); // 19 frac digits
+        assert_eq!(ct("00000000000.5").as_deref(), Some("0.5")); // 11 int digits
+                                                                 // A form the host already accepts is preserved verbatim (no gratuitous rewrite).
+        assert_eq!(ct("0.8").as_deref(), Some("0.8"));
+        assert_eq!(ct("0.50").as_deref(), Some("0.50"));
+        assert_eq!(ct("1").as_deref(), Some("1"));
+        assert_eq!(ct("0").as_deref(), Some("0"));
+        // scaled_passing_score canonicalizes its own forms, including a valid negative.
+        let sps = |v: &str| {
+            item_with(&format!(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective satisfiedByMeasure="true" objectiveID="p"><imsss:minNormalizedMeasure>{v}</imsss:minNormalizedMeasure></imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            ))
+            .scaled_passing_score
+        };
+        assert_eq!(sps("+0.6").as_deref(), Some("0.6"));
+        assert_eq!(sps("-.5").as_deref(), Some("-0.5"));
+        assert_eq!(sps("-0.5").as_deref(), Some("-0.5")); // already canonical → preserved
+    }
+
+    #[test]
+    fn xs_boolean_numeric_literals_gate_the_measure_seeds() {
+        // completedByMeasure / satisfiedByMeasure are xs:boolean: "1"/"0" are valid
+        // lexical forms and must be honored, not dropped (FR-S20-05).
+        // completedByMeasure="1" with no measure → the 1.0 default.
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold completedByMeasure="1"/>"#)
+                .completion_threshold
+                .as_deref(),
+            Some("1.0")
+        );
+        // completedByMeasure="0" with no measure → unset (same as "false").
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold completedByMeasure="0"/>"#)
+                .completion_threshold,
+            None
+        );
+        // satisfiedByMeasure="1" gates scaled_passing_score on.
+        assert_eq!(
+            item_with(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective satisfiedByMeasure="1" objectiveID="p"><imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure></imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            )
+            .scaled_passing_score
+            .as_deref(),
+            Some("0.6")
+        );
+        // satisfiedByMeasure="0" → not seeded.
+        assert_eq!(
+            item_with(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective satisfiedByMeasure="0" objectiveID="p"><imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure></imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            )
+            .scaled_passing_score,
+            None
+        );
     }
 
     #[test]

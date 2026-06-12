@@ -137,11 +137,12 @@
         api.cmi.entry = entry;
         // FR-S20-05: seed the manifest-derived measure thresholds the SCO reads
         // (read-only to content, so set on cmi directly, not via SetValue). scorm-again
-        // RANGE-VALIDATES these on assignment (completion_threshold 0..1,
-        // scaled_passing_score -1..1) and THROWS on a bad value even before Initialize —
-        // wrapped so a malformed manifest value can NEVER abort the launch (Prime
-        // Directive 2). Rust only ever passes a well-formed in-range value, so the catch
-        // is a backstop, not a path; a rejected value simply leaves the element empty.
+        // VALIDATES these on assignment — a stricter decimal regex AND a range check
+        // (completion_threshold 0..1, scaled_passing_score -1..1) — and THROWS on a bad
+        // value even before Initialize. Rust already gates the range AND canonicalizes
+        // to a form this setter accepts, so the catch is defense-in-depth, not an
+        // expected path; it guarantees that even an unforeseen value can NEVER abort the
+        // launch (Prime Directive 2) — a rejected value just leaves the element empty.
         try {
           if (completionThreshold != null) api.cmi.completion_threshold = completionThreshold;
           if (scaledPassingScore != null) api.cmi.scaled_passing_score = scaledPassingScore;
