@@ -871,7 +871,11 @@ mod tests {
     }
 
     type Fixture = (&'static str, fn() -> ReportInputs);
-    const FIXTURES: &[Fixture] = &[("clean", clean_inputs), ("rich", rich_inputs)];
+    const FIXTURES: &[Fixture] = &[
+        ("clean", clean_inputs),
+        ("rich", rich_inputs),
+        ("markers", markers_inputs),
+    ];
 
     // APP-04 round-3 regression / Prime Directive 1: a scoped report must NOT
     // launder a package-wide truncation that falls outside the chosen scope. Here
@@ -945,6 +949,52 @@ mod tests {
             request: ScopeRequest {
                 sessions,
                 include_event_logs: false,
+                include_cmi_dump: false,
+            },
+        }
+    }
+
+    /// A package whose appendix carries the lifecycle markers (FR-SES-01/05, UI-06,
+    /// LCH-04), not just SCORM calls: session 1 launches (session-start), runs clean,
+    /// is reset (reset); session 2 launches (session-start), initializes, and is
+    /// force-killed (force-kill — abnormal end). With `include_event_logs` and the
+    /// `All` scope, every one of those `kind`s lands in the exported `events` — so this
+    /// fixture is the schema guard for the real export shape (the published
+    /// `sessionEvent.kind` enum must admit every marker the store can emit, not only
+    /// `scorm-call`). `capture-truncated` can't be reached cheaply (a 32 MiB storm),
+    /// so the exhaustive `every_event_kind_*` test covers it.
+    fn markers_inputs() -> ReportInputs {
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_session_start("learner-1".to_string(), "Pat Learner".to_string());
+        store.record_scorm(vec![
+            plain("LMSInitialize"),
+            set("cmi.core.lesson_status", "completed", "0"),
+            plain("LMSFinish"),
+        ]);
+        store.record_reset();
+        store.start_session();
+        store.record_session_start("learner-2".to_string(), "Sam Learner".to_string());
+        store.record_scorm(vec![plain("LMSInitialize")]);
+        store.record_force_kill();
+        ReportInputs {
+            package: LoadResult {
+                name: "markers.zip".to_string(),
+                sha256: "1".repeat(64),
+                format: Some(Format::Scorm {
+                    version: ScormVersion::V12,
+                }),
+                label: Some("SCORM 1.2".to_string()),
+                findings: Vec::new(),
+            },
+            manifest_findings: Vec::new(),
+            events: store.events().to_vec(),
+            version: "12",
+            mastery: None,
+            declares_sequencing: false,
+            request: ScopeRequest {
+                sessions: SessionScope::All,
+                include_event_logs: true,
                 include_cmi_dump: false,
             },
         }
@@ -1145,6 +1195,54 @@ mod tests {
                 errors.is_empty(),
                 "{name} failed schema validation:\n{}",
                 errors.join("\n")
+            );
+        }
+    }
+
+    /// Prime Directive 1 + FR-REP-01: every event `kind` the store can emit must be a
+    /// value the published `sessionEvent.kind` enum admits — otherwise a valid export
+    /// (one carrying a `session-start` or `capture-truncated` marker) would fail
+    /// validation against Conformica's own contract. The `markers` fixture exercises
+    /// the cheaply-reachable markers end-to-end; this guards the full set, including
+    /// `capture-truncated` (which needs a 32 MiB storm to reach). The match is
+    /// exhaustive, so a new `EventKind` variant fails to compile until it is mapped
+    /// here and added to the schema enum.
+    #[test]
+    fn every_event_kind_is_a_published_schema_enum_value() {
+        let schema_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../schemas/conformica-report.v1.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&schema_path).unwrap()).unwrap();
+        let allowed: Vec<&str> = schema["$defs"]["sessionEvent"]["properties"]["kind"]["enum"]
+            .as_array()
+            .expect("sessionEvent.kind.enum is an array")
+            .iter()
+            .map(|v| v.as_str().expect("enum values are strings"))
+            .collect();
+
+        for kind in [
+            EventKind::ScormCall,
+            EventKind::SessionStart,
+            EventKind::Reset,
+            EventKind::ForceKill,
+            EventKind::CaptureTruncated,
+        ] {
+            let expected = match kind {
+                EventKind::ScormCall => "scorm-call",
+                EventKind::SessionStart => "session-start",
+                EventKind::Reset => "reset",
+                EventKind::ForceKill => "force-kill",
+                EventKind::CaptureTruncated => "capture-truncated",
+            };
+            assert_eq!(
+                serde_json::to_value(kind).unwrap().as_str().unwrap(),
+                expected,
+                "EventKind serde rename drifted from the kebab-case the schema documents"
+            );
+            assert!(
+                allowed.contains(&expected),
+                "EventKind {expected:?} is absent from the published schema's \
+                 sessionEvent.kind enum: {allowed:?}"
             );
         }
     }
