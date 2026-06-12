@@ -796,7 +796,8 @@ fn file_exists(path: String) -> bool {
 /// The CMI data-model tree projected from the captured calls (FR-UI-03).
 #[tauri::command]
 fn get_cmi_model(state: tauri::State<'_, AppState>) -> Vec<cmi::CmiElement> {
-    cmi::project(state.session.lock().unwrap().events())
+    let version = scorm_version(&state);
+    cmi::project(state.session.lock().unwrap().events(), version)
 }
 
 /// The LMS-accumulated `total_time` for the current attempt (SES-05), or `None`

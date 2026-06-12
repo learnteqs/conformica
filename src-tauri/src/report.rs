@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cmi::{self, CmiElement};
 use crate::coverage::{self, Coverage};
 use crate::findings::{Finding, Severity};
 use crate::ingest::Format;
@@ -57,6 +58,11 @@ pub struct Report {
     pub ruleset: RuleSet,
     pub findings: FindingSet,
     pub sessions: Vec<SessionReport>,
+    /// The current attempt's CMI data model (the FR-UI-03 projection), present only
+    /// when `scope.include_cmi_dump`. Identical to the live data browser — one entry
+    /// per element with its current value, content-side permission, and write history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cmi_dump: Option<Vec<CmiElement>>,
     pub coverage: Coverage,
     pub verdict: VerdictRef,
 }
@@ -309,6 +315,13 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
             runtime,
         },
         sessions: session_reports(&scoped, inp.request.include_event_logs),
+        // FR-REP-03: the CMI dump is the current attempt's data model, identical to the
+        // live browser (`get_cmi_model`) — projected from the full log so a reset's
+        // empty model is honestly empty regardless of the report's session scope.
+        cmi_dump: inp
+            .request
+            .include_cmi_dump
+            .then(|| cmi::project(&inp.events, inp.version)),
         coverage,
         verdict: VerdictRef {
             tier,
@@ -584,6 +597,11 @@ pub fn render_html(report: &Report) -> String {
         h.push_str("</section>\n");
     }
 
+    // Optional CMI data-model dump (FR-REP-03), present only when requested.
+    if let Some(dump) = &report.cmi_dump {
+        cmi_dump_section(&mut h, dump);
+    }
+
     // Mandatory simulated-learner disclosure.
     h.push_str(&format!(
         "<footer class=\"note\">\n<p>{}</p>\n",
@@ -673,6 +691,24 @@ fn findings_table(h: &mut String, title: &str, findings: &[Finding]) {
             esc(&f.message),
             esc(f.citation.as_deref().unwrap_or("")),
             esc(&where_),
+        ));
+    }
+    h.push_str("</tbody>\n</table>\n</section>\n");
+}
+
+fn cmi_dump_section(h: &mut String, dump: &[CmiElement]) {
+    h.push_str(
+        "<section class=\"cmi\">\n<h2>CMI data model</h2>\n<table>\n\
+         <thead><tr><th>element</th><th>value</th><th>perm</th><th>writes</th></tr></thead>\n<tbody>\n",
+    );
+    for el in dump {
+        h.push_str(&format!(
+            "<tr><td class=\"mono\">{}</td><td class=\"mono\">{}</td>\
+             <td class=\"mono\">{}</td><td class=\"mono\">{}</td></tr>\n",
+            esc(&el.element),
+            esc(&el.value),
+            esc(el.permission),
+            el.writes.len(),
         ));
     }
     h.push_str("</tbody>\n</table>\n</section>\n");
@@ -1215,6 +1251,45 @@ mod tests {
                 errors.join("\n")
             );
         }
+    }
+
+    /// FR-REP-03: `include_cmi_dump` actually embeds the data model (the flag was
+    /// previously threaded through and echoed in `scope` but never built anything — a
+    /// report advertising a section it didn't deliver). Off by default; on → the live
+    /// projection, and the dump-bearing report still validates against the schema.
+    #[test]
+    fn include_cmi_dump_embeds_the_current_attempt_data_model() {
+        let mut inputs = clean_inputs(); // a clean 2004 attempt with an accepted write
+        assert!(build_report(&inputs, PINNED).cmi_dump.is_none());
+
+        inputs.request.include_cmi_dump = true;
+        let report = build_report(&inputs, PINNED);
+        let dump = report
+            .cmi_dump
+            .as_ref()
+            .expect("dump present when requested");
+        let status = dump
+            .iter()
+            .find(|e| e.element == "cmi.completion_status")
+            .expect("the accepted completion_status write is in the dump");
+        assert_eq!(status.value, "completed");
+        assert_eq!(status.permission, "rw");
+
+        let schema_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../schemas/conformica-report.v1.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&schema_path).unwrap()).unwrap();
+        let validator = jsonschema::validator_for(&schema).expect("schema compiles");
+        let instance = serde_json::to_value(&report).unwrap();
+        assert!(
+            validator.iter_errors(&instance).next().is_none(),
+            "dump-bearing report fails schema validation"
+        );
+
+        // The HTML report renders the dump when present (no silent omission).
+        let html = render_html(&report);
+        assert!(html.contains("CMI data model"));
+        assert!(html.contains("cmi.completion_status"));
     }
 
     /// Prime Directive 1 + FR-REP-01: every event `kind` the store can emit must be a

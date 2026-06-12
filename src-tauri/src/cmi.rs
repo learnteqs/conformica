@@ -36,13 +36,17 @@ fn is_set(function: &str) -> bool {
     function == "LMSSetValue" || function == "SetValue"
 }
 
-/// Content-side permission of a data-model element. Only `session_time` and
-/// `exit` are write-only (content sets them but can't read them back — error
-/// 404/405); everything content can successfully set is read/write. (Read-only
-/// elements are unreachable here; a write to one is rejected, so it's never data.)
-fn permission(element: &str) -> &'static str {
+/// Content-side permission of a data-model element, for `version` (`"12"`/`"2004"`).
+/// `session_time` and `exit` are write-only in both versions (content sets them but
+/// can't read them back — error 404/405). The whole `cmi.interactions.*` group is
+/// write-only in **SCORM 1.2** (a read returns error 405) but read/write in 2004, so
+/// the label depends on the version. Everything else content can successfully set is
+/// read/write. (Read-only elements are unreachable here; a write to one is rejected,
+/// so it's never data.)
+fn permission(element: &str, version: &str) -> &'static str {
     match element {
         "cmi.core.session_time" | "cmi.session_time" | "cmi.core.exit" | "cmi.exit" => "wo",
+        e if version == "12" && e.starts_with("cmi.interactions.") => "wo",
         _ => "rw",
     }
 }
@@ -50,8 +54,10 @@ fn permission(element: &str) -> &'static str {
 /// Project successful `SetValue` calls into the data-model tree: one entry per
 /// element (sorted by path), each with its current value and write history. A
 /// write counts only if the LMS accepted it (error code "0") — a rejected write
-/// (read-only / bad type) isn't data.
-pub fn project(events: &[SessionEvent]) -> Vec<CmiElement> {
+/// (read-only / bad type) isn't data. `version` (`"12"`/`"2004"`) selects the
+/// content-side permission for elements that differ across versions (1.2 interactions
+/// are write-only; see [`permission`]).
+pub fn project(events: &[SessionEvent], version: &str) -> Vec<CmiElement> {
     // A reset starts a fresh attempt with an empty data model (SES-05); scope to
     // the events after the last reset so the browser reflects the current attempt.
     let events = current_attempt(events);
@@ -72,7 +78,7 @@ pub fn project(events: &[SessionEvent]) -> Vec<CmiElement> {
             .or_insert_with(|| CmiElement {
                 element: element.clone(),
                 value: String::new(),
-                permission: permission(element),
+                permission: permission(element, version),
                 writes: Vec::new(),
             });
         entry.value = value.clone();
@@ -319,10 +325,14 @@ mod tests {
     }
 
     fn project_of(calls: Vec<ScormCall>) -> Vec<CmiElement> {
+        project_of_version(calls, "12")
+    }
+
+    fn project_of_version(calls: Vec<ScormCall>, version: &str) -> Vec<CmiElement> {
         let mut store = SessionStore::default();
         store.start_session();
         store.record_scorm(calls);
-        project(store.events())
+        project(store.events(), version)
     }
 
     #[test]
@@ -362,7 +372,7 @@ mod tests {
 
     #[test]
     fn an_empty_stream_projects_nothing() {
-        assert!(project(&[]).is_empty());
+        assert!(project(&[], "12").is_empty());
     }
 
     #[test]
@@ -376,6 +386,34 @@ mod tests {
         assert_eq!(perm("cmi.core.lesson_status"), "rw");
         assert_eq!(perm("cmi.core.session_time"), "wo"); // write-only
         assert_eq!(perm("cmi.core.exit"), "wo"); // write-only
+    }
+
+    #[test]
+    fn interactions_are_write_only_in_1_2_but_read_write_in_2004() {
+        // SCORM 1.2 interactions are write-only (a read returns 405); the browser must
+        // not advertise them as read/write. 2004 interactions are read/write. The
+        // permission label therefore depends on the package version.
+        let v12 = project_of_version(
+            vec![
+                set("cmi.interactions.0.id", "q1", "0"),
+                set("cmi.interactions.0.student_response", "a", "0"),
+            ],
+            "12",
+        );
+        let perm12 = |el: &str| v12.iter().find(|e| e.element == el).unwrap().permission;
+        assert_eq!(perm12("cmi.interactions.0.id"), "wo");
+        assert_eq!(perm12("cmi.interactions.0.student_response"), "wo");
+
+        let v2004 = project_of_version(
+            vec![
+                set("cmi.interactions.0.id", "q1", "0"),
+                set("cmi.interactions.0.learner_response", "a", "0"),
+            ],
+            "2004",
+        );
+        let perm2004 = |el: &str| v2004.iter().find(|e| e.element == el).unwrap().permission;
+        assert_eq!(perm2004("cmi.interactions.0.id"), "rw");
+        assert_eq!(perm2004("cmi.interactions.0.learner_response"), "rw");
     }
 
     fn events_of(calls: Vec<ScormCall>) -> Vec<SessionEvent> {
@@ -422,7 +460,7 @@ mod tests {
         store.start_session();
         store.record_scorm(vec![set("cmi.core.lesson_status", "completed", "0")]);
         store.record_reset();
-        assert!(project(store.events()).is_empty());
+        assert!(project(store.events(), "12").is_empty());
     }
 
     #[test]
