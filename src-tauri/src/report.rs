@@ -1210,9 +1210,10 @@ mod tests {
             // (not the production `verdict_tier`), so the published recompute
             // instructions a third party follows are themselves under test.
             let has = |sev: Severity| union.iter().any(|f| f.severity == sev);
-            let truncated = union
-                .iter()
-                .any(|f| f.rule_id == crate::runtime::RULE_CAPTURE_TRUNCATED);
+            let indeterminate_post_error = union.iter().any(|f| {
+                f.rule_id == crate::runtime::RULE_CAPTURE_TRUNCATED
+                    || f.rule_id == crate::manifest::RULE_UNDECLARED_NS_FOREIGN
+            });
             let not_evaluated = union.iter().any(|f| {
                 f.rule_id == crate::ingest::RULE_FORMAT_UNSUPPORTED
                     || f.rule_id == crate::ingest::RULE_FORMAT_UNRECOGNIZED
@@ -1221,7 +1222,7 @@ mod tests {
                 "indeterminate"
             } else if has(Severity::Error) {
                 "non-conformant"
-            } else if truncated {
+            } else if indeterminate_post_error {
                 "indeterminate"
             } else if has(Severity::Warning) {
                 "conformant-with-warnings"

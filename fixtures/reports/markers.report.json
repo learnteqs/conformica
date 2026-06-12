@@ -4,7 +4,7 @@
   "tool": {
     "name": "conformica",
     "version": "0.1.0",
-    "ruleset_version": "2"
+    "ruleset_version": "3"
   },
   "generated_at": "1970-01-01T00:00:00Z",
   "mode": "session",
@@ -115,8 +115,16 @@
       },
       {
         "id": "VAL-UNDECLARED-NS",
-        "title": "Namespace prefix used but not declared",
-        "severity": "error",
+        "title": "Known SCORM namespace prefix used but not declared",
+        "severity": "warning",
+        "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-UNDECLARED-NS-FOREIGN",
+        "title": "Unknown namespace prefix used but not declared",
+        "severity": "warning",
         "citation": "[SCORM12]/[SCORM2004] CAM",
         "area": "manifest",
         "attribution": "package"
