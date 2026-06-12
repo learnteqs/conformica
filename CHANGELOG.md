@@ -1,0 +1,131 @@
+# Changelog
+
+All notable changes to Conformica are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+> **Draft for maintainer review.** The `0.1.0` entry below is finalized at tag time,
+> after the 3-OS on-device smoke sign-off (`docs/release-signoff-v0.1.0.md`). Set the
+> release date on the `[0.1.0]` heading when you tag.
+
+## [0.1.0] — unreleased (pending 3-OS on-device smoke sign-off)
+
+First public release. Conformica is a **local-first, MIT-licensed conformance lab for
+e-learning content** — think Wireshark or Postman, but for learning packages: load a
+course, watch every conversation it has with the LMS, and get told exactly where it
+conforms and where it breaks. Nothing is uploaded; everything runs on your machine.
+
+**This release covers SCORM 1.2 and SCORM 2004 (all editions).** xAPI, cmi5, and AICC
+are planned for later phases (see *Not in this release*).
+
+### Load & inspect
+
+- Drag-drop or open a `.zip` package → extracted to a per-package temp workspace, with
+  zip-slip / path-escape rejection and orphan-workspace cleanup.
+- Ingestion findings for truncated, encrypted, or unreadable archives — the app stays
+  usable and tells you what went wrong.
+- Format detection from the package descriptor (SCORM / cmi5 / xAPI / AICC); an
+  unrecognized package says what it looked for, and a recognized-but-unsupported one
+  says so plainly rather than guessing.
+- Manifest parsing and structural validation in a single pass (no first-error abort):
+  malformed XML, missing `<organizations>`, dangling `identifierref`, missing `href`,
+  duplicate identifiers, missing/unreferenced files — each a distinct finding with a
+  spec citation. `<imsss:sequencing>` is parsed for display only (never executed).
+- Manifest tree with SCO/Asset typing, launchability, and per-node validation status.
+- SHA-256 recorded at load; recent-packages list.
+
+### Live runtime (SCORM 1.2 & 2004)
+
+- Content launches into a sandboxed content frame hosting a real `scorm-again` LMS API
+  (no commit URL); the SCO's synchronous `findAPI` resolves in-frame.
+- Every API call is captured in order and streamed to the inspector live — a complete,
+  reload-surviving session event log with filters (text / severity / kind / session),
+  global search, and copy-as-JSON.
+- **CMI data-model browser**: live values, per-element write history, and the
+  content-side permission for each element (read/write vs write-only, version-correct —
+  SCORM 1.2 interactions are shown write-only).
+- Manifest-fed initialization: learner identity, `launch_data`, 1.2 `masteryscore`, and
+  the 2004 measure thresholds (`completionThreshold` → `cmi.completion_threshold`, and
+  the primary objective's `minNormalizedMeasure` → `cmi.scaled_passing_score` when
+  `satisfiedByMeasure="true"`).
+- Session lifecycle: terminate, force-kill (→ abnormal-termination session + a
+  never-terminated finding), suspend/resume (restored `suspend_data`, `entry="resume"`),
+  reset-to-fresh-attempt, and derived `total_time` accumulation.
+- Multi-SCO flow navigation (continue / previous / choice in tree order); a linear
+  course is walkable end to end. `adl.nav.request_valid.*` reads reflect the real
+  flow-only model and never claim a navigation that can't be performed.
+- Session history: browse past sessions read-only, with a session switcher coloured by
+  per-session verdict; every session-control action writes an audit event.
+
+### Conformance verdict — coverage-qualified and honest
+
+- A pure rule engine over the captured session: SCORM 1.2 (S12-04) and 2004 (S20-04)
+  rule sets — lifecycle legality, status/vocabulary, exit/entry consistency, SPM
+  overruns, interaction/objective rules, mastery-score analysis (informational).
+- **Every verdict is coverage-qualified** — it states which rule areas ran and which
+  data-model elements were and weren't exercised, so a "conformant" never overstates
+  what was tested.
+- **Conformica refuses to lie about conformance.** A package it could not evaluate
+  against a supported spec (recognized-but-unsupported, unrecognized, or no detected
+  format) is **Indeterminate — not certified**, never "conformant". A capture truncated
+  by the safety budget is likewise Indeterminate, not a clean pass.
+- Findings are attributed (content vs package vs environment), with both-sided wording
+  when attribution is uncertain.
+- A package that declares sequencing gets the verbatim "sequencing declared but not
+  exercised — navigation tested in flow-only mode" notice; Conformica issues no
+  sequencing verdicts (it does not execute IMS Simple Sequencing).
+
+### Report export
+
+- **JSON report** against a versioned, in-repo JSON Schema — self-describing, and the
+  verdict is recomputable from the findings alone (CI asserts both).
+- **HTML report** — a single self-contained file, inline CSS, zero external references,
+  readable without JavaScript.
+- Selectable scope: which sessions to include, optional full event-log embedding, and an
+  optional CMI data-model dump — each scoped consistently so a report never mixes data
+  from sessions it doesn't describe. A mandatory note discloses that learner identity is
+  simulated.
+
+### Safety & privacy
+
+- **Zero egress by construction** — no HTTP client, the in-process server binds loopback
+  only, and content is served under a `connect-src 'none'` CSP; nothing leaves the
+  machine. (CI guards these invariants; full packet-capture confirmation is part of the
+  on-device smoke.)
+- Content isolation: the package runs cross-origin to the inspector and cannot reach the
+  app's IPC, navigate the top window, or read the inspector DOM. A self-checking hostile
+  fixture exercises each forbidden action.
+- Fuzz-hardened ingest and runtime: a malformed/adversarial package corpus (zip bombs,
+  XML node bombs, undeclared-namespace storms, call storms, oversized values) produces
+  zero process aborts — any package-induced crash is treated as release-blocking.
+
+### Packaging & platforms
+
+- Installers built for all three desktop OSes from CI: a universal macOS `.dmg`
+  (signed + notarized), an Ubuntu AppImage / `.deb`, and a Windows `.msi` / `.exe`.
+  The Windows installer is **unsigned** in this release (Authenticode signing is a
+  tracked follow-up). A continuous unsigned 3-OS bundle build also runs on packaging
+  changes, so a bundle-config regression is caught in CI.
+- Native menus (File / Edit / Tools / Help), an About dialog with a license inventory,
+  and opt-in OS file-association for `.zip` packages (Windows/Linux; macOS declines
+  honestly).
+
+### Not in this release
+
+- **xAPI, cmi5, and AICC** — planned for Phases 2–3.
+- A handful of Phase-1 polish items are deferred to a later pass: recording a resume as
+  a launch event (LCH-04), wall-clock (vs attempt-epoch) timestamps on lifecycle
+  markers, jump-links from a CMI element to its write events in the data-model browser,
+  and manifest line numbers in findings. (The conformance panel's jump-links to
+  triggering events did ship.)
+- Some acceptance criteria are confirmed **on-device** rather than in headless CI (the
+  3-OS isolation legs, menu rendering, packet-capture zero-egress, cold-start/latency,
+  and the multi-SCO walk) — see `docs/smoke-checklist.md`.
+
+### Install
+
+No pre-built binaries are published independently of releases. With this tag, CI
+attaches the installers above to a draft release; or build from source — see the README
+(`npm run verify` and the release builds run on macOS, Windows, and Linux in CI).
+
+[0.1.0]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0
