@@ -40,10 +40,19 @@ pub const RULE_SUSPEND_DATA_SPM: &str = "RT-SUSPEND-DATA-SPM";
 /// `suspend_data` is empty/unset — there is nothing to restore on resume (S12-04
 /// exit/entry consistency). A logical inconsistency the LMS accepts.
 pub const RULE_EXIT_CONSISTENCY: &str = "RT-EXIT-CONSISTENCY";
-/// Content wrote an invalid `cmi.interactions.*` value the LMS rejected — a
+/// Content wrote an invalid `cmi.interactions.*` VALUE the LMS rejected — a
 /// `learner_response`/`student_response` not matching the interaction `type`, an
-/// out-of-vocabulary `result`, or a write before `type` was set (S20-04).
+/// out-of-vocabulary `result`, or a write before `type` was set (S20-04). A rejection
+/// because the element is *unwritable* (a read-only `_count`/`_children` keyword) is NOT
+/// this rule — that is the informational [`RULE_READONLY_WRITE`].
 pub const RULE_INTERACTION_RESPONSE: &str = "RT-INTERACTION-RESPONSE";
+/// Content attempted to SET a read-only / keyword data-model element (the LMS rejected
+/// it: 1.2 → 402 keyword / 403 read-only; 2004 → 404). The element is LMS-maintained
+/// and unwritable, so the attempt is harmless — the LMS refused it and no state changed.
+/// **Informational** (never moves the verdict): a conformant SCO doesn't write these,
+/// but a correctly-rejected write is a content quirk, not a conformance failure — and
+/// it is a STRUCTURAL refusal, not the bad-VALUE rejection the vocab rules flag.
+pub const RULE_READONLY_WRITE: &str = "RT-READONLY-WRITE";
 /// Content set `adl.nav.request` to a value the LMS rejected — not a legal
 /// navigation request (S20-04 / S20-06).
 pub const RULE_NAV_REQUEST: &str = "RT-NAV-REQUEST";
@@ -245,7 +254,8 @@ pub fn check(
     findings.extend(check_objective_ids(events));
     findings.extend(check_suspend_data_spm(events, version));
     findings.extend(check_exit_consistency(events));
-    findings.extend(check_interaction_responses(events));
+    findings.extend(check_interaction_responses(events, version));
+    findings.extend(check_readonly_writes(events, version));
     findings.extend(check_nav_requests(events));
     findings.extend(check_credit_mode(events));
     findings.extend(check_mastery_score(events, version, mastery_score));
@@ -577,10 +587,66 @@ fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
     findings
 }
 
-/// RT-INTERACTION-RESPONSE: a rejected write to a `cmi.interactions.*` element —
-/// content sent an interaction value the LMS refused (type/response mismatch,
-/// out-of-vocabulary result, or a write before `type` was set).
-fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
+/// Whether the LMS refused this SET because the `element` is UNWRITABLE — a read-only
+/// element or a `_count`/`_children` keyword — distinct from a VALUE rejection
+/// (type/vocabulary/range/index). Read-only codes are authoritative and element-agnostic
+/// (1.2 → 403, 2004 → 404). But 1.2 reuses **402** for BOTH "set a keyword" AND "non-
+/// sequential array index" (a writable element rejected for a bad index, e.g.
+/// `cmi.interactions.1.id` before index 0 — a genuine content fault), so a 402 only
+/// counts as unwritable when the element actually IS a keyword; otherwise it stays a real
+/// interaction error. (2004 returns 351, not 404, for a gapped index, so 404 is unambiguous.)
+/// Codes pinned by the `fidelity.scorm12`/`scorm2004` self-tests.
+fn is_unwritable_element_error(element: &str, code: &str, version: &str) -> bool {
+    match version {
+        "2004" => code == "404",
+        _ => code == "403" || (code == "402" && is_keyword_element(element)),
+    }
+}
+
+/// A read-only array-count / children keyword (`*._count` / `*._children`) — never
+/// settable in any version.
+fn is_keyword_element(element: &str) -> bool {
+    element.ends_with("._count") || element.ends_with("._children")
+}
+
+/// RT-READONLY-WRITE (informational): content SET a read-only / keyword element and the
+/// LMS refused it (unwritable). Harmless — nothing changed — but a conformant SCO does
+/// not write LMS-maintained elements. Never moves the verdict.
+fn check_readonly_writes(events: &[SessionEvent], version: &str) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for e in calls_while_initialized(events) {
+        if !is_set(&e.function) {
+            continue;
+        }
+        let Some(element) = e.args.first() else {
+            continue;
+        };
+        let Some(code) = e.error_code.as_deref() else {
+            continue;
+        };
+        if is_unwritable_element_error(element, code, version) {
+            findings.push(cf(
+                RULE_READONLY_WRITE,
+                Severity::Info,
+                e.seq,
+                format!(
+                    "content attempted to write the read-only element {element} (seq {}); \
+                     the LMS correctly rejected it (error {code}). Read-only / keyword elements \
+                     are LMS-maintained and cannot be set — a conformant SCO does not write them.",
+                    e.seq,
+                ),
+            ));
+        }
+    }
+    findings
+}
+
+/// RT-INTERACTION-RESPONSE: a rejected write to a `cmi.interactions.*` element because
+/// content sent an invalid VALUE the LMS refused (type/response mismatch, out-of-vocab
+/// result, or a write before `type` was set). A refusal because the element is
+/// UNWRITABLE (a read-only `_count`/`_children` keyword) is NOT a bad-value/response
+/// issue — that is the informational `RT-READONLY-WRITE`, so it is skipped here.
+fn check_interaction_responses(events: &[SessionEvent], version: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     for e in calls_while_initialized(events) {
         if !is_set(&e.function) {
@@ -592,16 +658,16 @@ fn check_interaction_responses(events: &[SessionEvent]) -> Vec<Finding> {
         if !element.starts_with("cmi.interactions.") {
             continue;
         }
-        if e.error_code.as_deref().unwrap_or("0") != "0" {
+        let code = e.error_code.as_deref().unwrap_or("0");
+        if code != "0" && !is_unwritable_element_error(element, code, version) {
             let value = e.args.get(1).map(String::as_str).unwrap_or("");
             findings.push(cf(
                 RULE_INTERACTION_RESPONSE,
                 Severity::Error,
                 e.seq,
                 format!(
-                    "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {}",
+                    "content set {element} to the invalid value '{value}' (seq {}); the LMS rejected it with error {code}",
                     e.seq,
-                    e.error_code.as_deref().unwrap_or("?"),
                 ),
             ));
         }
@@ -1127,6 +1193,16 @@ mod tests {
         }
     }
 
+    fn finish_call() -> crate::session::ScormCall {
+        crate::session::ScormCall {
+            function: "LMSFinish".to_string(),
+            args: vec![String::new()],
+            return_value: Some("true".to_string()),
+            error_code: Some("0".to_string()),
+            timestamp_ms: 0,
+        }
+    }
+
     // APP-04 / Prime Directive 1: a truncated session is Indeterminate, and — the
     // bug the adversarial review caught — a real violation in the dropped tail must
     // NOT let it read better than the same session un-truncated.
@@ -1517,6 +1593,102 @@ mod tests {
                 RULE_INTERACTION_RESPONSE,
             ),
             0
+        );
+    }
+
+    #[test]
+    fn writing_a_read_only_keyword_is_an_info_notice_not_an_interaction_error() {
+        // The user-reported bug: content SET the read-only cmi.interactions._count keyword
+        // (2004 → error 404). That is an unwritable-element refusal, NOT an invalid
+        // interaction VALUE — it must be the informational RT-READONLY-WRITE, never the
+        // RT-INTERACTION-RESPONSE Error that drove a false Non-conformant.
+        let f = run(vec![set("cmi.interactions._count", "1", "404")], "2004");
+        assert_eq!(count(&f, RULE_READONLY_WRITE), 1);
+        assert_eq!(count(&f, RULE_INTERACTION_RESPONSE), 0);
+        assert!(f
+            .iter()
+            .find(|x| x.rule_id == RULE_READONLY_WRITE)
+            .is_some_and(|x| x.severity == Severity::Info));
+
+        // End to end: a clean session whose only data-model event is that read-only write
+        // is CONFORMANT — the Info notice never moves the verdict (the symptom fixed).
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            init_call(),
+            set("cmi.interactions._count", "1", "404"),
+            finish_call(),
+        ]);
+        let findings = check(store.events(), "2004", None, false);
+        assert_eq!(count(&findings, RULE_READONLY_WRITE), 1);
+        assert_eq!(
+            crate::rules::verdict_tier(&findings),
+            crate::rules::VerdictTier::Conformant
+        );
+    }
+
+    #[test]
+    fn read_only_and_keyword_writes_are_info_across_versions() {
+        // 2004 read-only element (404), 1.2 read-only (403) and 1.2 keyword (402) all →
+        // the informational RT-READONLY-WRITE, never an Error.
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.learner_id", "x", "404")], "2004"),
+                RULE_READONLY_WRITE
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &run(vec![set("cmi.core.student_id", "x", "403")], "12"),
+                RULE_READONLY_WRITE
+            ),
+            1
+        );
+        // The 1.2 keyword case (402) is the read-only notice, NOT the interaction rule.
+        let f12 = run(vec![set("cmi.interactions._count", "1", "402")], "12");
+        assert_eq!(count(&f12, RULE_READONLY_WRITE), 1);
+        assert_eq!(count(&f12, RULE_INTERACTION_RESPONSE), 0);
+        // A genuine VALUE rejection (type mismatch, 406) is NOT a read-only write.
+        assert_eq!(
+            count(
+                &run(
+                    vec![set("cmi.interactions.0.learner_response", "bogus", "406")],
+                    "2004"
+                ),
+                RULE_READONLY_WRITE
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn a_non_sequential_interaction_index_stays_an_error_not_a_read_only_info() {
+        // Adversarial-review regression: SCORM 1.2 reuses error 402 for BOTH a keyword set
+        // AND a non-sequential array index. cmi.interactions.1.id before index 0 is a
+        // WRITABLE element the LMS rejected for a bad index (a real content fault — the
+        // interaction record is lost), NOT a read-only write. It must stay
+        // RT-INTERACTION-RESPONSE (Error → Non-conformant), never be demoted to the
+        // RT-READONLY-WRITE Info (which would falsely read "conformant" and mislabel a
+        // writable element as read-only).
+        let f = run(vec![set("cmi.interactions.1.id", "q1", "402")], "12");
+        assert_eq!(count(&f, RULE_INTERACTION_RESPONSE), 1);
+        assert_eq!(count(&f, RULE_READONLY_WRITE), 0);
+
+        // A clean session whose only data-model fault is that rejected write → Non-conformant.
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            init_call(),
+            set("cmi.interactions.1.id", "q1", "402"),
+            finish_call(),
+        ]);
+        let findings = check(store.events(), "12", None, false);
+        assert_eq!(count(&findings, RULE_INTERACTION_RESPONSE), 1);
+        assert_eq!(count(&findings, RULE_READONLY_WRITE), 0);
+        assert_eq!(
+            crate::rules::verdict_tier(&findings),
+            crate::rules::VerdictTier::NonConformant
         );
     }
 
