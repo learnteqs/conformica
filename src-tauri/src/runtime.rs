@@ -587,17 +587,26 @@ fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
     findings
 }
 
-/// The LMS error code for a SET refused because the element is UNWRITABLE — a read-only
-/// element or a `_count`/`_children` keyword — per `version`. 1.2: 402 (keyword) / 403
-/// (read-only); 2004: 404 (read-only). A *structural* refusal, distinct from a VALUE
-/// rejection (type/vocabulary/range: 405/406/407), so the vocab rules must skip it and
-/// it is surfaced only as the informational [`RULE_READONLY_WRITE`]. (Codes are pinned
-/// by the `fidelity.scorm12`/`scorm2004` self-tests.)
-fn is_unwritable_element_error(code: &str, version: &str) -> bool {
+/// Whether the LMS refused this SET because the `element` is UNWRITABLE — a read-only
+/// element or a `_count`/`_children` keyword — distinct from a VALUE rejection
+/// (type/vocabulary/range/index). Read-only codes are authoritative and element-agnostic
+/// (1.2 → 403, 2004 → 404). But 1.2 reuses **402** for BOTH "set a keyword" AND "non-
+/// sequential array index" (a writable element rejected for a bad index, e.g.
+/// `cmi.interactions.1.id` before index 0 — a genuine content fault), so a 402 only
+/// counts as unwritable when the element actually IS a keyword; otherwise it stays a real
+/// interaction error. (2004 returns 351, not 404, for a gapped index, so 404 is unambiguous.)
+/// Codes pinned by the `fidelity.scorm12`/`scorm2004` self-tests.
+fn is_unwritable_element_error(element: &str, code: &str, version: &str) -> bool {
     match version {
         "2004" => code == "404",
-        _ => matches!(code, "402" | "403"),
+        _ => code == "403" || (code == "402" && is_keyword_element(element)),
     }
+}
+
+/// A read-only array-count / children keyword (`*._count` / `*._children`) — never
+/// settable in any version.
+fn is_keyword_element(element: &str) -> bool {
+    element.ends_with("._count") || element.ends_with("._children")
 }
 
 /// RT-READONLY-WRITE (informational): content SET a read-only / keyword element and the
@@ -615,7 +624,7 @@ fn check_readonly_writes(events: &[SessionEvent], version: &str) -> Vec<Finding>
         let Some(code) = e.error_code.as_deref() else {
             continue;
         };
-        if is_unwritable_element_error(code, version) {
+        if is_unwritable_element_error(element, code, version) {
             findings.push(cf(
                 RULE_READONLY_WRITE,
                 Severity::Info,
@@ -650,7 +659,7 @@ fn check_interaction_responses(events: &[SessionEvent], version: &str) -> Vec<Fi
             continue;
         }
         let code = e.error_code.as_deref().unwrap_or("0");
-        if code != "0" && !is_unwritable_element_error(code, version) {
+        if code != "0" && !is_unwritable_element_error(element, code, version) {
             let value = e.args.get(1).map(String::as_str).unwrap_or("");
             findings.push(cf(
                 RULE_INTERACTION_RESPONSE,
@@ -1650,6 +1659,36 @@ mod tests {
                 RULE_READONLY_WRITE
             ),
             0
+        );
+    }
+
+    #[test]
+    fn a_non_sequential_interaction_index_stays_an_error_not_a_read_only_info() {
+        // Adversarial-review regression: SCORM 1.2 reuses error 402 for BOTH a keyword set
+        // AND a non-sequential array index. cmi.interactions.1.id before index 0 is a
+        // WRITABLE element the LMS rejected for a bad index (a real content fault — the
+        // interaction record is lost), NOT a read-only write. It must stay
+        // RT-INTERACTION-RESPONSE (Error → Non-conformant), never be demoted to the
+        // RT-READONLY-WRITE Info (which would falsely read "conformant" and mislabel a
+        // writable element as read-only).
+        let f = run(vec![set("cmi.interactions.1.id", "q1", "402")], "12");
+        assert_eq!(count(&f, RULE_INTERACTION_RESPONSE), 1);
+        assert_eq!(count(&f, RULE_READONLY_WRITE), 0);
+
+        // A clean session whose only data-model fault is that rejected write → Non-conformant.
+        let mut store = SessionStore::default();
+        store.start_session();
+        store.record_scorm(vec![
+            init_call(),
+            set("cmi.interactions.1.id", "q1", "402"),
+            finish_call(),
+        ]);
+        let findings = check(store.events(), "12", None, false);
+        assert_eq!(count(&findings, RULE_INTERACTION_RESPONSE), 1);
+        assert_eq!(count(&findings, RULE_READONLY_WRITE), 0);
+        assert_eq!(
+            crate::rules::verdict_tier(&findings),
+            crate::rules::VerdictTier::NonConformant
         );
     }
 
