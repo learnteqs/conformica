@@ -1260,10 +1260,10 @@ mod tests {
 
     /// FR-REP-03: `include_cmi_dump` actually embeds the data model (the flag was
     /// previously threaded through and echoed in `scope` but never built anything — a
-    /// report advertising a section it didn't deliver). Off by default; on → the live
+    /// report advertising a section it didn't deliver). Off by default; on → the scoped
     /// projection, and the dump-bearing report still validates against the schema.
     #[test]
-    fn include_cmi_dump_embeds_the_current_attempt_data_model() {
+    fn include_cmi_dump_embeds_the_scoped_data_model() {
         let mut inputs = clean_inputs(); // a clean 2004 attempt with an accepted write
         assert!(build_report(&inputs, PINNED).cmi_dump.is_none());
 
@@ -1291,10 +1291,21 @@ mod tests {
             "dump-bearing report fails schema validation"
         );
 
-        // The HTML report renders the dump when present (no silent omission).
+        // The HTML report renders the dump when present (no silent omission)…
         let html = render_html(&report);
         assert!(html.contains("CMI data model"));
         assert!(html.contains("cmi.completion_status"));
+        // …and the dump section keeps the offline/no-script invariant (FR-REP-02): a
+        // hostile element/value can't smuggle in an external reference or script.
+        for needle in [
+            "<script", "<link", "<iframe", " src=", " href=", "url(", "@import", "http://",
+            "https://",
+        ] {
+            assert!(
+                !html.contains(needle),
+                "dump HTML contains an external/script reference: {needle:?}"
+            );
+        }
     }
 
     /// Adversarial-review regression (Prime Directive 1): the dump is scoped like every
@@ -1339,6 +1350,12 @@ mod tests {
         let cur = dump(SessionScope::Current);
         assert!(has(&cur, "cmi.core.lesson_status"));
         assert!(!has(&cur, "cmi.core.score.raw"));
+
+        // All: the data model never merges across a reset — it is the current attempt's
+        // (lesson_status), never the pre-reset score.raw resurrected as a current value.
+        let all = dump(SessionScope::All);
+        assert!(has(&all, "cmi.core.lesson_status"));
+        assert!(!has(&all, "cmi.core.score.raw"));
 
         // Scoped to the PAST attempt (session 1): must NOT leak the current attempt's
         // lesson_status — the cross-attempt leak the review caught.
