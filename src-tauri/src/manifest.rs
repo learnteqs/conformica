@@ -17,10 +17,19 @@ const CAM: &str = "[SCORM12]/[SCORM2004] CAM";
 
 /// `imsmanifest.xml` is not well-formed XML.
 pub const RULE_MALFORMED_XML: &str = "VAL-MALFORMED-XML";
-/// The manifest uses namespace prefixes it never declares (a malformed-namespace
-/// authoring-tool defect — e.g. `_xmlns:` instead of `xmlns:`). Conformica matches
-/// by local name, so it recovers and inspects the package, but flags the defect.
+/// The manifest uses *known SCORM/CP* namespace prefixes it never declares (a
+/// malformed-namespace authoring-tool defect — e.g. `_xmlns:` instead of `xmlns:`).
+/// Because the local names ARE the SCORM vocabulary, recovery-by-local-name is
+/// faithful: a strict validator (and the ADL CTS) rejects the package, but lenient
+/// LMSs run it identically — a **Warning**, not a conformance failure.
 pub const RULE_UNDECLARED_NS: &str = "VAL-UNDECLARED-NS";
+/// The manifest uses an *unknown / foreign* namespace prefix it never declares.
+/// Recovery matches by local name and discards the URI, so Conformica cannot vouch
+/// that the local-name-matched elements are the SCORM elements they resemble (they
+/// could be foreign content) — the honest tier is **Indeterminate**, not a Warning
+/// (which would wrongly certify) nor an Error (which would assert a failure it didn't
+/// establish). See [`is_known_scorm_prefix`].
+pub const RULE_UNDECLARED_NS_FOREIGN: &str = "VAL-UNDECLARED-NS-FOREIGN";
 /// The document root element is not `<manifest>`.
 pub const RULE_NO_MANIFEST: &str = "VAL-NO-MANIFEST";
 /// `<organizations>` is missing entirely.
@@ -174,6 +183,18 @@ fn parse_xml(xml: &str) -> Result<Document<'_>, roxmltree::Error> {
     )
 }
 
+/// Whether `prefix` is one of the SCORM / IMS-CP vocabulary prefixes whose LOCAL names
+/// are the SCORM data model — so recovering an undeclared one by local name is faithful
+/// (a missing `xmlns:` line, not foreign content). Compared case-insensitively. An
+/// undeclared prefix outside this set means recovery may have absorbed foreign elements
+/// that merely share a SCORM local name, which Conformica cannot vouch for.
+fn is_known_scorm_prefix(prefix: &str) -> bool {
+    const KNOWN: [&str; 7] = [
+        "imscp", "adlcp", "adlseq", "adlnav", "imsss", "imsmd", "lom",
+    ];
+    KNOWN.iter().any(|k| prefix.eq_ignore_ascii_case(k))
+}
+
 /// Recover from undeclared namespace prefixes by declaring each on the root with a
 /// placeholder URI (Conformica matches by local name, so the URI is irrelevant).
 /// roxmltree reports one undeclared prefix at a time, so declare-and-retry until it
@@ -300,24 +321,66 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         }
     };
     if !undeclared.is_empty() {
-        findings.push(
+        let list = |ps: &[String]| {
+            ps.iter()
+                .map(|p| format!("'{p}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let foreign: Vec<String> = undeclared
+            .iter()
+            .filter(|p| !is_known_scorm_prefix(p))
+            .cloned()
+            .collect();
+        // Both halves of the defect read the same on the wire: not namespace-well-formed
+        // XML, which a strict, schema-validating LMS — and the ADL SCORM Conformance Test
+        // Suite — rejects. The split is about whether Conformica can VOUCH for what it
+        // recovered. Known SCORM/CP prefixes: the local names ARE the SCORM vocabulary, so
+        // recovery is faithful and lenient LMSs (SCORM Cloud, Moodle) run it identically —
+        // a Warning. A foreign prefix: recovery discarded the URI and matched by local
+        // name, so an element could be foreign content wearing a SCORM-shaped name —
+        // Conformica can't certify it (VAL-UNDECLARED-NS-FOREIGN → Indeterminate).
+        let finding = if foreign.is_empty() {
             Finding::new(
                 RULE_UNDECLARED_NS,
-                Severity::Error,
+                Severity::Warning,
                 format!(
-                    "namespace prefix(es) {} are used but never declared (the xmlns \
-                     declarations are malformed); this violates XML Namespaces and a strict \
-                     LMS would reject the package. Conformica recovered by local name so the \
-                     package can still be inspected.",
-                    undeclared
-                        .iter()
-                        .map(|p| format!("'{p}'"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    "namespace prefix(es) {} are used in imsmanifest.xml but never declared — \
+                     the xmlns declarations are malformed (a known authoring-tool defect, e.g. \
+                     `_xmlns:` instead of `xmlns:`). This is not namespace-well-formed XML, so a \
+                     strict, schema-validating LMS — and the ADL SCORM Conformance Test Suite — \
+                     rejects the package. These are standard SCORM prefixes, so Conformica matched \
+                     the affected elements by local name (as lenient LMSs like SCORM Cloud and \
+                     Moodle do, which run and track the package normally) and inspected it fully. \
+                     Fix the xmlns declarations on <manifest> before deploying to a strict LMS.",
+                    list(&undeclared)
                 ),
             )
-            .with_location(Location::file("imsmanifest.xml"))
-            .with_citation(CAM),
+        } else {
+            Finding::new(
+                RULE_UNDECLARED_NS_FOREIGN,
+                Severity::Warning,
+                format!(
+                    "namespace prefix(es) {} are used in imsmanifest.xml but never declared, and \
+                     {} not known SCORM/CP prefix(es). This is not namespace-well-formed XML, so a \
+                     strict LMS and the ADL Conformance Test Suite reject the package. Conformica \
+                     recovered by local name so the tree could be built, but because the undeclared \
+                     namespace was discarded it cannot confirm these elements are the SCORM \
+                     elements they resemble rather than foreign content — so it does not certify \
+                     what it inspected here (Indeterminate).",
+                    list(&undeclared),
+                    if foreign.len() == 1 {
+                        format!("{} is", list(&foreign))
+                    } else {
+                        format!("{} are", list(&foreign))
+                    }
+                ),
+            )
+        };
+        findings.push(
+            finding
+                .with_location(Location::file("imsmanifest.xml"))
+                .with_citation(CAM),
         );
     }
 
@@ -1497,13 +1560,51 @@ mod tests {
                 edition: Some("3rd Edition".into())
             }
         );
-        // ...and the malformation is flagged as an error.
+        // ...and the malformation is flagged. imsss/adlcp are KNOWN SCORM prefixes, so
+        // recovery-by-local-name is faithful: this is a Warning (Conformant-with-warnings),
+        // not the Non-conformant a strict-letter Error would assert — lenient LMSs run it.
         let ns = findings
             .iter()
             .find(|f| f.rule_id == RULE_UNDECLARED_NS)
             .expect("undeclared-namespace finding");
-        assert_eq!(ns.severity, Severity::Error);
+        assert_eq!(ns.severity, Severity::Warning);
         assert!(ns.message.contains("imsss") && ns.message.contains("adlcp"));
+        // It is the known-prefix rule, NOT the foreign one.
+        assert!(!findings
+            .iter()
+            .any(|f| f.rule_id == RULE_UNDECLARED_NS_FOREIGN));
+    }
+
+    #[test]
+    fn an_undeclared_foreign_prefix_is_indeterminate_not_a_clean_warning() {
+        // An undeclared prefix that is NOT a known SCORM/CP prefix: recovery matched by
+        // local name and discarded the URI, so Conformica can't vouch the recovered
+        // elements are SCORM rather than foreign content — the foreign rule fires (→
+        // Indeterminate via verdict_tier), not the plain known-prefix Warning.
+        let xml = r#"<manifest identifier="m" version="1.0"
+              xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
+              xmlns:_xmlns="xmlns" _xmlns:vendor="urn:acme">
+          <metadata><schema>ADL SCORM</schema><schemaversion>1.2</schemaversion></metadata>
+          <organizations default="o"><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>T</title>
+              <vendor:objective vendor:objectiveID="x"/>
+            </item>
+          </organization></organizations>
+          <resources><resource identifier="r" href="index.html"/></resources>
+        </manifest>"#;
+        let (manifest, findings) = parse(xml);
+        assert!(
+            manifest.is_some(),
+            "recovered so the tree can still be built"
+        );
+        let ns = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_UNDECLARED_NS_FOREIGN)
+            .expect("foreign-namespace finding");
+        assert_eq!(ns.severity, Severity::Warning); // severity is Warning; the rule_id drives Indeterminate
+        assert!(ns.message.contains("vendor"));
+        // NOT the known-prefix rule.
+        assert!(!findings.iter().any(|f| f.rule_id == RULE_UNDECLARED_NS));
     }
 
     #[test]

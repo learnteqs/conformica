@@ -17,7 +17,7 @@ use crate::{ingest, manifest, runtime};
 /// `tool.ruleset_version`. Bumps whenever a rule is added or its meaning changes —
 /// independently of the report's `schema_version` (document shape) and the binary
 /// version, so the corpus can grow without reshaping the report.
-pub const RULESET_VERSION: &str = "2";
+pub const RULESET_VERSION: &str = "3";
 
 /// The area a rule belongs to — which checker produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -159,8 +159,16 @@ pub const RULES: &[RuleMeta] = &[
     ),
     m(
         manifest::RULE_UNDECLARED_NS,
-        "Namespace prefix used but not declared",
-        Severity::Error,
+        "Known SCORM namespace prefix used but not declared",
+        Severity::Warning,
+        CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_UNDECLARED_NS_FOREIGN,
+        "Unknown namespace prefix used but not declared",
+        Severity::Warning,
         CAM,
         RuleArea::Manifest,
         Attribution::Package,
@@ -442,10 +450,16 @@ pub fn verdict_tier(findings: &[Finding]) -> VerdictTier {
         VerdictTier::Indeterminate
     } else if findings.iter().any(|f| f.severity == Severity::Error) {
         VerdictTier::NonConformant
-    } else if findings
-        .iter()
-        .any(|f| f.rule_id == runtime::RULE_CAPTURE_TRUNCATED)
-    {
+    } else if findings.iter().any(|f| {
+        // Capture truncated (session not fully observed), or the manifest used an
+        // undeclared FOREIGN namespace prefix — recovery matched by local name and
+        // discarded the URI, so Conformica can't certify the recovered SCORM-semantic
+        // elements aren't foreign content. Checked AFTER the error fold: a genuine,
+        // namespace-protected structural error (missing file, dangling ref) is reliable
+        // and still NonConformant. Both are "couldn't fully evaluate", not a verdict.
+        f.rule_id == runtime::RULE_CAPTURE_TRUNCATED
+            || f.rule_id == manifest::RULE_UNDECLARED_NS_FOREIGN
+    }) {
         VerdictTier::Indeterminate
     } else if findings.iter().any(|f| f.severity == Severity::Warning) {
         VerdictTier::ConformantWithWarnings
@@ -506,6 +520,36 @@ mod tests {
     }
 
     #[test]
+    fn undeclared_foreign_namespace_is_indeterminate_known_is_just_a_warning() {
+        use VerdictTier::*;
+        // A KNOWN-SCORM-prefix undeclared-NS is a plain Warning → Conformant-with-warnings
+        // (the maintainer's case: recovery by local name is faithful, lenient LMSs run it).
+        // It must NOT headline Non-conformant.
+        assert_eq!(
+            verdict_tier(&[finding(manifest::RULE_UNDECLARED_NS, Severity::Warning)]),
+            ConformantWithWarnings
+        );
+        // A FOREIGN undeclared prefix → Indeterminate: recovery discarded the URI, so the
+        // recovered SCORM-semantic elements can't be certified — the smaller lie than the
+        // false certification a Warning tier would give.
+        let foreign = finding(manifest::RULE_UNDECLARED_NS_FOREIGN, Severity::Warning);
+        assert_eq!(verdict_tier(std::slice::from_ref(&foreign)), Indeterminate);
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Warning), foreign.clone()]),
+            Indeterminate
+        );
+        // ...but a genuine (namespace-protected) structural error is reliable and still
+        // dominates — NonConformant, not Indeterminate.
+        assert_eq!(
+            verdict_tier(&[
+                finding(manifest::RULE_NO_MANIFEST, Severity::Error),
+                foreign
+            ]),
+            NonConformant
+        );
+    }
+
+    #[test]
     fn an_unevaluated_format_is_indeterminate_never_conformant_or_non_conformant() {
         use VerdictTier::*;
         // A recognized-but-unsupported format (cmi5/xAPI/AICC) is a Warning; without
@@ -559,14 +603,16 @@ mod tests {
 
     #[test]
     fn registry_covers_every_area_and_is_the_expected_size() {
-        // 37 Phase-1 rules: 10 ING + 14 VAL + 13 RT (4 lifecycle + 9 data-model).
+        // Phase-1 rules: 10 ING + 15 VAL + 13 RT (4 lifecycle + 9 data-model). VAL gained
+        // VAL-UNDECLARED-NS-FOREIGN (the foreign-prefix split of the undeclared-NS rule).
         assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
         assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
+        assert!(meta(manifest::RULE_UNDECLARED_NS_FOREIGN).is_some());
         assert!(meta(runtime::RULE_CALL_BEFORE_INIT).is_some());
         assert!(meta(runtime::RULE_STATUS_VOCAB).is_some());
         assert!(meta(runtime::RULE_INTERACTION_RESPONSE).is_some());
         assert!(meta(runtime::RULE_MASTERY_SCORE).is_some());
-        assert_eq!(RULES.len(), 38);
+        assert_eq!(RULES.len(), 39);
     }
 
     #[test]
