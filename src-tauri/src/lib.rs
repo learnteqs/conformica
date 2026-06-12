@@ -643,6 +643,27 @@ fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     let mastery = *state.launch_mastery_score.lock().unwrap();
     let load = state.load_findings.lock().unwrap().clone();
     let manifest = state.manifest_findings.lock().unwrap().clone();
+    // A package that is NOT a supported SCORM package (a recognized-but-unsupported
+    // format like cmi5/xAPI/AICC, an unrecognized one, or a load that failed before a
+    // format was even detected) was never evaluated — give it honest "not evaluated"
+    // coverage, not SCORM-framed coverage that didn't run. The verdict tier is driven
+    // by the findings (the format finding → Indeterminate; see rules::verdict_tier),
+    // and there is no runtime session for such a package (Prime Directive 1).
+    let (supported, label) = match state.current_package.lock().unwrap().as_ref() {
+        Some(p) => (
+            p.format.as_ref().is_some_and(Format::supported),
+            p.label.clone(),
+        ),
+        None => (false, None),
+    };
+    if !supported {
+        return verdict_for(
+            load,
+            manifest,
+            Vec::new(),
+            coverage::not_evaluated(label.as_deref()),
+        );
+    }
     let declares_sequencing = *state.declares_sequencing.lock().unwrap();
     let store = state.session.lock().unwrap();
     let events = store.events();

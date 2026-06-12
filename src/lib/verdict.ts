@@ -28,7 +28,7 @@ export function verdictLabel(tier: VerdictTier): string {
     case "non-conformant":
       return "Non-conformant";
     case "indeterminate":
-      return "Indeterminate — capture truncated";
+      return "Indeterminate — not certified";
     case "conformant-with-warnings":
       return "Conformant with warnings";
     case "conformant":

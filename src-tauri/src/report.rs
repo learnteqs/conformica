@@ -241,7 +241,15 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
         inp.version,
         inp.mastery,
     ));
-    let mut coverage = coverage::compute_coverage(&scoped, inp.version);
+    // A package that isn't a supported SCORM package (cmi5/xAPI/AICC, or unrecognized)
+    // was never evaluated — honest "not evaluated" coverage, not SCORM-framed coverage
+    // that didn't run (the verdict folds the format finding to Indeterminate; matches
+    // the live `get_verdict`). Prime Directive 1.
+    let mut coverage = if inp.package.format.as_ref().is_some_and(Format::supported) {
+        coverage::compute_coverage(&scoped, inp.version)
+    } else {
+        coverage::not_evaluated(inp.package.label.as_deref())
+    };
     if inp.declares_sequencing {
         coverage::note_sequencing(&mut coverage); // FR-S20-08
     }
@@ -701,7 +709,7 @@ fn join_or(items: &[String], empty: &str) -> String {
 fn tier_display(tier: &VerdictTier) -> (&'static str, &'static str) {
     match tier {
         VerdictTier::NonConformant => ("Non-conformant", "error"),
-        VerdictTier::Indeterminate => ("Indeterminate — capture truncated", "indeterminate"),
+        VerdictTier::Indeterminate => ("Indeterminate — not certified", "indeterminate"),
         VerdictTier::ConformantWithWarnings => ("Conformant with warnings", "warning"),
         VerdictTier::Conformant => ("Conformant", "ok"),
     }
@@ -833,10 +841,13 @@ mod tests {
             set("cmi.core.lesson_status", "bogus", "405"),
             plain("LMSFinish"),
         ]);
+        // A genuine SCORM-package ingest warning (hash unreadable) — NOT a format
+        // finding, which now drives Indeterminate (this is a supported SCORM package
+        // exercising the error path via its runtime finding).
         let ingest = crate::rules::attributed(vec![crate::findings::Finding::new(
-            crate::ingest::RULE_FORMAT_UNSUPPORTED,
+            crate::ingest::RULE_HASH_UNREADABLE,
             Severity::Warning,
-            "recognized format not yet supported",
+            "could not hash the package for its identity",
         )]);
         let manifest = crate::rules::attributed(vec![crate::findings::Finding::new(
             crate::manifest::RULE_UNREFERENCED_FILE,
@@ -1091,9 +1102,10 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&json).unwrap();
 
             // The published recompute algorithm: union the finding groups named by
-            // verdict.scope, then any error → non-conformant; else RT-CAPTURE-TRUNCATED
-            // → indeterminate; else any warning → conformant-with-warnings; else
-            // conformant.
+            // verdict.scope, then any ING-FORMAT-UNSUPPORTED/UNRECOGNIZED →
+            // indeterminate (not evaluated against a supported spec); else any error →
+            // non-conformant; else RT-CAPTURE-TRUNCATED → indeterminate; else any
+            // warning → conformant-with-warnings; else conformant.
             let scope = v["verdict"]["scope"].as_str().unwrap();
             let take = |p: &serde_json::Value| -> Vec<Finding> {
                 serde_json::from_value(p.clone()).unwrap()
@@ -1110,7 +1122,13 @@ mod tests {
             let truncated = union
                 .iter()
                 .any(|f| f.rule_id == crate::runtime::RULE_CAPTURE_TRUNCATED);
-            let recomputed = if has(Severity::Error) {
+            let not_evaluated = union.iter().any(|f| {
+                f.rule_id == crate::ingest::RULE_FORMAT_UNSUPPORTED
+                    || f.rule_id == crate::ingest::RULE_FORMAT_UNRECOGNIZED
+            });
+            let recomputed = if not_evaluated {
+                "indeterminate"
+            } else if has(Severity::Error) {
                 "non-conformant"
             } else if truncated {
                 "indeterminate"
@@ -1163,6 +1181,49 @@ mod tests {
         assert_eq!(rich.findings.static_findings.manifest.len(), 1);
         assert!(!rich.findings.runtime.is_empty());
         assert!(rich.sessions[0].events.is_some());
+    }
+
+    #[test]
+    fn an_unsupported_format_report_is_indeterminate_not_conformant() {
+        // A cmi5 package: recognized, but Conformica does not evaluate it in Phase 1.
+        // The report must NOT headline Conformant/-with-warnings (the false-positive
+        // the audit caught) — it is Indeterminate, with honest "not evaluated"
+        // coverage (no SCORM "manifest validation ran"), and the recompute agrees.
+        let inputs = ReportInputs {
+            package: LoadResult {
+                name: "course.zip".to_string(),
+                sha256: "0".repeat(64),
+                format: Some(Format::Cmi5),
+                label: Some("cmi5".to_string()),
+                findings: crate::rules::attributed(vec![crate::findings::Finding::new(
+                    crate::ingest::RULE_FORMAT_UNSUPPORTED,
+                    Severity::Warning,
+                    "recognized cmi5 package, but it is not yet supported",
+                )]),
+            },
+            manifest_findings: Vec::new(),
+            events: Vec::new(),
+            version: "12",
+            mastery: None,
+            declares_sequencing: false,
+            request: ScopeRequest::default(),
+        };
+        let report = build_report(&inputs, PINNED);
+        assert_eq!(report.verdict.tier, VerdictTier::Indeterminate);
+        // Honest coverage: no SCORM areas ran; the notice explains it wasn't evaluated
+        // (NOT the SCORM-framed "manifest validation" / "not applicable to SCORM" lie).
+        assert!(report.coverage.areas_run.is_empty());
+        assert_eq!(report.coverage.session_count, 0);
+        assert!(report
+            .coverage
+            .notices
+            .iter()
+            .any(|n| n.contains("does not evaluate it in Phase 1")));
+        assert!(!report
+            .coverage
+            .notices
+            .iter()
+            .any(|n| n.contains("not applicable to a SCORM package")));
     }
 
     // ── HTML report (FR-REP-02) ──────────────────────────────────────────────
