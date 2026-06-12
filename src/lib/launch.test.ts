@@ -55,6 +55,47 @@ describe("hostUrl", () => {
     expect(q.get("masteryScore")).toBe("0.8");
   });
 
+  it("passes the 2004 measure-init thresholds when present (FR-S20-05)", () => {
+    const url = hostUrl(
+      "content://localhost",
+      {
+        identifier: "item-a",
+        url: "a.html",
+        completion_threshold: "0.8",
+        scaled_passing_score: "0.6",
+      },
+      "2004",
+      learner,
+      "ab-initio",
+      "1",
+    );
+    const q = query(url);
+    expect(q.get("completionThreshold")).toBe("0.8");
+    expect(q.get("scaledPassingScore")).toBe("0.6");
+  });
+
+  it("omits the measure-init thresholds for SCORM 1.2 (the elements don't exist there)", () => {
+    const url = hostUrl(
+      "content://localhost",
+      {
+        identifier: "item-a",
+        url: "a.html",
+        completion_threshold: "0.8",
+        scaled_passing_score: "0.6",
+      },
+      "12",
+      learner,
+      "ab-initio",
+      "1",
+    );
+    const q = query(url);
+    expect(q.get("completionThreshold")).toBeNull();
+    expect(q.get("scaledPassingScore")).toBeNull();
+    // And they're absent when the manifest didn't supply them, even for 2004.
+    const none = hostUrl("content://localhost", { identifier: "a", url: "a.html" }, "2004", learner, "ab-initio", "1");
+    expect(query(none).get("completionThreshold")).toBeNull();
+  });
+
   it("URL-encodes a hostile learner identity so it can't inject params or a fragment (LCH-05)", () => {
     // The learner id/name are now user-editable (FR-LCH-05); adversarial characters
     // must be percent-encoded, not break out into other params or a fragment.

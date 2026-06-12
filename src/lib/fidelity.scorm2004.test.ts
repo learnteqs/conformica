@@ -169,3 +169,60 @@ describe("SCORM 2004 LMS fidelity", () => {
     expect(api.GetLastError()).toBe("404");
   });
 });
+
+// FR-S20-05 measure-init: the LMS seeds cmi.completion_threshold and
+// cmi.scaled_passing_score from the manifest BEFORE the SCO initializes (they are
+// read-only to content). host.html does exactly this — `api.cmi.<el> = value` on the
+// 2004 API, pre-Initialize. This proves the mechanism against the real embedded LMS:
+// the SCO can READ the seeds, cannot forge them, and an out-of-range value THROWS —
+// which is precisely why host.html wraps the seeding in try/catch (Prime Directive 2).
+describe("SCORM 2004 measure-init seeding (FR-S20-05)", () => {
+  interface SeedableApi extends Api {
+    cmi: { completion_threshold: string; scaled_passing_score: string };
+  }
+
+  function seeded(completionThreshold?: string, scaledPassingScore?: string): SeedableApi {
+    const api = new Scorm2004API({ autocommit: false }) as unknown as SeedableApi;
+    // Seed directly on cmi, pre-Initialize — exactly the host.html path.
+    if (completionThreshold != null) api.cmi.completion_threshold = completionThreshold;
+    if (scaledPassingScore != null) api.cmi.scaled_passing_score = scaledPassingScore;
+    api.Initialize("");
+    return api;
+  }
+
+  it("makes the seeded thresholds readable by content after Initialize", () => {
+    const api = seeded("0.8", "0.6");
+    expect(api.GetValue("cmi.completion_threshold")).toBe("0.8");
+    expect(api.GetValue("cmi.scaled_passing_score")).toBe("0.6");
+    expect(api.GetLastError()).toBe("0");
+  });
+
+  it("leaves the thresholds empty when the manifest seeded nothing", () => {
+    const api = seeded();
+    expect(api.GetValue("cmi.completion_threshold")).toBe("");
+    expect(api.GetValue("cmi.scaled_passing_score")).toBe("");
+  });
+
+  it("forbids content from writing the thresholds (read-only, error 404)", () => {
+    const api = seeded("0.8", "0.6");
+    expect(api.SetValue("cmi.completion_threshold", "0.1")).toBe("false");
+    expect(api.GetLastError()).toBe("404");
+    expect(api.SetValue("cmi.scaled_passing_score", "0.1")).toBe("false");
+    expect(api.GetLastError()).toBe("404");
+    // The rejected writes leave the seeded values intact.
+    expect(api.GetValue("cmi.completion_threshold")).toBe("0.8");
+    expect(api.GetValue("cmi.scaled_passing_score")).toBe("0.6");
+  });
+
+  it("throws on an out-of-range seed (the reason host.html wraps seeding in try/catch)", () => {
+    const api = new Scorm2004API({ autocommit: false }) as unknown as SeedableApi;
+    // completion_threshold is 0..1, scaled_passing_score is −1..1 — a value outside
+    // the range throws on direct assignment even before Initialize.
+    expect(() => {
+      api.cmi.completion_threshold = "1.5";
+    }).toThrow();
+    expect(() => {
+      api.cmi.scaled_passing_score = "2";
+    }).toThrow();
+  });
+});

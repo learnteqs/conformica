@@ -17,6 +17,10 @@ export interface LaunchTarget {
   url: string;
   mastery_score?: string;
   data_from_lms?: string;
+  /** SCORM 2004 only — already reduced by Rust to the seed value (FR-S20-05). */
+  completion_threshold?: string;
+  /** SCORM 2004 only — present only when satisfiedByMeasure="true" (FR-S20-05). */
+  scaled_passing_score?: string;
 }
 
 /** The simulated learner identity fed into the CMI at launch (FR-LCH-05). */
@@ -62,6 +66,16 @@ export function hostUrl(
   });
   if (target.data_from_lms != null) params.set("launchData", target.data_from_lms);
   if (target.mastery_score != null) params.set("masteryScore", target.mastery_score);
+  // FR-S20-05: the 2004 measure-init thresholds the wrapper seeds onto cmi before the
+  // SCO reads them. SCORM 2004 only — neither element exists in 1.2. Rust has already
+  // applied the spec gating (completedByMeasure / satisfiedByMeasure) and range checks,
+  // so a present value is always a well-formed one to seed.
+  if (version === "2004") {
+    if (target.completion_threshold != null)
+      params.set("completionThreshold", target.completion_threshold);
+    if (target.scaled_passing_score != null)
+      params.set("scaledPassingScore", target.scaled_passing_score);
+  }
   // FR-S20-06: the truthful flow-only adl.nav.request_valid the wrapper seeds before
   // the SCO loads, so the content's request_valid reads don't lie. SCORM 2004 only —
   // 1.2 has no adl.nav. `navChoice` is a JSON array of the valid (determinate) ids.
