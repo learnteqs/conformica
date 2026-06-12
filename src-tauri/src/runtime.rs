@@ -1190,7 +1190,7 @@ mod tests {
         let events = ten_k_session();
         let findings = check(&events, "12", None, false);
         let coverage = crate::coverage::compute_coverage(&events, "12");
-        let model = crate::cmi::project(&events);
+        let model = crate::cmi::project(&events, "12");
         // init -> 10k identical score writes -> finish: no per-event finding
         // explosion, with a populated coverage + model.
         assert!(
@@ -1211,7 +1211,7 @@ mod tests {
         let t = std::time::Instant::now();
         let _ = check(&events, "12", None, false);
         let _ = crate::coverage::compute_coverage(&events, "12");
-        let _ = crate::cmi::project(&events);
+        let _ = crate::cmi::project(&events, "12");
         let elapsed = t.elapsed();
         eprintln!(
             "PERF 10k_event_projection {:.3}s (budget: navigable)",

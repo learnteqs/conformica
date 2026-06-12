@@ -94,6 +94,7 @@
       }
     },
     "sessions": { "type": "array", "items": { "$ref": "#/$defs/sessionReport" } },
+    "cmi_dump": { "type": "array", "items": { "$ref": "#/$defs/cmiElement" } },
     "coverage": { "$ref": "#/$defs/coverage" },
     "verdict": {
       "type": "object",
@@ -207,6 +208,28 @@
           }
         },
         "events": { "type": "array", "items": { "$ref": "#/$defs/sessionEvent" } }
+      }
+    },
+    "cmiElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["element", "value", "permission", "writes"],
+      "properties": {
+        "element": { "type": "string" },
+        "value": { "type": "string" },
+        "permission": { "enum": ["wo", "rw"] },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["seq", "value"],
+            "properties": {
+              "seq": { "type": "integer", "minimum": 0 },
+              "value": { "type": "string" }
+            }
+          }
+        }
       }
     },
     "coverage": {
