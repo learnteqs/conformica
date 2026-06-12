@@ -31,6 +31,12 @@
       const learnerName = params.get("learnerName") || "";
       const launchData = params.get("launchData");
       const masteryScore = params.get("masteryScore");
+      // SCORM 2004 measure-init (FR-S20-05): the manifest's completionThreshold and
+      // the primary objective's minNormalizedMeasure (Rust already applied the
+      // satisfiedByMeasure / completedByMeasure gating and range checks). Read-only to
+      // content, so seeded directly on cmi below.
+      const completionThreshold = params.get("completionThreshold");
+      const scaledPassingScore = params.get("scaledPassingScore");
       // Attempt mode (SES-05/LCH-04): "ab-initio" for a fresh attempt, "resume"
       // after a suspend. entry is tiny so it rides the URL; suspend_data can be up
       // to the 64000-char SPM, so on a resume the inspector sends it by postMessage
@@ -129,6 +135,20 @@
         if (learnerName) api.cmi.learner_name = learnerName;
         if (launchData != null) api.cmi.launch_data = launchData;
         api.cmi.entry = entry;
+        // FR-S20-05: seed the manifest-derived measure thresholds the SCO reads
+        // (read-only to content, so set on cmi directly, not via SetValue). scorm-again
+        // VALIDATES these on assignment — a stricter decimal regex AND a range check
+        // (completion_threshold 0..1, scaled_passing_score -1..1) — and THROWS on a bad
+        // value even before Initialize. Rust already gates the range AND canonicalizes
+        // to a form this setter accepts, so the catch is defense-in-depth, not an
+        // expected path; it guarantees that even an unforeseen value can NEVER abort the
+        // launch (Prime Directive 2) — a rejected value just leaves the element empty.
+        try {
+          if (completionThreshold != null) api.cmi.completion_threshold = completionThreshold;
+          if (scaledPassingScore != null) api.cmi.scaled_passing_score = scaledPassingScore;
+        } catch (e) {
+          // Value scorm-again rejected; the element stays unset and the SCO still loads.
+        }
         // Seed adl.nav.request_valid for the flow-only model (FR-S20-06) BEFORE the
         // SCO initializes — the setters are read-only once Initialized. `adl` is a
         // sibling of `cmi` on the API (api.adl, NOT api.cmi.adl). No sequencing is

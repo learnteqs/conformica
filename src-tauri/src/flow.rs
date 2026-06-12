@@ -174,6 +174,8 @@ mod tests {
             sequencing: None,
             mastery_score: None,
             data_from_lms: None,
+            completion_threshold: None,
+            scaled_passing_score: None,
             items: Vec::new(),
         }
     }
@@ -189,6 +191,8 @@ mod tests {
             sequencing: None,
             mastery_score: None,
             data_from_lms: None,
+            completion_threshold: None,
+            scaled_passing_score: None,
             items: children,
         }
     }

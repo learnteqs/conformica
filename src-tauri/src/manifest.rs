@@ -86,6 +86,19 @@ pub struct Item {
     /// `<adlcp:datafromlms>` (1.2) / `<adlcp:dataFromLMS>` (2004) → `cmi.launch_data`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_from_lms: Option<String>,
+    /// `<adlcp:completionThreshold>` (2004) → initial `cmi.completion_threshold`
+    /// (FR-S20-05). Already reduced to the seed value (`minProgressMeasure` attr, or
+    /// legacy element text, or the `completedByMeasure="true"` default of `1.0`); only
+    /// a well-formed 0.0–1.0 decimal is kept, else `None` so a bad value can never seed
+    /// a false `completion_status` (Prime Directive 1). 2004-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion_threshold: Option<String>,
+    /// The primary objective's `<imsss:minNormalizedMeasure>` (2004) →
+    /// `cmi.scaled_passing_score`, **only when** `satisfiedByMeasure="true"`
+    /// (FR-S20-05; ADL RTE §4.2.22.1). A well-formed −1.0–1.0 decimal, else `None`.
+    /// 2004-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scaled_passing_score: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -374,6 +387,10 @@ pub struct LaunchTarget {
     pub mastery_score: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_from_lms: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completion_threshold: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scaled_passing_score: Option<String>,
 }
 
 impl LaunchTarget {
@@ -385,6 +402,8 @@ impl LaunchTarget {
             url: item.launch_url.clone()?,
             mastery_score: item.mastery_score.clone(),
             data_from_lms: item.data_from_lms.clone(),
+            completion_threshold: item.completion_threshold.clone(),
+            scaled_passing_score: item.scaled_passing_score.clone(),
         })
     }
 }
@@ -826,6 +845,8 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
         mastery_score: child_text(el, "masteryscore"),
         // `datafromlms` (1.2) and `dataFromLMS` (2004) match by local name.
         data_from_lms: child_text(el, "datafromlms"),
+        completion_threshold: parse_completion_threshold(el),
+        scaled_passing_score: parse_scaled_passing_score(el),
         items: children(el, "item")
             .into_iter()
             .map(|i| parse_item(i, resources))
@@ -856,12 +877,99 @@ fn parse_sequencing(item_el: Node<'_, '_>) -> Option<Sequencing> {
     })
 }
 
+/// Parse an `xs:boolean` attribute. Its lexical space is `{true, false, 1, 0}` — the
+/// sequencing control-mode flags and `completedByMeasure`/`satisfiedByMeasure` are all
+/// `xs:boolean`, so the numeric literals are accepted alongside the word forms;
+/// dropping `="1"` would silently discard a schema-valid seed (FR-S20-05).
 fn parse_bool_attr(node: Node<'_, '_>, local: &str) -> Option<bool> {
     match attr(node, local)?.trim().to_ascii_lowercase().as_str() {
-        "true" => Some(true),
-        "false" => Some(false),
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
         _ => None,
     }
+}
+
+/// The seed for `cmi.completion_threshold` from the launched item's
+/// `<adlcp:completionThreshold>` (FR-S20-05), or `None` to leave it uninitialized.
+/// Precedence (ADL SCORM 2004 RTE — accept both the 4th-Ed attribute form and the
+/// 2nd/3rd-Ed legacy text form, form-based not edition-gated): the
+/// `minProgressMeasure` attribute if present (independent of `completedByMeasure`),
+/// else non-empty element text, else `1.0` only when `completedByMeasure="true"`.
+/// `progressWeight` is rollup-only and never seeds. Only a 0.0–1.0 decimal is
+/// returned; an out-of-range or unparseable value yields `None` — never seed a value
+/// the runtime would turn into a false `completion_status` (Prime Directive 1).
+fn parse_completion_threshold(item_el: Node<'_, '_>) -> Option<String> {
+    let ct = first_child(item_el, "completionthreshold")?;
+    let value = if let Some(min_progress) = attr(ct, "minprogressmeasure") {
+        min_progress.trim().to_string()
+    } else if let Some(text) = ct.text().map(str::trim).filter(|s| !s.is_empty()) {
+        text.to_string()
+    } else if parse_bool_attr(ct, "completedbymeasure") == Some(true) {
+        "1.0".to_string()
+    } else {
+        return None;
+    };
+    seed_in_range(&value, 0.0, 1.0)
+}
+
+/// The seed for `cmi.scaled_passing_score` from the launched item's primary
+/// objective (FR-S20-05; ADL RTE §4.2.22.1), or `None`. The
+/// `<imsss:minNormalizedMeasure>` of `sequencing/objectives/primaryObjective`, but
+/// **only when** that objective's `satisfiedByMeasure="true"`; a `true` gate with no
+/// measure defaults to `1.0`. Non-primary `<imsss:objective>` never feed it. Only a
+/// −1.0–1.0 decimal is returned; else `None`.
+fn parse_scaled_passing_score(item_el: Node<'_, '_>) -> Option<String> {
+    let primary = first_child(item_el, "sequencing")
+        .and_then(|s| first_child(s, "objectives"))
+        .and_then(|o| first_child(o, "primaryobjective"))?;
+    if parse_bool_attr(primary, "satisfiedbymeasure") != Some(true) {
+        return None;
+    }
+    let value = child_text(primary, "minnormalizedmeasure").unwrap_or_else(|| "1.0".to_string());
+    seed_in_range(&value, -1.0, 1.0)
+}
+
+/// A manifest measure becomes a CMI seed only if it parses to a decimal within the
+/// element's inclusive range; otherwise `None` (`NaN`/infinities fail the range test
+/// and are rejected). The returned string is one the host's read-only setter
+/// (`scorm-again`) actually accepts: that setter re-validates with a stricter lexical
+/// regex than `f64::parse` — it requires a leading integer digit, forbids a leading
+/// `+`, a bare trailing `.`, an exponent, and caps the digits. So a value the manifest
+/// already wrote in that shape is preserved verbatim (e.g. `"0.8"`, not `"0.8000000"`),
+/// and a spec-valid-but-non-canonical `xs:decimal` (`".5"`, `"+0.6"`, `"1."`, or an
+/// over-precise/zero-padded form) is re-emitted in canonical decimal so it is still
+/// SEEDED rather than silently thrown away at the host. Either way Rust never forwards
+/// a value the host would reject and drop (FR-S20-05; Prime Directive 1).
+fn seed_in_range(value: &str, lo: f64, hi: f64) -> Option<String> {
+    let parsed: f64 = value.parse().ok()?;
+    if !(parsed >= lo && parsed <= hi) {
+        return None;
+    }
+    if is_scorm_decimal(value) {
+        Some(value.to_string())
+    } else {
+        // Rust's f64 `Display` is the shortest round-tripping decimal with no exponent;
+        // for a value bounded to [-1, 1] that is ≤1 integer digit and ≤17 fraction
+        // digits — inside scorm-again's 10/18 caps — so the canonical form always
+        // satisfies `is_scorm_decimal`.
+        Some(parsed.to_string())
+    }
+}
+
+/// Whether `s` matches the lexical shape `scorm-again`'s 2004 real-type setters accept:
+/// `^-?[0-9]{1,10}(\.[0-9]{1,18})?$` — a mandatory leading integer digit (no leading
+/// `+` or `.`), an optional fraction of 1–18 digits (no bare trailing `.`), no
+/// exponent. Checked directly so no regex dependency is pulled in.
+fn is_scorm_decimal(s: &str) -> bool {
+    let s = s.strip_prefix('-').unwrap_or(s);
+    let (int_part, frac_part) = match s.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (s, None),
+    };
+    let digits = |part: &str, max: usize| {
+        (1..=max).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    digits(int_part, 10) && frac_part.is_none_or(|f| digits(f, 18))
 }
 
 fn build_launch_url(base: Option<&str>, href: &str, parameters: Option<&str>) -> String {
@@ -1827,6 +1935,31 @@ mod tests {
     }
 
     #[test]
+    fn selftest_init_reader_2004_fixture_seeds_measure_init() {
+        let root = crate::testsupport::fixtures_root().join("selftest/init-reader-2004");
+        let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
+        let (manifest, mut findings) = parse(&xml);
+        let manifest = manifest.unwrap();
+        findings.extend(check_file_inventory(&manifest, &root));
+        assert!(
+            !findings.iter().any(|f| f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        // The SCO asserts these exact seeded values; the launch target must carry the
+        // 2004 measure-init from the manifest (FR-S20-05) — completionThreshold's
+        // minProgressMeasure and the primary objective's minNormalizedMeasure — or the
+        // on-device self-test would read empty defaults.
+        let target = default_launch(&manifest).unwrap();
+        assert_eq!(target.url, "index.html");
+        assert_eq!(
+            target.data_from_lms.as_deref(),
+            Some("conformica-launch-data")
+        );
+        assert_eq!(target.completion_threshold.as_deref(), Some("0.8"));
+        assert_eq!(target.scaled_passing_score.as_deref(), Some("0.6"));
+    }
+
+    #[test]
     fn selftest_suspend_resume_fixture_is_clean_and_launchable() {
         let root = crate::testsupport::fixtures_root().join("selftest/suspend-resume");
         let xml = std::fs::read_to_string(root.join("imsmanifest.xml")).unwrap();
@@ -1898,6 +2031,214 @@ mod tests {
         assert_eq!(target.url, "index.html");
         assert_eq!(target.mastery_score.as_deref(), Some("0.8"));
         assert_eq!(target.data_from_lms.as_deref(), Some("hello-sco"));
+    }
+
+    /// Parse a single launchable item carrying `inner` XML and return it. The adlcp/
+    /// imsss namespaces are declared so the FR-S20-05 measure elements resolve.
+    fn item_with(inner: &str) -> Item {
+        let xml = format!(
+            r#"<manifest xmlns:adlcp="x" xmlns:imsss="y">
+              <organizations default="o"><organization identifier="o">
+                <item identifier="i" identifierref="r"><title>L</title>{inner}</item>
+              </organization></organizations>
+              <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html"/></resources>
+            </manifest>"#
+        );
+        parse(&xml).0.unwrap().organizations[0].items[0].clone()
+    }
+
+    #[test]
+    fn completion_threshold_prefers_min_progress_measure_independent_of_completed_by_measure() {
+        // 4th-Ed attribute form: minProgressMeasure IS the value, even when
+        // completedByMeasure="false" (the reconciled spec rule — completedByMeasure
+        // only supplies the default, it does not gate exposure). progressWeight is
+        // rollup-only and must not leak.
+        let item = item_with(
+            r#"<adlcp:completionThreshold completedByMeasure="false" minProgressMeasure="0.8" progressWeight="1.0"/>"#,
+        );
+        assert_eq!(item.completion_threshold.as_deref(), Some("0.8"));
+    }
+
+    #[test]
+    fn completion_threshold_reads_the_legacy_text_form() {
+        // 2nd/3rd-Ed legacy form: the element's own text is the value.
+        let item = item_with(r#"<adlcp:completionThreshold>0.7</adlcp:completionThreshold>"#);
+        assert_eq!(item.completion_threshold.as_deref(), Some("0.7"));
+    }
+
+    #[test]
+    fn completion_threshold_defaults_to_one_only_for_completed_by_measure() {
+        // completedByMeasure="true" with no minProgressMeasure → the 1.0 default.
+        let yes = item_with(r#"<adlcp:completionThreshold completedByMeasure="true"/>"#);
+        assert_eq!(yes.completion_threshold.as_deref(), Some("1.0"));
+        // completedByMeasure="false" with no value → uninitialized, NOT a false 1.0
+        // (the easiest place to seed a false completion verdict; Prime Directive 1).
+        let no = item_with(r#"<adlcp:completionThreshold completedByMeasure="false"/>"#);
+        assert_eq!(no.completion_threshold, None);
+        // No element at all → uninitialized.
+        assert_eq!(item_with("").completion_threshold, None);
+    }
+
+    #[test]
+    fn completion_threshold_out_of_range_is_dropped_not_clamped() {
+        // A value the runtime would reject — and could turn into a false completion —
+        // is never seeded; empty is the lie-proof default.
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold minProgressMeasure="1.5"/>"#)
+                .completion_threshold,
+            None
+        );
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold minProgressMeasure="-0.1"/>"#)
+                .completion_threshold,
+            None
+        );
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold minProgressMeasure="lots"/>"#)
+                .completion_threshold,
+            None
+        );
+    }
+
+    #[test]
+    fn scaled_passing_score_only_when_primary_objective_satisfied_by_measure() {
+        let seq = |attrs: &str, measure: &str| {
+            format!(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective {attrs} objectiveID="p">{measure}</imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            )
+        };
+        let measure = "<imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure>";
+        // satisfiedByMeasure="true" + measure → seeded.
+        assert_eq!(
+            item_with(&seq(r#"satisfiedByMeasure="true""#, measure))
+                .scaled_passing_score
+                .as_deref(),
+            Some("0.6")
+        );
+        // satisfiedByMeasure="true" + no measure → the 1.0 default (§4.2.22.1).
+        assert_eq!(
+            item_with(&seq(r#"satisfiedByMeasure="true""#, ""))
+                .scaled_passing_score
+                .as_deref(),
+            Some("1.0")
+        );
+        // satisfiedByMeasure="false" → not seeded, even with a measure present.
+        assert_eq!(
+            item_with(&seq(r#"satisfiedByMeasure="false""#, measure)).scaled_passing_score,
+            None
+        );
+        // attribute absent (defaults false) → not seeded.
+        assert_eq!(item_with(&seq("", measure)).scaled_passing_score, None);
+    }
+
+    #[test]
+    fn scaled_passing_score_ignores_non_primary_objectives_and_out_of_range() {
+        // A non-primary <objective> never feeds scaled_passing_score, even with
+        // satisfiedByMeasure="true" on it — only the primary objective is consulted.
+        let only_secondary = item_with(
+            r#"<imsss:sequencing><imsss:objectives>
+                 <imsss:objective satisfiedByMeasure="true" objectiveID="s"><imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure></imsss:objective>
+               </imsss:objectives></imsss:sequencing>"#,
+        );
+        assert_eq!(only_secondary.scaled_passing_score, None);
+        // measureType is -1..1; an out-of-range measure is dropped, never clamped.
+        let oor = item_with(
+            r#"<imsss:sequencing><imsss:objectives>
+                 <imsss:primaryObjective satisfiedByMeasure="true" objectiveID="p"><imsss:minNormalizedMeasure>1.5</imsss:minNormalizedMeasure></imsss:primaryObjective>
+               </imsss:objectives></imsss:sequencing>"#,
+        );
+        assert_eq!(oor.scaled_passing_score, None);
+    }
+
+    #[test]
+    fn measure_init_values_ride_the_default_launch_target() {
+        // End-to-end: both seeds flow Item → LaunchTarget exactly like
+        // masteryscore/datafromlms, so the launch carries them to host.html.
+        let xml = r#"<manifest xmlns:adlcp="x" xmlns:imsss="y">
+          <organizations default="o"><organization identifier="o">
+            <item identifier="i" identifierref="r"><title>L</title>
+              <adlcp:completionThreshold minProgressMeasure="0.8"/>
+              <imsss:sequencing><imsss:objectives>
+                <imsss:primaryObjective satisfiedByMeasure="true" objectiveID="p"><imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure></imsss:primaryObjective>
+              </imsss:objectives></imsss:sequencing>
+            </item>
+          </organization></organizations>
+          <resources><resource identifier="r" adlcp:scormtype="sco" href="index.html"/></resources>
+        </manifest>"#;
+        let target = default_launch(&parse(xml).0.unwrap()).unwrap();
+        assert_eq!(target.completion_threshold.as_deref(), Some("0.8"));
+        assert_eq!(target.scaled_passing_score.as_deref(), Some("0.6"));
+    }
+
+    #[test]
+    fn measure_seeds_are_canonicalized_to_a_host_acceptable_decimal() {
+        // Spec-valid xs:decimal lexical forms that scorm-again's setter regex rejects
+        // (leading dot, leading +, bare trailing dot, over-precision/zero-padding) must
+        // still be SEEDED — canonicalized — not advertised then silently dropped at the
+        // host (FR-S20-05). The adversarial review caught Rust forwarding the verbatim
+        // ".5"/"+0.6"/"1." which the host's 406-throwing setter threw away.
+        let ct = |v: &str| {
+            item_with(&format!(
+                r#"<adlcp:completionThreshold minProgressMeasure="{v}"/>"#
+            ))
+            .completion_threshold
+        };
+        assert_eq!(ct(".5").as_deref(), Some("0.5"));
+        assert_eq!(ct("+0.5").as_deref(), Some("0.5"));
+        assert_eq!(ct("1.").as_deref(), Some("1"));
+        assert_eq!(ct("0.5000000000000000000").as_deref(), Some("0.5")); // 19 frac digits
+        assert_eq!(ct("00000000000.5").as_deref(), Some("0.5")); // 11 int digits
+                                                                 // A form the host already accepts is preserved verbatim (no gratuitous rewrite).
+        assert_eq!(ct("0.8").as_deref(), Some("0.8"));
+        assert_eq!(ct("0.50").as_deref(), Some("0.50"));
+        assert_eq!(ct("1").as_deref(), Some("1"));
+        assert_eq!(ct("0").as_deref(), Some("0"));
+        // scaled_passing_score canonicalizes its own forms, including a valid negative.
+        let sps = |v: &str| {
+            item_with(&format!(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective satisfiedByMeasure="true" objectiveID="p"><imsss:minNormalizedMeasure>{v}</imsss:minNormalizedMeasure></imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            ))
+            .scaled_passing_score
+        };
+        assert_eq!(sps("+0.6").as_deref(), Some("0.6"));
+        assert_eq!(sps("-.5").as_deref(), Some("-0.5"));
+        assert_eq!(sps("-0.5").as_deref(), Some("-0.5")); // already canonical → preserved
+    }
+
+    #[test]
+    fn xs_boolean_numeric_literals_gate_the_measure_seeds() {
+        // completedByMeasure / satisfiedByMeasure are xs:boolean: "1"/"0" are valid
+        // lexical forms and must be honored, not dropped (FR-S20-05).
+        // completedByMeasure="1" with no measure → the 1.0 default.
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold completedByMeasure="1"/>"#)
+                .completion_threshold
+                .as_deref(),
+            Some("1.0")
+        );
+        // completedByMeasure="0" with no measure → unset (same as "false").
+        assert_eq!(
+            item_with(r#"<adlcp:completionThreshold completedByMeasure="0"/>"#)
+                .completion_threshold,
+            None
+        );
+        // satisfiedByMeasure="1" gates scaled_passing_score on.
+        assert_eq!(
+            item_with(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective satisfiedByMeasure="1" objectiveID="p"><imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure></imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            )
+            .scaled_passing_score
+            .as_deref(),
+            Some("0.6")
+        );
+        // satisfiedByMeasure="0" → not seeded.
+        assert_eq!(
+            item_with(
+                r#"<imsss:sequencing><imsss:objectives><imsss:primaryObjective satisfiedByMeasure="0" objectiveID="p"><imsss:minNormalizedMeasure>0.6</imsss:minNormalizedMeasure></imsss:primaryObjective></imsss:objectives></imsss:sequencing>"#
+            )
+            .scaled_passing_score,
+            None
+        );
     }
 
     #[test]

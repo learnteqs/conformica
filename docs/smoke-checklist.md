@@ -30,7 +30,7 @@ reload reconstruction, and the inspector under the strict production CSP via a
 ```bash
 # macOS / Linux
 for d in selftest/scorm12 selftest/scorm2004 selftest/invalid-state selftest/init-reader \
-         selftest/suspend-resume selftest/no-terminate \
+         selftest/init-reader-2004 selftest/suspend-resume selftest/no-terminate \
          hostile scorm12/relative-assets scorm12/minimal scorm2004/minimal; do
   (cd "fixtures/$d" && zip -qr "/tmp/$(echo "$d" | tr / -).zip" .)
 done
@@ -124,6 +124,16 @@ context; expect **all green**: `student_id → conformica-learner`, `student_nam
 conformica-launch-data` and `mastery_score → 80` (from the manifest's
 `datafromlms` / `masteryscore`). A red line means the seed path (manifest → Rust
 → wrapper → cmi) broke somewhere.
+
+### 🟠 B6b — 2004 measure-init read back (FR-S20-05)
+
+Load `selftest-init-reader-2004.zip`. After `Initialize`, the SCO reads the 2004
+data model the LMS seeded; expect **all green**: `launch_data →
+conformica-launch-data`, `completion_threshold → 0.8` (from the manifest's
+`adlcp:completionThreshold minProgressMeasure`) and `scaled_passing_score → 0.6`
+(from the primary objective's `imsss:minNormalizedMeasure`, seeded only because
+`satisfiedByMeasure="true"`). A red line means the 2004 measure-init seed path
+broke; an empty value means a manifest value was dropped before the wrapper.
 
 ### 🟠 B7 — Suspend / resume + reset (LCH-04 / SES-05)
 
