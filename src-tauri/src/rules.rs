@@ -17,7 +17,7 @@ use crate::{ingest, manifest, runtime};
 /// `tool.ruleset_version`. Bumps whenever a rule is added or its meaning changes —
 /// independently of the report's `schema_version` (document shape) and the binary
 /// version, so the corpus can grow without reshaping the report.
-pub const RULESET_VERSION: &str = "3";
+pub const RULESET_VERSION: &str = "4";
 
 /// The area a rule belongs to — which checker produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -359,6 +359,14 @@ pub const RULES: &[RuleMeta] = &[
         Attribution::Content,
     ),
     m(
+        runtime::RULE_READONLY_WRITE,
+        "Content attempted to write a read-only element",
+        Severity::Info,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
         runtime::RULE_NAV_REQUEST,
         "Content made an invalid navigation request",
         Severity::Error,
@@ -603,16 +611,17 @@ mod tests {
 
     #[test]
     fn registry_covers_every_area_and_is_the_expected_size() {
-        // Phase-1 rules: 10 ING + 15 VAL + 13 RT (4 lifecycle + 9 data-model). VAL gained
-        // VAL-UNDECLARED-NS-FOREIGN (the foreign-prefix split of the undeclared-NS rule).
+        // Phase-1 rules: 10 ING + 15 VAL + 14 RT (4 lifecycle + 10 data-model). VAL gained
+        // VAL-UNDECLARED-NS-FOREIGN; RT gained RT-READONLY-WRITE (read-only write notice).
         assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
         assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
         assert!(meta(manifest::RULE_UNDECLARED_NS_FOREIGN).is_some());
         assert!(meta(runtime::RULE_CALL_BEFORE_INIT).is_some());
         assert!(meta(runtime::RULE_STATUS_VOCAB).is_some());
         assert!(meta(runtime::RULE_INTERACTION_RESPONSE).is_some());
+        assert!(meta(runtime::RULE_READONLY_WRITE).is_some());
         assert!(meta(runtime::RULE_MASTERY_SCORE).is_some());
-        assert_eq!(RULES.len(), 39);
+        assert_eq!(RULES.len(), 40);
     }
 
     #[test]
