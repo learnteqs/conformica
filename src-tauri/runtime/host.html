@@ -167,8 +167,12 @@
               // is answered by Scorm2004API.getValue from these static values (scorm-again
               // >= 3.4.7), not by `_isTargetValid`. Unlisted choice targets and every
               // `jump` read "false" — what flow.rs resolves (choice only to a listed id;
-              // jump never). Mirrored + pinned by fidelity.scorm2004.test.ts.
-              for (const id of ids) map["{target=" + String(id) + "}"] = "true";
+              // jump never). Only ids a `{target=ID}choice` request can express are
+              // listed: scorm-again's NAVEvent regex refuses whitespace/braces, so
+              // claiming such a (non-xs:ID) target valid would make content's trusting
+              // write fail with 406. Mirrored + pinned by fidelity.scorm2004.test.ts.
+              for (const id of ids.map(String).filter((id) => /^[^{}\s]+$/.test(id)))
+                map["{target=" + id + "}"] = "true";
               rv.choice.setAll(map);
             }
           }

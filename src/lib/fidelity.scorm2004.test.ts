@@ -255,6 +255,11 @@ describe("SCORM 2004 measure-init seeding (FR-S20-05)", () => {
   });
 });
 
+// Mirror of host.html's filter: only ids a `{target=ID}choice` request can express.
+function choiceTargets(ids: string[]): string[] {
+  return ids.map(String).filter((id) => /^[^{}\s]+$/.test(id));
+}
+
 // FR-S20-06/07: host.html seeds adl.nav.request_valid from Rust's flow-only
 // `nav_validity` BEFORE the SCO initializes. This mirrors that seeding exactly
 // (keep the two in lockstep) and pins what content then reads, so a scorm-again
@@ -278,7 +283,7 @@ describe("SCORM 2004 request_valid seeding (host.html path)", () => {
     rv.continue = cont;
     rv.previous = prev;
     const map: Record<string, string> = {};
-    for (const id of choiceIds) map["{target=" + String(id) + "}"] = "true";
+    for (const id of choiceTargets(choiceIds)) map["{target=" + id + "}"] = "true";
     rv.choice.setAll(map);
   }
 
@@ -309,5 +314,23 @@ describe("SCORM 2004 request_valid seeding (host.html path)", () => {
     const api = launched("true", "false", ["sco-1", "sco-2"]);
     expect(api.GetValue("adl.nav.request_valid.choice.{target=nope}")).toBe("false");
     expect(api.GetValue("adl.nav.request_valid.jump.{target=sco-2}")).toBe("false");
+  });
+});
+
+describe("SCORM 2004 request_valid seeding — inexpressible targets", () => {
+  it("never answers true for a target scorm-again would refuse as a choice request", () => {
+    // An identifier with whitespace or braces (not a valid xs:ID) can't form a
+    // `{target=ID}choice` request scorm-again accepts (NAVEvent regex `[^{}\s]+`), so
+    // claiming it valid would make content's trusting write fail with 406.
+    const api = new Scorm2004API({ autocommit: false }) as unknown as Api & {
+      adl: { nav: { request_valid: { choice: { setAll(v: Record<string, string>): void } } } };
+    };
+    const map: Record<string, string> = {};
+    for (const id of choiceTargets(["ok", "a b", "x{y}"])) map["{target=" + id + "}"] = "true";
+    api.adl.nav.request_valid.choice.setAll(map);
+    api.Initialize("");
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=ok}")).toBe("true");
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=a b}")).not.toBe("true");
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=x{y}}")).not.toBe("true");
   });
 });
