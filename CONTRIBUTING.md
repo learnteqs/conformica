@@ -16,7 +16,7 @@ By participating you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md)
 Prerequisites:
 
 - **Rust** via [rustup](https://rustup.rs). You don't pick a version — `rust-toolchain.toml` pins it, and rustup installs the matching toolchain (with `clippy` and `rustfmt`) automatically on your first `cargo` command.
-- **Node.js 22** (see `.nvmrc`) and npm.
+- **Node.js 24** (see `.nvmrc`) and npm.
 - The [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS:
   - **macOS** — Xcode Command Line Tools (`xcode-select --install`).
   - **Linux** — WebKitGTK and related build dependencies; the authoritative, CI-tested list is the `apt-get` step in [`.github/workflows/verify.yml`](.github/workflows/verify.yml).
