@@ -66,6 +66,39 @@ describe("SCORM 1.2 LMS fidelity", () => {
     expect(api.LMSGetLastError()).toBe("402");
   });
 
+  it("rejects a non-sequential array index with 201, not the keyword 402", () => {
+    // Backs runtime.rs `is_unwritable_element_error`: a 402 is only a read-only/keyword
+    // notice when the element IS a keyword. scorm-again < 3.3.2 also returned 402 for a
+    // gapped index; pin the current code so a regression surfaces here.
+    expect(api.LMSSetValue("cmi.interactions.1.id", "q1")).toBe("false");
+    expect(api.LMSGetLastError()).toBe("201");
+    expect(api.LMSSetValue("cmi.objectives.3.id", "o")).toBe("false");
+    expect(api.LMSGetLastError()).toBe("201");
+  });
+
+  it("refuses LMSCommit / LMSFinish before LMSInitialize with false + 301", () => {
+    // scorm-again < 3.3.2 answered "true" here — the LMS claiming a commit/finish of a
+    // session that never started.
+    const fresh = new Scorm12API({ autocommit: false }) as unknown as Api & {
+      LMSCommit(p: string): string;
+      LMSFinish(p: string): string;
+    };
+    expect(fresh.LMSCommit("")).toBe("false");
+    expect(fresh.LMSGetLastError()).toBe("301");
+    expect(fresh.LMSFinish("")).toBe("false");
+    expect(fresh.LMSGetLastError()).toBe("301");
+  });
+
+  it("accepts the blank / signed values SCORM 1.2 allows", () => {
+    // Over-strict rejection here would surface as a false content Error.
+    expect(api.LMSSetValue("cmi.core.session_time", "")).toBe("true");
+    expect(api.LMSSetValue("cmi.student_preference.language", "")).toBe("true");
+    expect(api.LMSSetValue("cmi.interactions.0.id", "q0")).toBe("true");
+    expect(api.LMSSetValue("cmi.interactions.0.result", "-1.5")).toBe("true");
+    expect(api.LMSSetValue("cmi.interactions.0.weighting", "")).toBe("true");
+    expect(api.LMSGetLastError()).toBe("0");
+  });
+
   it("returns the standard error string for each code", () => {
     const strings: [string, string][] = [
       ["0", "No Error"],

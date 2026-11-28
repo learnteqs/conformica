@@ -161,6 +161,15 @@ describe("SCORM 2004 LMS fidelity", () => {
     expect(api.GetLastError()).toBe("406");
   });
 
+  it("accepts the timestamp / language / blank values SCORM 2004 allows", () => {
+    // Over-strict rejection here would surface as a false content Error.
+    expect(api.SetValue("cmi.location", "")).toBe("true");
+    expect(api.SetValue("cmi.learner_preference.language", "en-GB-oxendict")).toBe("true");
+    expect(api.SetValue("cmi.interactions.0.id", "q0")).toBe("true");
+    expect(api.SetValue("cmi.interactions.0.timestamp", "2026-10-19T12:00:00Z")).toBe("true");
+    expect(api.GetLastError()).toBe("0");
+  });
+
   it("exposes credit/mode as read-only with normal defaults", () => {
     // Backs RT-CREDIT-MODE: mode/credit are LMS-set; Phase 1 launches normal+credit.
     expect(api.GetValue("cmi.mode")).toBe("normal");
