@@ -24,10 +24,10 @@ serde_json = "1"
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros", "io-util", "time"] }
 # Used at runtime for package extraction (ingest) and by the test fixture builder.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = "3"
-sha2 = "0.10"
-roxmltree = "0.20"
+sha2 = "0.11"
+roxmltree = "0.21"
 # RFC3339 timestamp for the report's `generated_at` (the one non-deterministic
 # field, injected so the rest of the report stays byte-reproducible). Already in
 # the tree transitively via tokio/tauri.
@@ -36,4 +36,4 @@ time = { version = "0.3", features = ["formatting"] }
 [dev-dependencies]
 # Validates exported reports against the published JSON Schema in CI (FR-REP-01).
 # Dev-only — the app never validates its own output at runtime.
-jsonschema = "0.26"
+jsonschema = "0.63"

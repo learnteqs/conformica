@@ -161,7 +161,7 @@ fn extract_entries_bounded<R: Read + Seek>(
                 .by_index_raw(index)
                 .map_err(|err| classify_archive_error(&err))?;
             if raw.encrypted() {
-                let name = raw.name().to_owned();
+                let name = String::from_utf8_lossy(raw.name_raw()).into_owned();
                 return Err(Finding::new(
                     RULE_ARCHIVE_ENCRYPTED,
                     Severity::Error,
@@ -177,7 +177,13 @@ fn extract_entries_bounded<R: Read + Seek>(
             .by_index(index)
             .map_err(|err| classify_archive_error(&err))?;
 
-        let raw_name = entry.name().to_owned();
+        // zip 9 decodes names fallibly (UTF-8, else CP437). Surface a failure as an
+        // archive finding — letting it reach `enclosed_name` (which yields `None`)
+        // would misreport an undecodable name as zip-slip.
+        let raw_name = entry
+            .name()
+            .map_err(|err| classify_archive_error(&err))?
+            .into_owned();
         let is_dir = entry.is_dir();
 
         // `enclosed_name` returns `None` for names that escape the root (`..`
