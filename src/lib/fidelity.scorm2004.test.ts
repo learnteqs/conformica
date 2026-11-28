@@ -254,3 +254,60 @@ describe("SCORM 2004 measure-init seeding (FR-S20-05)", () => {
     expect(ok.GetValue("cmi.scaled_passing_score")).toBe("0.6");
   });
 });
+
+// FR-S20-06/07: host.html seeds adl.nav.request_valid from Rust's flow-only
+// `nav_validity` BEFORE the SCO initializes. This mirrors that seeding exactly
+// (keep the two in lockstep) and pins what content then reads, so a scorm-again
+// change to the request_valid read path fails here, not only in the on-device walk.
+describe("SCORM 2004 request_valid seeding (host.html path)", () => {
+  interface NavSeedableApi extends Api {
+    adl: {
+      nav: {
+        request_valid: {
+          continue: string;
+          previous: string;
+          choice: { setAll(values: Record<string, string>): void };
+        };
+      };
+    };
+  }
+
+  // Mirror of host.html's request_valid seed.
+  function seedNav(api: NavSeedableApi, cont: string, prev: string, choiceIds: string[]) {
+    const rv = api.adl.nav.request_valid;
+    rv.continue = cont;
+    rv.previous = prev;
+    const map: Record<string, string> = {};
+    for (const id of choiceIds) map["{target=" + String(id) + "}"] = "true";
+    rv.choice.setAll(map);
+  }
+
+  function launched(cont: string, prev: string, choiceIds: string[]): NavSeedableApi {
+    const api = new Scorm2004API({ autocommit: false }) as unknown as NavSeedableApi;
+    seedNav(api, cont, prev, choiceIds);
+    api.Initialize("");
+    return api;
+  }
+
+  it("reads back the seeded continue / previous", () => {
+    const api = launched("true", "false", ["sco-1", "sco-2", "sco-3"]);
+    expect(api.GetValue("adl.nav.request_valid.continue")).toBe("true");
+    expect(api.GetValue("adl.nav.request_valid.previous")).toBe("false");
+  });
+
+  it("answers choice true for every listed (valid) target", () => {
+    const api = launched("true", "false", ["sco-1", "sco-2", "sco-3"]);
+    for (const id of ["sco-1", "sco-2", "sco-3"]) {
+      expect(api.GetValue(`adl.nav.request_valid.choice.{target=${id}}`)).toBe("true");
+      expect(api.GetLastError()).toBe("0");
+    }
+  });
+
+  it("answers false for an unlisted choice target and for any jump — what resolve_nav does", () => {
+    // flow.rs: a choice resolves only to a listed (determinate, launchable) id, and
+    // `jump` is never valid in the flow-only model, so "false" is the truthful answer.
+    const api = launched("true", "false", ["sco-1", "sco-2"]);
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=nope}")).toBe("false");
+    expect(api.GetValue("adl.nav.request_valid.jump.{target=sco-2}")).toBe("false");
+  });
+});

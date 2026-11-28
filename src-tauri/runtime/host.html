@@ -163,11 +163,13 @@
             const ids = JSON.parse(navChoice);
             if (Array.isArray(ids) && ids.length) {
               const map = {};
-              // Bare item ids: that is the key `_isTargetValid` reads back. (The
-              // public `choice` setter wants `{target=ID}` keys but the reader looks
-              // up bare ids, so they don't round-trip — `setAll` stores verbatim.)
-              for (const id of ids) map[String(id)] = "true";
-              rv.choice.setAll(map); // unlisted targets read "unknown", never a false "true"
+              // `{target=ID}` keys: GetValue("adl.nav.request_valid.choice.{target=ID}")
+              // is answered by Scorm2004API.getValue from these static values (scorm-again
+              // >= 3.4.7), not by `_isTargetValid`. Unlisted choice targets and every
+              // `jump` read "false" — what flow.rs resolves (choice only to a listed id;
+              // jump never). Mirrored + pinned by fidelity.scorm2004.test.ts.
+              for (const id of ids) map["{target=" + String(id) + "}"] = "true";
+              rv.choice.setAll(map);
             }
           }
         } catch (e) {
