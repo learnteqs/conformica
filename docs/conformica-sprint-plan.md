@@ -172,6 +172,33 @@ _Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-or
 
 **Exit:** **FSD §6 phase gate** — every Phase-1 Must FR's acceptance tests green in CI; **human checkpoint #4** — manual smoke on all three OSes with real-world packages.
 
+### Sprint 8r — Revival (2026-11, after ~5 months idle)
+
+**Goal:** bring the toolchain and dependencies current, keep CI green on all three OSes, and close any Phase-1 work an agent can close. No new scope (Phase 1 only).
+
+- [x] Rust pin 1.96.0 → 1.100.1; Rust deps refreshed (tauri 2.12.x, zip 2 → 9, roxmltree 0.21, sha2 0.11, jsonschema 0.63). zip 9's fallible entry name is an archive finding, not a false zip-slip.
+- [x] Node pin 22 → 24 (npm 10 arborist crash); npm deps refreshed incl. majors (eslint 10, vite 8, vitest 5, jsdom 29, TypeScript 6.0). `npm audit` 19 → 0.
+- [x] scorm-again 3.0.5 → 3.5.0, with the LMS behaviour diff probed and pinned in the fidelity suites.
+- [x] Fix: `request_valid.choice` seed never reached content (every target read `"false"`). `host.html` now seeds `{target=ID}` keys; mirrored and pinned by a fidelity test (FR-S20-06).
+- [x] CI green on ubuntu/macos/windows (`verify` + the unsigned 3-OS `build`).
+- [x] Decision log, SMOKE §5 and CLAUDE.md updated (commands, workflow, conventions).
+
+All three entries are dated 2026-11-28 in `docs/decisions.md`.
+
+**Remaining unticked Phase-1 boxes are all human-gated. An agent cannot tick them:**
+
+| Box | Waiting on |
+|---|---|
+| Sprint 3 — hostile iframe stage (LCH-02) | Windows + Linux legs of `SMOKE.md` §1 / `smoke-checklist.md` A1 |
+| Sprint 3 — static SCO with relative assets | `smoke-checklist.md` A2 on Windows + Linux |
+| Sprint 8 — APP-04 fuzz suite | the `host.html` call-count cap, observed on-device |
+| Sprint 8 — APP-03 zero egress | one packet-capture session (`SMOKE.md` §2) |
+| Sprint 8 — NFR-04 perf | cold start / event p95 / UI-during-ingest on-device (`PERF.md`) |
+| Sprint 8 — APP-01 shell completion | menus + Open-With registration per OS (`SMOKE.md` §3) |
+| Sprint 8 — tag `v0.1.0` | the filled `release-signoff-v0.1.0.md` (go/no-go) |
+
+The June macOS smoke results (`smoke-checklist.md`) predate scorm-again 3.5.0, Tauri 2.12 and the `request_valid` fix, so the macOS column of the sign-off sheet needs a fresh run too.
+
 ---
 
 ## 3. Phase 2 — xAPI & cmi5
