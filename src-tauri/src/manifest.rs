@@ -1256,7 +1256,7 @@ mod tests {
 
     #[test]
     fn clean_scorm_2004_manifest_has_no_error_findings() {
-        // Sprint-2 exit criterion: a clean 2004 package produces zero error
+        // A clean 2004 package produces zero error
         // findings (mirror of the 1.2 coverage), and exercises the 2004 paths
         // (edition detection, adlcp:scormType, imsss:sequencing).
         let root = crate::testsupport::fixtures_root().join("scorm2004/minimal");

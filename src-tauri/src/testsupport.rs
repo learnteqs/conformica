@@ -1,7 +1,7 @@
 //! Test-only helpers: assemble hand-rolled fixture packages into `.zip` files
 //! at test time. Real-world packages are never committed (see
 //! `fixtures/README.md`); only the hand-rolled fixtures under `fixtures/` are
-//! zipped here. From Sprint 1 this is the test vehicle for ingestion.
+//! zipped here. This is the test vehicle for ingestion.
 
 use std::fs;
 use std::io::Write;

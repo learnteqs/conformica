@@ -2,8 +2,8 @@
 //! from the session store and the conformance engine, plus (later) a single-file
 //! offline HTML report (FR-REP-02).
 //!
-//! Design (see the Sprint-7 design synthesis): a thin **envelope + named sections**
-//! that re-serializes the types Rust already owns — `Finding`, `Coverage`,
+//! Design: a thin **envelope + named sections** that re-serializes the types
+//! Rust already owns — `Finding`, `Coverage`,
 //! `SessionEvent`, `Format`, `RuleMeta`, `VerdictTier` — VERBATIM, never through a
 //! shadow DTO (the main way reports start to lie; FR-VAL-07). The only new
 //! serialized types are the wrapper structs below. Findings are grouped by their
