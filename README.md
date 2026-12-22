@@ -2,13 +2,13 @@
 
 **A local-first, open-source conformance lab for e-learning content.**
 
+> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. The first release (`v0.1.0`) is waiting on final on-device checks; until then, build from source. Stars, issues, and contributions are welcome.
+
 Think Wireshark or Postman, but for learning packages — load any course, watch every conversation it has with the LMS, and get told exactly where it conforms and where it breaks.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![SCORM 1.2 / 2004: supported](https://img.shields.io/badge/SCORM%201.2%20%2F%202004-supported-brightgreen)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
-
-> **Status:** SCORM 1.2 and SCORM 2004 support is complete and tested in CI on macOS, Windows, and Linux. The first release (`v0.1.0`) is waiting on final on-device checks. xAPI, cmi5, and AICC are planned but **not supported yet**. Stars, issues, and contributions are welcome.
 
 An open-source initiative by [Learnteq Solutions](https://learnteq.com).
 
