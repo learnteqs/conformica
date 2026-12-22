@@ -24,7 +24,7 @@ Conformica is the open, local-first answer: it never sends your content anywhere
 
 Every e-learning spec is, underneath, just a different way for content to **talk to the LMS**, and Conformica's job is the same for all of them — intercept that conversation, show every message live, validate it against the spec, and produce a conformance report.
 
-It is a cross-platform desktop app. Today it does this for **SCORM 1.2 and 2004** packages; the other specs are on the [roadmap](#supported-formats). It:
+It is a cross-platform desktop app. Today it does this for **SCORM 1.2 and 2004** packages; the other specs are on the [roadmap](#roadmap). It:
 
 1. **Ingests a package** — drag in a `.zip`; it detects the format and parses/validates the manifest.
 2. **Launches it in a sandboxed webview** — the content runs exactly as a learner would see it.
@@ -39,8 +39,13 @@ No upload, no cloud account, no server to deploy.
 | Spec | Status |
 |---|---|
 | SCORM 1.2 / 2004 | **Supported** (Phase 1). First release pending final on-device checks. |
-| xAPI & cmi5 | Planned (Phase 2). Not supported yet. |
-| AICC | Planned (Phase 3). Not supported yet. |
+
+## Roadmap
+
+These specs are planned and **not supported yet**:
+
+- **xAPI and cmi5** (Phase 2): an embedded Learning Record Store and a cmi5 launch service.
+- **AICC** (Phase 3): an AICC HACP listener.
 
 ## What it is *not*
 

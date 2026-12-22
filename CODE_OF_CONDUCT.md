@@ -32,7 +32,7 @@ This Code of Conduct applies within all project spaces — the repository, issue
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behaviour may be reported to the maintainers at **conduct@learnteq.com**. All reports will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behaviour may be reported to the maintainers at **contact@learnteq.com**. All reports will be reviewed and investigated promptly and fairly.
 
 Maintainers are responsible for clarifying and enforcing these standards and will take appropriate and fair corrective action in response to any behaviour they deem inappropriate, threatening, offensive, or harmful. This may include removing, editing, or rejecting contributions, comments, commits, and other interactions, and temporarily or permanently banning any contributor for behaviours they judge to violate this Code of Conduct. Maintainers will respect the privacy and security of anyone who reports an incident.
 
