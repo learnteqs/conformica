@@ -4,7 +4,7 @@ These assets are served by the Rust content handler from the reserved
 `/__conformica__/` path on the **content** origin (not the package). They are
 Conformica's LMS-side runtime, kept out of the package's reach.
 
-- **`host.html`** — the wrapper document (FR-LCH-02 topology / Sprint-4 spike). It
+- **`host.html`** — the wrapper document (FR-LCH-02 topology). It
   instantiates the real `scorm-again` `API`/`API_1484_11` on its own window, wraps
   the eight methods to capture every call, nests the SCO in a same-origin child
   iframe, and `postMessage`s captured calls up to the inspector. The capture logic

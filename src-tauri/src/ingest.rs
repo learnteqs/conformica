@@ -402,7 +402,7 @@ pub fn detect_format(root: &Path) -> (Option<Format>, Vec<Finding>) {
                         RULE_FORMAT_MANIFEST_UNREADABLE,
                         Severity::Warning,
                         format!(
-                            "imsmanifest.xml is present but could not be read as UTF-8 text (it may be UTF-16 or otherwise non-UTF-8; full decoding lands in Sprint 2): {err}"
+                            "imsmanifest.xml is present but could not be read as UTF-8 text (it may be UTF-16 or another encoding; Conformica currently reads UTF-8 manifests only): {err}"
                         ),
                     )
                     .with_location(Location::file("imsmanifest.xml")),
@@ -490,7 +490,7 @@ pub fn detect_scorm_version(manifest: &str) -> ScormVersion {
 }
 
 /// Extract the text of the first `<schemaversion>…</schemaversion>` element.
-/// A light scan only — full manifest parsing is Sprint 2 (FR-VAL-01).
+/// A light scan only; full manifest parsing lives in `manifest.rs` (FR-VAL-01).
 fn extract_schemaversion(manifest: &str) -> Option<String> {
     let lower = manifest.to_ascii_lowercase();
     let open = lower.find("<schemaversion")?;

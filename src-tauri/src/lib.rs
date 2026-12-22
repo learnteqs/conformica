@@ -44,7 +44,7 @@ struct ServerState {
 
 /// The currently-open package's extracted workspace, if any. Replacing it drops
 /// the previous workspace, which removes its temp files (FR-ING-02). The
-/// content-serving layer reads it from Sprint 3.
+/// content-serving layer reads it.
 #[derive(Default)]
 struct AppState {
     current: Mutex<Option<ingest::Workspace>>,
