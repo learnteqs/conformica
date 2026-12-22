@@ -52,6 +52,11 @@ Case ids and pass criteria are defined in `smoke-checklist.md`. 🔴 = blocking.
 > Sprint-3/4 SPIKE (`decisions.md` 2026-06-09); **reconfirm on the installed release
 > build**, and the **Windows/WebView2 and Linux/WebKitGTK legs remain outstanding** —
 > they are the load-bearing per-engine gaps before LCH-02 is fully discharged.
+>
+> **Revival sprint (2026-11):** the stack changed under the June macOS results
+> (scorm-again 3.0.5 → 3.5.0, Tauri 2.11 → 2.12, the `request_valid.choice` seed fix),
+> so fill **every** column, macOS included, from a build of the current `main`. **Flow**
+> now expects `choice.{target=nope} = false` (see `decisions.md` 2026-11-28).
 
 ## 3. Real-world packages (checkpoint #4)
 

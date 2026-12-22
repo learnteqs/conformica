@@ -2,5 +2,5 @@
 # Windows/macOS/Linux CI matrix (clippy lints drift between releases).
 # MSRV = this pinned stable. Bump deliberately, in its own PR.
 [toolchain]
-channel = "1.96.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]

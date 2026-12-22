@@ -1,7 +1,8 @@
 # Conformica — Project Context
 
-> Drop this at the repo root (`CLAUDE.md`). Copy to `AGENTS.md` if you also use that convention.
-> It is the single source of truth for any AI agent (Cowork / Claude Code) working on this project. Keep it short and high-signal — it is read every session.
+> The single source of truth for any AI agent (Cowork / Claude Code) working on this project. Keep it short and high-signal — it is read every session.
+
+**Status (2026-11-28):** Phase 1 is code-complete and CI-green on all three OSes. Every remaining unticked Phase-1 box is a **human on-device check** (see the table under Sprint 8r in the sprint plan), then the `v0.1.0` sign-off and tag, which are the maintainer's. Don't start Phase 2 until `v0.1.0` is tagged.
 
 ## What this is
 
@@ -80,6 +81,46 @@ Adapted from community CLAUDE.md behavioral guidelines (Karpathy-derived). These
 Rust: `tauri`, `axum`, `tower-http` (CORS), `tokio` (runtime + `broadcast`), `zip`, `quick-xml` or `roxmltree`, `serde` / `serde_json`.
 Frontend: React, TypeScript, `scorm-again`.
 
+## Session workflow
+
+1. Read this file, then `docs/conformica-sprint-plan.md` §1 (the binding protocol). Check `git log` and open PRs (`gh pr list`) for where the last session stopped.
+2. Work the first sprint with unchecked tasks. Read the FSD sections for its FR ids first. If its unticked boxes are all human-gated, say so and don't try to tick them.
+3. Per task: test first (against real fixtures for conformance logic) → minimum implementation → `npm run verify` green → Conventional-Commit → tick the box in the sprint plan **in the same PR**.
+4. One PR per sprint off `main`, one commit per task. PR body names the task and FR ids. Never merge or tag; that's the maintainer.
+5. Record every resolved ambiguity or deliberate deviation in `docs/decisions.md` (append-only: date · decision · why; supersede with a new entry, don't rewrite old ones).
+6. For conformance/verdict logic, get an independent adversarial review (hunt false positives **and** false negatives) before calling it done. Solo review has repeatedly missed lies here.
+
+## Commands
+
+Toolchains are pinned: Rust via `rust-toolchain.toml` (installs on first build), Node via `.nvmrc` (**Node 24 / npm 11**; npm 10 crashes resolving the tree). Run `nvm use` first: each new shell may default to another Node.
+
+```bash
+npm ci                      # install (CI uses this; lockfile is authoritative)
+npm run tauri dev           # run the app (dev CSP, has a console)
+npm run verify              # EVERYTHING CI runs: typecheck, eslint, vitest, runtime/config/egress guards, vite build, cargo fmt --check, clippy -D warnings, cargo test
+npm run verify:web          # just typecheck + lint + vitest
+npm run verify:rust         # just fmt + clippy + cargo test
+npx vitest run src/lib/fidelity        # the embedded-LMS fidelity suites
+cargo test --manifest-path src-tauri/Cargo.toml <name>   # one Rust test
+npm run perf                # headless NFR-04 metrics (release build, ignored tests)
+npm run tauri build         # release bundle (strict prod CSP), used for on-device smoke
+./scripts/smoke-fixtures.sh # zips the smoke fixtures to $TMPDIR
+```
+
+CI: `.github/workflows/verify.yml` runs `npm run verify` on ubuntu/macos/windows for every PR. `build.yml` runs the unsigned 3-OS bundle build when packaging config or lockfiles change. `release.yml` is the signed, gated release (maintainer only).
+
+## Conventions and gotchas
+
+- **Fixtures:** in-repo fixtures are hand-rolled and MIT. Real authoring-tool/vendor packages never get committed; they go in the gitignored `fixtures-local/`.
+- **Public repo hygiene:** no client names, client packages, credentials or internal links in code, commits, docs or PRs.
+- **`host.html` is on-device-only.** Anything it relies on from scorm-again must be mirrored and pinned in a vitest (`capture.ts`, `fidelity.scorm2004.test.ts` request_valid seeding) or it's untested until the smoke.
+- **scorm-again bump:** `npm run vendor:scorm-again` (the `verify:runtime` guard fails otherwise), then **diff a probe** of the error codes and seed read-backs the Rust rules and `host.html` depend on, old version vs new. A green fidelity suite only proves what it already asserts. Add pins for every change.
+- **Tauri:** the Rust `tauri` crate and `@tauri-apps/api` must share major.minor (the CLI rejects a mismatch). Held at 2.12 until `tauri-plugin-dialog` supports gtk 0.19 (see `decisions.md`).
+- **Seeds must pass scorm-again's own validators.** A value Rust accepts but scorm-again's setter rejects silently drops. Canonicalize in Rust.
+- **Report sections share one scope.** Every `build_report` section projects the report's scoped events, never the full log.
+- **On-device vs CI:** `npm run verify` never launches a webview. Isolation (LCH-02), zero egress (APP-03), menus/file-association (APP-01), the multi-SCO walk and perf p95 are proven only by the runbooks in `docs/SMOKE.md` and `docs/smoke-checklist.md`, recorded in `docs/release-signoff-v0.1.0.md`.
+- **Agent worktrees:** a worktree under `.claude/worktrees/` makes `eslint .` fail with "multiple candidate TSConfigRootDirs". Remove the worktree (or lint `src/`) before running the full verify locally.
+
 ## Key files
 
 - `CLAUDE.md` — this file (agent context).
@@ -87,3 +128,6 @@ Frontend: React, TypeScript, `scorm-again`.
 - `docs/conformica-architecture-phase1.md` — detailed Phase 1 architecture + diagram.
 - `docs/conformica-fsd.md` — functional spec: numbered FRs with acceptance criteria. Cite FR ids in PRs; the FSD's acceptance criteria define "done".
 - `docs/conformica-sprint-plan.md` — execution plan and progress tracker. Each session: find the first sprint with unchecked tasks and work it top to bottom per its protocol.
+- `docs/decisions.md` — ADR log; read the entries for the area you touch before changing it.
+- `docs/SMOKE.md`, `docs/smoke-checklist.md`, `docs/PERF.md` — on-device runbooks; `docs/release-signoff-v0.1.0.md` — the release gate record.
+- `src-tauri/src/` — Rust modules (`ingest`, `manifest`, `runtime` = SCORM rules, `rules` = verdict, `coverage`, `report`, `flow` = multi-SCO nav, `content` = custom-scheme server, `nav` = navigation guard). `src-tauri/runtime/` — `host.html` + vendored scorm-again served to the content frame.

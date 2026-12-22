@@ -150,8 +150,8 @@ webview auto-advance and the content's `adl.nav.request_valid` reads (FR-S20-06/
 
 1. **Load** `multi-sco.zip`. **Lesson 1** auto-launches. Its on-page log should show
    `request_valid.continue = true`, `request_valid.previous = false`, and the choice
-   round-trip `choice.{target=sco-2} = true` / `choice.{target=nope} = unknown` — the
-   truthful flow-only values Conformica seeded (not scorm-again's `unknown` default).
+   round-trip `choice.{target=sco-2} = true` / `choice.{target=nope} = false` — the
+   truthful flow-only values Conformica seeded (an unseeded scorm-again reads `sco-2` as `false`).
    All four lines green confirms the `request_valid` seed reaches content, including
    the version-fragile `choice` path.
 2. It requests `continue` and terminates; **Conformica auto-launches Lesson 2** (no

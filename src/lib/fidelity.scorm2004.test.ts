@@ -161,6 +161,15 @@ describe("SCORM 2004 LMS fidelity", () => {
     expect(api.GetLastError()).toBe("406");
   });
 
+  it("accepts the timestamp / language / blank values SCORM 2004 allows", () => {
+    // Over-strict rejection here would surface as a false content Error.
+    expect(api.SetValue("cmi.location", "")).toBe("true");
+    expect(api.SetValue("cmi.learner_preference.language", "en-GB-oxendict")).toBe("true");
+    expect(api.SetValue("cmi.interactions.0.id", "q0")).toBe("true");
+    expect(api.SetValue("cmi.interactions.0.timestamp", "2026-10-19T12:00:00Z")).toBe("true");
+    expect(api.GetLastError()).toBe("0");
+  });
+
   it("exposes credit/mode as read-only with normal defaults", () => {
     // Backs RT-CREDIT-MODE: mode/credit are LMS-set; Phase 1 launches normal+credit.
     expect(api.GetValue("cmi.mode")).toBe("normal");
@@ -243,5 +252,85 @@ describe("SCORM 2004 measure-init seeding (FR-S20-05)", () => {
     const ok = seeded("0.5", "0.6");
     expect(ok.GetValue("cmi.completion_threshold")).toBe("0.5");
     expect(ok.GetValue("cmi.scaled_passing_score")).toBe("0.6");
+  });
+});
+
+// Mirror of host.html's filter: only ids a `{target=ID}choice` request can express.
+function choiceTargets(ids: string[]): string[] {
+  return ids.map(String).filter((id) => /^[^{}\s]+$/.test(id));
+}
+
+// FR-S20-06/07: host.html seeds adl.nav.request_valid from Rust's flow-only
+// `nav_validity` BEFORE the SCO initializes. This mirrors that seeding exactly
+// (keep the two in lockstep) and pins what content then reads, so a scorm-again
+// change to the request_valid read path fails here, not only in the on-device walk.
+describe("SCORM 2004 request_valid seeding (host.html path)", () => {
+  interface NavSeedableApi extends Api {
+    adl: {
+      nav: {
+        request_valid: {
+          continue: string;
+          previous: string;
+          choice: { setAll(values: Record<string, string>): void };
+        };
+      };
+    };
+  }
+
+  // Mirror of host.html's request_valid seed.
+  function seedNav(api: NavSeedableApi, cont: string, prev: string, choiceIds: string[]) {
+    const rv = api.adl.nav.request_valid;
+    rv.continue = cont;
+    rv.previous = prev;
+    const map: Record<string, string> = {};
+    for (const id of choiceTargets(choiceIds)) map["{target=" + id + "}"] = "true";
+    rv.choice.setAll(map);
+  }
+
+  function launched(cont: string, prev: string, choiceIds: string[]): NavSeedableApi {
+    const api = new Scorm2004API({ autocommit: false }) as unknown as NavSeedableApi;
+    seedNav(api, cont, prev, choiceIds);
+    api.Initialize("");
+    return api;
+  }
+
+  it("reads back the seeded continue / previous", () => {
+    const api = launched("true", "false", ["sco-1", "sco-2", "sco-3"]);
+    expect(api.GetValue("adl.nav.request_valid.continue")).toBe("true");
+    expect(api.GetValue("adl.nav.request_valid.previous")).toBe("false");
+  });
+
+  it("answers choice true for every listed (valid) target", () => {
+    const api = launched("true", "false", ["sco-1", "sco-2", "sco-3"]);
+    for (const id of ["sco-1", "sco-2", "sco-3"]) {
+      expect(api.GetValue(`adl.nav.request_valid.choice.{target=${id}}`)).toBe("true");
+      expect(api.GetLastError()).toBe("0");
+    }
+  });
+
+  it("answers false for an unlisted choice target and for any jump — what resolve_nav does", () => {
+    // flow.rs: a choice resolves only to a listed (determinate, launchable) id, and
+    // `jump` is never valid in the flow-only model, so "false" is the truthful answer.
+    const api = launched("true", "false", ["sco-1", "sco-2"]);
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=nope}")).toBe("false");
+    expect(api.GetValue("adl.nav.request_valid.jump.{target=sco-2}")).toBe("false");
+  });
+});
+
+describe("SCORM 2004 request_valid seeding — inexpressible targets", () => {
+  it("never answers true for a target scorm-again would refuse as a choice request", () => {
+    // An identifier with whitespace or braces (not a valid xs:ID) can't form a
+    // `{target=ID}choice` request scorm-again accepts (NAVEvent regex `[^{}\s]+`), so
+    // claiming it valid would make content's trusting write fail with 406.
+    const api = new Scorm2004API({ autocommit: false }) as unknown as Api & {
+      adl: { nav: { request_valid: { choice: { setAll(v: Record<string, string>): void } } } };
+    };
+    const map: Record<string, string> = {};
+    for (const id of choiceTargets(["ok", "a b", "x{y}"])) map["{target=" + id + "}"] = "true";
+    api.adl.nav.request_valid.choice.setAll(map);
+    api.Initialize("");
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=ok}")).toBe("true");
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=a b}")).not.toBe("true");
+    expect(api.GetValue("adl.nav.request_valid.choice.{target=x{y}}")).not.toBe("true");
   });
 });

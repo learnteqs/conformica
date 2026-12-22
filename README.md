@@ -53,7 +53,7 @@ Tauri (Rust) for the desktop shell and an in-process [axum](https://github.com/t
 
 ## Building from source
 
-Prerequisites: [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed automatically on first build), Node.js 22 (see `.nvmrc`), and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS. See [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) for OS-specific details.
+Prerequisites: [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed automatically on first build), Node.js 24 (see `.nvmrc`), and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS. See [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) for OS-specific details.
 
 ```bash
 git clone https://github.com/learnteqs/conformica.git

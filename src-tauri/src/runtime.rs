@@ -590,12 +590,13 @@ fn check_exit_consistency(events: &[SessionEvent]) -> Vec<Finding> {
 /// Whether the LMS refused this SET because the `element` is UNWRITABLE — a read-only
 /// element or a `_count`/`_children` keyword — distinct from a VALUE rejection
 /// (type/vocabulary/range/index). Read-only codes are authoritative and element-agnostic
-/// (1.2 → 403, 2004 → 404). But 1.2 reuses **402** for BOTH "set a keyword" AND "non-
-/// sequential array index" (a writable element rejected for a bad index, e.g.
-/// `cmi.interactions.1.id` before index 0 — a genuine content fault), so a 402 only
-/// counts as unwritable when the element actually IS a keyword; otherwise it stays a real
-/// interaction error. (2004 returns 351, not 404, for a gapped index, so 404 is unambiguous.)
-/// Codes pinned by the `fidelity.scorm12`/`scorm2004` self-tests.
+/// (1.2 → 403, 2004 → 404). A 1.2 **402** only counts as unwritable when the element
+/// actually IS a keyword: scorm-again < 3.3.2 also returned 402 for a non-sequential array
+/// index (a writable element rejected for a bad index, e.g. `cmi.interactions.1.id` before
+/// index 0 — a genuine content fault; ≥ 3.3.2 returns 201), so the keyword guard keeps such
+/// a write a real interaction error under either code. (2004 returns 351, not 404, for a
+/// gapped index, so 404 is unambiguous.) Codes pinned by the `fidelity.scorm12`/`scorm2004`
+/// self-tests.
 fn is_unwritable_element_error(element: &str, code: &str, version: &str) -> bool {
     match version {
         "2004" => code == "404",
@@ -1672,6 +1673,10 @@ mod tests {
         // RT-READONLY-WRITE Info (which would falsely read "conformant" and mislabel a
         // writable element as read-only).
         let f = run(vec![set("cmi.interactions.1.id", "q1", "402")], "12");
+        assert_eq!(count(&f, RULE_INTERACTION_RESPONSE), 1);
+        assert_eq!(count(&f, RULE_READONLY_WRITE), 0);
+        // scorm-again >= 3.3.2 answers the same gapped write with 201 — same verdict.
+        let f = run(vec![set("cmi.interactions.1.id", "q1", "201")], "12");
         assert_eq!(count(&f, RULE_INTERACTION_RESPONSE), 1);
         assert_eq!(count(&f, RULE_READONLY_WRITE), 0);
 
