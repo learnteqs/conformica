@@ -2,12 +2,13 @@
 
 **A local-first, open-source conformance lab for e-learning content.**
 
+> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. The first release (`v0.1.0`) is waiting on final on-device checks; until then, build from source. Stars, issues, and contributions are welcome.
+
 Think Wireshark or Postman, but for learning packages — load any course, watch every conversation it has with the LMS, and get told exactly where it conforms and where it breaks.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Status: early development](https://img.shields.io/badge/status-early%20development-orange)
-
-> **Status:** Early development. Phase 1 (SCORM 1.2 / 2004) is in progress; not yet released. Stars, issues, and contributions are welcome.
+![SCORM 1.2 / 2004: supported](https://img.shields.io/badge/SCORM%201.2%20%2F%202004-supported-brightgreen)
+![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 
 An open-source initiative by [Learnteq Solutions](https://learnteq.com).
 
@@ -23,12 +24,12 @@ Conformica is the open, local-first answer: it never sends your content anywhere
 
 Every e-learning spec is, underneath, just a different way for content to **talk to the LMS**, and Conformica's job is the same for all of them — intercept that conversation, show every message live, validate it against the spec, and produce a conformance report.
 
-It is a cross-platform desktop app that:
+It is a cross-platform desktop app. Today it does this for **SCORM 1.2 and 2004** packages; the other specs are on the [roadmap](#supported-formats). It:
 
 1. **Ingests a package** — drag in a `.zip`; it detects the format and parses/validates the manifest.
 2. **Launches it in a sandboxed webview** — the content runs exactly as a learner would see it.
-3. **Provides the LMS side, locally** — an embedded SCORM API adapter, AICC listener, xAPI Learning Record Store, and cmi5 launch service, all running on your machine.
-4. **Shows everything live** — every API call, every data-model value, every xAPI statement, as it happens.
+3. **Provides the LMS side, locally** — an embedded SCORM 1.2 / 2004 API adapter running on your machine. (An xAPI Learning Record Store, cmi5 launch service, and AICC listener are planned.)
+4. **Shows everything live** — every API call and every data-model value, as it happens.
 5. **Validates and reports** — flags spec violations and exports a shareable conformance report.
 
 No upload, no cloud account, no server to deploy.
@@ -37,9 +38,9 @@ No upload, no cloud account, no server to deploy.
 
 | Spec | Status |
 |---|---|
-| SCORM 1.2 / 2004 | Phase 1 — in progress |
-| xAPI & cmi5 | Phase 2 — planned |
-| AICC | Phase 3 — planned |
+| SCORM 1.2 / 2004 | **Supported** (Phase 1). First release pending final on-device checks. |
+| xAPI & cmi5 | Planned (Phase 2). Not supported yet. |
+| AICC | Planned (Phase 3). Not supported yet. |
 
 ## What it is *not*
 
@@ -64,7 +65,7 @@ npm run verify         # the full check suite (lint, tests, build) — same as C
 npm run tauri build    # produce a release binary
 ```
 
-No pre-built binaries are published yet (early development) — build from source to try it. The check suite (`npm run verify`) and release builds run on macOS, Windows, and Linux in CI.
+No pre-built binaries are published yet. Build from source to try it. The check suite (`npm run verify`) and release builds run on macOS, Windows, and Linux in CI.
 
 ## Quickstart
 
@@ -76,7 +77,7 @@ With the app running (`npm run tauri dev`, or a binary from `npm run tauri build
 4. **Watch it talk to the LMS** — the live **API-call log** (filter / search / copy), the **CMI data-model browser** (current values, per-element write history and permissions), and the **conformance panel** — a coverage-qualified verdict with findings grouped by severity that jump to the call that triggered them.
 5. **Export a report** — a self-describing, versioned JSON plus a single-file offline HTML, to share or archive.
 
-Everything runs locally — no upload, no account. (Phase 1 covers **SCORM 1.2 / 2004**; xAPI, cmi5, and AICC arrive in later phases.)
+Everything runs locally — no upload, no account. (Conformica supports **SCORM 1.2 / 2004** today; xAPI, cmi5, and AICC arrive in later phases.)
 
 ## Contributing
 
