@@ -78,11 +78,11 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      # The release notes must not claim a signed macOS build that the secrets did
-      # not produce. The bundler signs and notarizes only when the Apple secrets
-      # are present, and otherwise ships an unsigned .dmg (see the env block
-      # below). Every leg reads the same secrets, so whichever leg creates the
-      # draft first writes the same sentence.
+      # Decides, from whether all six Apple secrets are present, both which build
+      # step below runs and what the release notes say about macOS — so the notes
+      # cannot claim a signed build that the secrets did not produce. Every leg
+      # reads the same secrets, so whichever leg creates the draft first writes
+      # the same sentence.
       - name: Word the macOS signing note
         id: notes
         shell: bash
@@ -90,29 +90,37 @@ jobs:
           APPLE_SECRETS_PRESENT: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
         run: |
           if [ "$APPLE_SECRETS_PRESENT" = "true" ]; then
+            echo 'signed=true' >> "$GITHUB_OUTPUT"
             echo 'macos=The **macOS** build is signed with an Apple Developer ID certificate and notarized, so it opens without a Gatekeeper warning.' >> "$GITHUB_OUTPUT"
           else
+            echo 'signed=false' >> "$GITHUB_OUTPUT"
             echo 'macos=The **macOS** build is **not signed or notarized**, so macOS blocks it on first open: allow it under **System Settings → Privacy & Security → Open Anyway**. If macOS says the app is damaged instead, remove the download flag with `xattr -dr com.apple.quarantine /Applications/Conformica.app`.' >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
+      # Two build steps, one of which runs. The Apple variables must be ABSENT, not
+      # empty, for an unsigned build: a missing secret expands to an empty string,
+      # and the bundler's macOS signing code checks only that APPLE_CERTIFICATE is
+      # set, so an empty one is taken as a certificate to import. The unsigned step
+      # therefore passes none of them — the same environment as build.yml's macOS
+      # job, which CI proves. Both steps share one `with:`.
+      - name: Build and attach to the draft release (macOS signed and notarized)
+        if: steps.notes.outputs.signed == 'true'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # linuxdeploy / appimagetool are themselves AppImages; on FUSE-less CI
           # runners they must extract-and-run rather than self-mount.
           APPIMAGE_EXTRACT_AND_RUN: "1"
           # macOS code signing + notarization (Apple-ID method). Read from the
-          # `release` environment's secrets; ignored on Windows/Linux. When any are
-          # absent (e.g. before the secrets are added, or on a fork) the bundler
-          # skips signing and still produces an UNSIGNED .dmg — the build never fails
-          # for lack of certs. Windows Authenticode signing is a separate, later step.
+          # `release` environment's secrets; ignored on Windows/Linux. Windows
+          # Authenticode signing is a separate, later step.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
+        with: &release-inputs
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
           releaseBody: |
@@ -136,3 +144,11 @@ jobs:
           releaseDraft: true
           prerelease: true
           args: ${{ matrix.args }}
+
+      - name: Build and attach to the draft release (macOS unsigned)
+        if: steps.notes.outputs.signed != 'true'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        with: *release-inputs
