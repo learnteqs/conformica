@@ -5,7 +5,9 @@ name: release
 # signing / notarization) stays a manual maintainer act.
 #
 # Trigger by pushing a version tag (e.g. `git tag v0.1.0-alpha.1 && git push
-# origin v0.1.0-alpha.1`) or run it manually from the Actions tab.
+# origin v0.1.0-alpha.1`) or run it manually from the Actions tab. A manual run
+# can tick "unsigned_macos" to build macOS unsigned while the Apple secrets stay
+# in place; the release notes then say so.
 on:
   push:
     tags:
@@ -16,6 +18,10 @@ on:
         description: "Release tag (e.g. v0.1.0-alpha.1)"
         required: true
         default: "v0.1.0-alpha.1"
+      unsigned_macos:
+        description: "Build macOS unsigned, even if the Apple signing secrets are set"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -78,18 +84,22 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
-      # Decides, from whether all six Apple secrets are present, both which build
-      # step below runs and what the release notes say about macOS — so the notes
-      # cannot claim a signed build that the secrets did not produce. Every leg
-      # reads the same secrets, so whichever leg creates the draft first writes
-      # the same sentence.
+      # Decides, from whether all six Apple secrets are present and whether the run
+      # asked for an unsigned macOS build, both which build step below runs and
+      # what the release notes say about macOS — so the notes cannot claim a
+      # signed build that the run did not produce. Every leg reads the same
+      # secrets and input, so whichever leg creates the draft first writes the
+      # same sentence. The notes are written only when the draft is created: an
+      # existing draft for the tag keeps its notes and just gets its files replaced.
       - name: Word the macOS signing note
         id: notes
         shell: bash
         env:
           APPLE_SECRETS_PRESENT: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+          # Empty on a tag push, 'true' or 'false' on a manual run.
+          UNSIGNED_MACOS: ${{ github.event.inputs.unsigned_macos }}
         run: |
-          if [ "$APPLE_SECRETS_PRESENT" = "true" ]; then
+          if [ "$APPLE_SECRETS_PRESENT" = "true" ] && [ "$UNSIGNED_MACOS" != "true" ]; then
             echo 'signed=true' >> "$GITHUB_OUTPUT"
             echo 'macos=The **macOS** build is signed with an Apple Developer ID certificate and notarized, so it opens without a Gatekeeper warning.' >> "$GITHUB_OUTPUT"
           else
