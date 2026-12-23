@@ -3,7 +3,7 @@
   "kind": "conformica.report",
   "tool": {
     "name": "conformica",
-    "version": "0.1.0",
+    "version": "0.1.0-alpha.1",
     "ruleset_version": "4"
   },
   "generated_at": "1970-01-01T00:00:00Z",

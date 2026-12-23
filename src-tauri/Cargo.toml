@@ -1,6 +1,6 @@
 [package]
 name = "conformica"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 description = "Conformica — a local-first conformance lab for e-learning content"
 authors = ["Learnteq Solutions"]
 edition = "2021"
