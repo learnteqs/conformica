@@ -51,11 +51,11 @@
             </p>
             <p class="status">
               <span class="pill pill--ok">SCORM 1.2 and 2004 supported</span>
-              <span class="pill pill--warn">Pre-release: build from source</span>
+              <span class="pill pill--warn">Alpha pre-release available</span>
             </p>
             <div class="actions">
-              <a class="btn btn--primary" href="https://github.com/learnteqs/conformica">View on GitHub</a>
-              <a class="btn btn--ghost" href="#start">Build from source</a>
+              <a class="btn btn--primary" href="#start">Download the alpha</a>
+              <a class="btn btn--ghost" href="https://github.com/learnteqs/conformica">View on GitHub</a>
             </div>
             <p class="fineprint">A cross-platform desktop app. No upload, no account, no server to deploy.</p>
           </div>
@@ -235,8 +235,9 @@
             </li>
           </ul>
           <p class="note">
-            xAPI, cmi5 and AICC are planned and <strong>not supported yet</strong>. The first release,
-            <code>v0.1.0</code>, covers SCORM and is waiting on final on-device checks.
+            xAPI, cmi5 and AICC are planned and <strong>not supported yet</strong>. An alpha pre-release
+            is available now. The first full release, <code>v0.1.0</code>, covers SCORM and is waiting on
+            final on-device checks.
           </p>
 
           <h3 class="subhead">What it is not</h3>
@@ -249,14 +250,36 @@
       </section>
 
       <section class="band" id="start">
+        <div class="wrap">
+          <p class="kicker">Get started</p>
+          <h2>Download the alpha, or build it from source.</h2>
+          <p class="section-lead">
+            Installers for macOS, Windows and Linux are attached to the alpha pre-release on GitHub. It is an
+            early build for testers: the final on-device release checks are still open, and the installers
+            are not signed, so each system asks before it opens them.
+          </p>
+          <ul class="prereqs">
+            <li>
+              <strong>macOS</strong> (<code>.dmg</code>, Apple Silicon and Intel): not signed or notarized, so
+              macOS blocks it on first open. Allow it under System Settings, Privacy &amp; Security, Open Anyway.
+            </li>
+            <li>
+              <strong>Windows</strong> (<code>.msi</code> or setup <code>.exe</code>): not signed, so SmartScreen
+              warns on first open. Choose More info, then Run anyway.
+            </li>
+            <li>
+              <strong>Linux</strong> (AppImage, <code>.deb</code> or <code>.rpm</code>): unsigned, as is usual
+              for these formats. Make the AppImage executable before you run it.
+            </li>
+          </ul>
+          <div class="actions">
+            <a class="btn btn--primary" href="https://github.com/learnteqs/conformica/releases">Get the alpha installers</a>
+          </div>
+        </div>
         <div class="wrap start">
           <div>
-            <p class="kicker">Get started</p>
-            <h2>Build it from source.</h2>
-            <p class="section-lead">
-              No pre-built installers are published yet, so for now you build Conformica yourself. It takes
-              three things.
-            </p>
+            <h3 class="subhead">Or build it from source</h3>
+            <p class="section-lead">It takes three things.</p>
             <ul class="prereqs">
               <li><a href="https://rustup.rs">Rust</a>, installed with rustup. The version is pinned and installs on the first build.</li>
               <li>Node.js 24 and npm.</li>
