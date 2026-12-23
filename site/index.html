@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Conformica: a local-first conformance lab for e-learning content</title>
+    <meta
+      name="description"
+      content="Conformica is an open-source, local-first desktop tool to test and inspect SCORM 1.2 and SCORM 2004 packages. Watch every call a course makes to the LMS and see where it conforms and where it breaks."
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Conformica" />
+    <meta
+      property="og:description"
+      content="A local-first, open-source conformance lab for e-learning content. Supports SCORM 1.2 and SCORM 2004 today."
+    />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <div class="wrap top__row">
+        <a class="brand" href="#top" aria-label="Conformica, back to top">
+          <img src="favicon.svg" alt="" width="28" height="28" />
+          <span>Conformica</span>
+        </a>
+        <nav class="top__nav" aria-label="Sections">
+          <a href="#why">Why</a>
+          <a href="#how">How it works</a>
+          <a href="#formats">Formats</a>
+          <a href="#start">Get started</a>
+        </nav>
+        <a class="btn btn--ghost btn--small" href="https://github.com/learnteqs/conformica">GitHub</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="wrap hero__grid">
+          <div class="hero__copy">
+            <p class="eyebrow">Open source · MIT licensed · Local&#8209;first</p>
+            <h1>The conformance lab for e-learning content.</h1>
+            <p class="lead">
+              Load a course package, watch every conversation it has with the LMS, and see exactly
+              where it conforms and where it breaks. Think Wireshark or Postman, but for learning
+              packages.
+            </p>
+            <p class="status">
+              <span class="pill pill--ok">SCORM 1.2 and 2004 supported</span>
+              <span class="pill pill--warn">Pre-release: build from source</span>
+            </p>
+            <div class="actions">
+              <a class="btn btn--primary" href="https://github.com/learnteqs/conformica">View on GitHub</a>
+              <a class="btn btn--ghost" href="#start">Build from source</a>
+            </div>
+            <p class="fineprint">A cross-platform desktop app. No upload, no account, no server to deploy.</p>
+          </div>
+
+          <figure class="mock">
+            <div class="mock__window">
+              <div class="mock__bar">
+                <span class="mock__name">sample-course.zip</span>
+                <span class="mock__tag">SCORM 1.2</span>
+                <span class="mock__verdict">Non-conformant</span>
+              </div>
+              <p class="mock__label">API calls</p>
+              <ol class="calls">
+                <li><span class="calls__fn">LMSInitialize</span><span class="calls__ret">→ true</span></li>
+                <li>
+                  <span class="calls__fn">LMSGetValue</span><span class="calls__args">cmi.core.lesson_status</span
+                  ><span class="calls__ret">→ not attempted</span>
+                </li>
+                <li>
+                  <span class="calls__fn">LMSSetValue</span><span class="calls__args">cmi.core.lesson_status, incomplete</span
+                  ><span class="calls__ret">→ true</span>
+                </li>
+                <li>
+                  <span class="calls__fn">LMSSetValue</span><span class="calls__args">cmi.core.score.raw, 85</span
+                  ><span class="calls__ret">→ true</span>
+                </li>
+                <li class="calls__bad">
+                  <span class="calls__fn">LMSSetValue</span><span class="calls__args">cmi.core.lesson_status, done</span
+                  ><span class="calls__ret">→ false</span><span class="calls__err">err 405</span>
+                </li>
+                <li><span class="calls__fn">LMSCommit</span><span class="calls__ret">→ true</span></li>
+                <li><span class="calls__fn">LMSFinish</span><span class="calls__ret">→ true</span></li>
+              </ol>
+              <p class="mock__label">Conformance</p>
+              <div class="finding">
+                <p class="finding__head">
+                  <span class="finding__sev">Error</span>
+                  <span class="finding__rule">RT-STATUS-VOCAB</span>
+                  <span class="finding__jump">→ call #5</span>
+                </p>
+                <p class="finding__msg">
+                  content set cmi.core.lesson_status to the invalid value 'done'; the LMS rejected it with
+                  error 405
+                </p>
+              </div>
+            </div>
+            <figcaption>An illustration of the live call log and a finding, not a screenshot.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="band" id="why">
+        <div class="wrap">
+          <p class="kicker">Why</p>
+          <h2>Will this package actually work, and does it follow the spec?</h2>
+          <p class="section-lead">
+            If you build, sell or host e-learning content, you have to answer that question sooner or
+            later. The options today are poor.
+          </p>
+          <div class="cards cards--3">
+            <article class="card">
+              <h3>The old open tool is gone</h3>
+              <p>RELOAD, the tool a generation of e-learning developers relied on, is long dead.</p>
+            </article>
+            <article class="card">
+              <h3>The official test suites are aging</h3>
+              <p>The official conformance test suites are still around, but they are showing their age.</p>
+            </article>
+            <article class="card">
+              <h3>The modern checker is closed and in the cloud</h3>
+              <p>
+                The de facto checker is proprietary, so testing a course means uploading your courseware to
+                someone else's servers.
+              </p>
+            </article>
+          </div>
+          <p class="answer">
+            Conformica is the open, local-first answer. <strong>It never sends your content anywhere.</strong>
+          </p>
+        </div>
+      </section>
+
+      <section class="band band--alt" id="how">
+        <div class="wrap">
+          <p class="kicker">How it works</p>
+          <h2>One job: listen to the conversation between content and LMS.</h2>
+          <p class="section-lead">
+            Every e-learning spec is a different way for content to talk to the LMS. Conformica intercepts
+            that conversation, shows every message live, validates it against the spec and produces a
+            conformance report.
+          </p>
+          <ol class="steps">
+            <li>
+              <h3>Ingest a package</h3>
+              <p>Drag in a <code>.zip</code>. Conformica detects the format, then parses and validates the manifest.</p>
+            </li>
+            <li>
+              <h3>Launch it in a sandbox</h3>
+              <p>The content runs in a sandboxed webview, exactly as a learner would see it.</p>
+            </li>
+            <li>
+              <h3>Provide the LMS side, locally</h3>
+              <p>An embedded SCORM 1.2 and 2004 API adapter runs on your machine and answers the course.</p>
+            </li>
+            <li>
+              <h3>Show everything live</h3>
+              <p>Every API call and every data-model value appears as it happens.</p>
+            </li>
+            <li>
+              <h3>Validate and report</h3>
+              <p>Spec violations are flagged, and you can export a conformance report to share.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="band" id="inspector">
+        <div class="wrap">
+          <p class="kicker">The inspector</p>
+          <h2>What you see while a course runs.</h2>
+          <div class="cards cards--3">
+            <article class="card">
+              <h3>Manifest tree</h3>
+              <p>Browse <code>imsmanifest.xml</code> as a tree, with its validation findings beside it.</p>
+            </article>
+            <article class="card">
+              <h3>Live API-call log</h3>
+              <p>Every call the course makes, in order, with its arguments, return value and error code. Filter, search and copy.</p>
+            </article>
+            <article class="card">
+              <h3>CMI data-model browser</h3>
+              <p>Current values for every element, with per-element write history and permissions.</p>
+            </article>
+            <article class="card">
+              <h3>Conformance panel</h3>
+              <p>A coverage-qualified verdict, with findings grouped by severity that jump to the call that triggered them.</p>
+            </article>
+            <article class="card">
+              <h3>Shareable report</h3>
+              <p>Export a self-describing, versioned JSON file and a single-file HTML report that opens offline.</p>
+            </article>
+            <article class="card">
+              <h3>Careful with untrusted packages</h3>
+              <p>Packages are extracted into a private workspace, with defences against zip-slip and decompression bombs.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="band band--alt" id="formats">
+        <div class="wrap">
+          <p class="kicker">Formats</p>
+          <h2>SCORM today. More on the roadmap.</h2>
+          <ul class="formats">
+            <li>
+              <span class="formats__name">SCORM 1.2</span>
+              <span class="pill pill--ok">Supported</span>
+            </li>
+            <li>
+              <span class="formats__name">SCORM 2004</span>
+              <span class="pill pill--ok">Supported</span>
+            </li>
+            <li>
+              <span class="formats__name">xAPI</span>
+              <span class="formats__note">Embedded Learning Record Store</span>
+              <span class="pill pill--plan">Planned</span>
+            </li>
+            <li>
+              <span class="formats__name">cmi5</span>
+              <span class="formats__note">cmi5 launch service</span>
+              <span class="pill pill--plan">Planned</span>
+            </li>
+            <li>
+              <span class="formats__name">AICC</span>
+              <span class="formats__note">AICC HACP listener</span>
+              <span class="pill pill--plan">Planned</span>
+            </li>
+          </ul>
+          <p class="note">
+            xAPI, cmi5 and AICC are planned and <strong>not supported yet</strong>. The first release,
+            <code>v0.1.0</code>, covers SCORM and is waiting on final on-device checks.
+          </p>
+
+          <h3 class="subhead">What it is not</h3>
+          <ul class="nots">
+            <li><strong>Not an authoring tool.</strong> It tests and inspects content. It does not create it.</li>
+            <li><strong>Not a full LMS.</strong> It provides just enough of the LMS side to exercise and validate content.</li>
+            <li><strong>Not a hosted service.</strong> It runs locally, and nothing is uploaded.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band" id="start">
+        <div class="wrap start">
+          <div>
+            <p class="kicker">Get started</p>
+            <h2>Build it from source.</h2>
+            <p class="section-lead">
+              No pre-built installers are published yet, so for now you build Conformica yourself. It takes
+              three things.
+            </p>
+            <ul class="prereqs">
+              <li><a href="https://rustup.rs">Rust</a>, installed with rustup. The version is pinned and installs on the first build.</li>
+              <li>Node.js 24 and npm.</li>
+              <li>The <a href="https://tauri.app/start/prerequisites/">Tauri prerequisites</a> for your operating system.</li>
+            </ul>
+            <p class="fineprint">
+              Then load a SCORM <code>.zip</code> by dragging it onto the window. The
+              <a href="https://github.com/learnteqs/conformica#quickstart">quickstart</a> walks through the rest.
+            </p>
+          </div>
+          <pre class="code" aria-label="Commands to build Conformica from source"><code>git clone https://github.com/learnteqs/conformica.git
+cd conformica
+npm install
+npm run tauri dev      <span class="code__c"># run the app in development</span>
+npm run tauri build    <span class="code__c"># produce a release binary</span></code></pre>
+        </div>
+      </section>
+
+      <section class="band band--alt" id="contribute">
+        <div class="wrap">
+          <p class="kicker">Contribute</p>
+          <h2>It gets better with every real package it sees.</h2>
+          <p class="section-lead">
+            The most useful thing you can do is run your own packages through Conformica and file the ones
+            that misbehave. Bug reports, documentation and code are all welcome.
+          </p>
+          <div class="actions">
+            <a class="btn btn--primary" href="https://github.com/learnteqs/conformica/issues">Open an issue</a>
+            <a class="btn btn--ghost" href="https://github.com/learnteqs/conformica/blob/main/CONTRIBUTING.md">Contributing guide</a>
+            <a class="btn btn--ghost" href="https://github.com/learnteqs/conformica/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a>
+            <a class="btn btn--ghost" href="https://github.com/learnteqs/conformica/blob/main/SECURITY.md">Security policy</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap foot__row">
+        <p>
+          An open-source initiative by <a href="https://learnteq.com">Learnteq Solutions</a>. Released under the
+          <a href="https://github.com/learnteqs/conformica/blob/main/LICENSE">MIT License</a>.
+        </p>
+        <p class="foot__thanks">
+          A spiritual successor to RELOAD, built on
+          <a href="https://github.com/jcputney/scorm-again">scorm-again</a> and the work of the ADL and
+          e-learning standards community.
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

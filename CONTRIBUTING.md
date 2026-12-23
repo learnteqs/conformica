@@ -39,6 +39,7 @@ npm run verify      # run the full check suite (identical to CI — see "Pull re
 - **`src/`** — the React + TypeScript inspector UI (the webview).
 - **`fixtures/`** — hand-rolled, MIT-licensed conformance fixtures, zipped at test time; see `fixtures/README.md`. Real-world packages are never committed.
 - **`docs/`** — the pitch, the Phase 1 architecture, the FSD, the sprint plan, and `decisions.md` (the ADR log).
+- **`site/`** — the project website: plain HTML and CSS, no build step. Open `site/index.html` in a browser to preview it; a merge to `main` that touches it publishes it to GitHub Pages.
 
 Read `CLAUDE.md` and `docs/conformica-architecture-phase1.md` before larger changes; they explain the decisions a new contributor would otherwise have to reverse-engineer.
 

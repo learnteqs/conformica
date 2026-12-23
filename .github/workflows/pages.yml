@@ -1,0 +1,44 @@
+name: pages
+
+# Publishes the project website (the static files in site/) to GitHub Pages.
+# There is no build step: the folder is uploaded as it is. The site is kept out
+# of docs/ on purpose, because docs/ holds the development documents.
+#
+# Requires Settings > Pages > Source to be set to "GitHub Actions".
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+# Least privilege: read the repo, publish to Pages, and mint the OIDC token the
+# Pages deployment verifies.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; let a running deployment finish rather than cancel it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
