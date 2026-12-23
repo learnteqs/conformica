@@ -2,7 +2,7 @@
 
 **A local-first, open-source conformance lab for e-learning content.**
 
-> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. The first release (`v0.1.0`) is waiting on final on-device checks; until then, build from source. Stars, issues, and contributions are welcome.
+> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. An **alpha pre-release** with installers for macOS, Windows, and Linux is on the [Releases page](https://github.com/learnteqs/conformica/releases); the first full release (`v0.1.0`) is waiting on final on-device checks. Stars, issues, and contributions are welcome.
 
 Think Wireshark or Postman, but for learning packages — load any course, watch every conversation it has with the LMS, and get told exactly where it conforms and where it breaks.
 
@@ -38,7 +38,7 @@ No upload, no cloud account, no server to deploy.
 
 | Spec | Status |
 |---|---|
-| SCORM 1.2 / 2004 | **Supported** (Phase 1). First release pending final on-device checks. |
+| SCORM 1.2 / 2004 | **Supported** (Phase 1). Alpha pre-release available; `v0.1.0` pending final on-device checks. |
 
 ## Roadmap
 
@@ -57,6 +57,18 @@ These specs are planned and **not supported yet**:
 
 Tauri (Rust) for the desktop shell and an in-process [axum](https://github.com/tokio-rs/axum) HTTP server, a React + TypeScript inspector UI, and [`scorm-again`](https://github.com/jcputney/scorm-again) for the SCORM runtime. See [`docs/conformica-architecture-phase1.md`](docs/conformica-architecture-phase1.md) for the full architecture and [`docs/conformica-pitch.md`](docs/conformica-pitch.md) for the vision.
 
+## Download (alpha)
+
+Installers are attached to the alpha pre-release on the [Releases page](https://github.com/learnteqs/conformica/releases). This is an early build for testers: the final on-device release checks are still open, and the installers are **not signed**, so each system asks before it opens them.
+
+| System | File | On first open |
+|---|---|---|
+| macOS (Apple Silicon and Intel) | `.dmg` | Not signed or notarized, so macOS blocks it. Allow it under **System Settings → Privacy & Security → Open Anyway**. |
+| Windows | `.msi` or setup `.exe` | Not signed, so SmartScreen warns. Choose **More info → Run anyway**. |
+| Linux | AppImage, `.deb`, or `.rpm` | Unsigned, as is usual for these formats. Make the AppImage executable before you run it. |
+
+Found a package that misbehaves, or an installer that does? Please [open an issue](https://github.com/learnteqs/conformica/issues).
+
 ## Building from source
 
 Prerequisites: [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed automatically on first build), Node.js 24 (see `.nvmrc`), and the [Tauri platform prerequisites](https://tauri.app/start/prerequisites/) for your OS. See [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) for OS-specific details.
@@ -70,11 +82,11 @@ npm run verify         # the full check suite (lint, tests, build) — same as C
 npm run tauri build    # produce a release binary
 ```
 
-No pre-built binaries are published yet. Build from source to try it. The check suite (`npm run verify`) and release builds run on macOS, Windows, and Linux in CI.
+The check suite (`npm run verify`) and release builds run on macOS, Windows, and Linux in CI.
 
 ## Quickstart
 
-With the app running (`npm run tauri dev`, or a binary from `npm run tauri build`):
+With the app running (an installed pre-release, `npm run tauri dev`, or a binary from `npm run tauri build`):
 
 1. **Load a package** — drag a SCORM `.zip` onto the window, or use **File ▸ Open package…**. It's extracted into a private workspace (defended against zip-slip and decompression bombs), with the detected format/version and a SHA-256.
 2. **Inspect the manifest** — browse the `imsmanifest.xml` tree and its validation findings.
