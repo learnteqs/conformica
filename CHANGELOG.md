@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 > after the 3-OS on-device smoke sign-off (`docs/release-signoff-v0.1.0.md`). Set the
 > release date on the `[0.1.0]` heading when you tag.
 
+## [0.1.0-alpha.1] — pre-release
+
+An early build of the `0.1.0` feature set described below, published so the app can be
+tried without building from source. It is **not** the signed-off `0.1.0`: the on-device
+release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
+installers and every report it exports identify themselves as `0.1.0-alpha.1`.
+
 ## [0.1.0] — unreleased (pending 3-OS on-device smoke sign-off)
 
 First public release. Conformica is a **local-first, MIT-licensed conformance lab for
@@ -128,4 +135,5 @@ No pre-built binaries are published independently of releases. With this tag, CI
 attaches the installers above to a draft release; or build from source — see the README
 (`npm run verify` and the release builds run on macOS, Windows, and Linux in CI).
 
+[0.1.0-alpha.1]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.1
 [0.1.0]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0

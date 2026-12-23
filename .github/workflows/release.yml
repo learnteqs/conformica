@@ -78,6 +78,23 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      # The release notes must not claim a signed macOS build that the secrets did
+      # not produce. The bundler signs and notarizes only when the Apple secrets
+      # are present, and otherwise ships an unsigned .dmg (see the env block
+      # below). Every leg reads the same secrets, so whichever leg creates the
+      # draft first writes the same sentence.
+      - name: Word the macOS signing note
+        id: notes
+        shell: bash
+        env:
+          APPLE_SECRETS_PRESENT: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' && secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          if [ "$APPLE_SECRETS_PRESENT" = "true" ]; then
+            echo 'macos=The **macOS** build is signed with an Apple Developer ID certificate and notarized, so it opens without a Gatekeeper warning.' >> "$GITHUB_OUTPUT"
+          else
+            echo 'macos=The **macOS** build is **not signed or notarized**, so macOS blocks it on first open: allow it under **System Settings → Privacy & Security → Open Anyway**. If macOS says the app is damaged instead, remove the download flag with `xattr -dr com.apple.quarantine /Applications/Conformica.app`.' >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -99,7 +116,7 @@ jobs:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
           releaseBody: |
-            **Early-adopter preview — Phase 1 (SCORM) in progress.**
+            **Pre-release for early testers. This is not the signed-off `v0.1.0`.**
 
             Conformica is a local-first conformance lab for e-learning content — load a course package, watch every conversation it has with the LMS, and see exactly where it conforms. This preview covers the **SCORM 1.2 / 2004** inspection loop:
             - drag a SCORM `.zip` onto the window (or use **Load package…**) — safely extracted (zip-slip / decompression-bomb defended), with detected format + version and SHA-256;
@@ -111,9 +128,11 @@ jobs:
 
             Verdicts are computed in Rust over the real captured session and are byte-reproducible; the tool will not claim conformance it didn't verify.
 
-            **Not yet in this build:** the xAPI / cmi5 / AICC specs (later phases). Final release hardening is code-complete and CI-guarded; the remaining acceptance is on-device — a packet-capture zero-egress check, the multi-OS content-isolation smoke, and the cold-start / event-latency performance pass.
+            **Not yet in this build:** the xAPI / cmi5 / AICC specs (later phases).
 
-            **Code signing:** the **macOS** build is signed with an Apple Developer ID certificate and notarized, so it opens cleanly with no Gatekeeper warning. The **Windows** build is **not signed** — SmartScreen will warn on first open, so choose **"More info" → "Run anyway"**. **Linux** AppImage / `.deb` builds are unsigned, as is normal for those formats. Nothing is uploaded; everything runs locally.
+            **Why this is a pre-release:** the code for `v0.1.0` is complete and passes CI on macOS, Windows and Linux, but the on-device release checks are still open — the content-isolation smoke on each OS, a packet-capture zero-egress check, and the cold-start / event-latency performance pass. Please report what you find in the issue tracker.
+
+            **Code signing:** ${{ steps.notes.outputs.macos }} The **Windows** build is **not signed** — SmartScreen will warn on first open, so choose **"More info" → "Run anyway"**. **Linux** AppImage / `.deb` / `.rpm` builds are unsigned, as is normal for those formats. Nothing is uploaded; everything runs locally.
           releaseDraft: true
           prerelease: true
           args: ${{ matrix.args }}
