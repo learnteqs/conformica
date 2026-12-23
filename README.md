@@ -9,6 +9,7 @@ Think Wireshark or Postman, but for learning packages — load any course, watch
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![SCORM 1.2 / 2004: supported](https://img.shields.io/badge/SCORM%201.2%20%2F%202004-supported-brightgreen)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
+[![Download v0.1.0-alpha.1](https://img.shields.io/badge/download-v0.1.0--alpha.1-blue)](https://github.com/learnteqs/conformica/releases)
 
 An open-source initiative by [Learnteq Solutions](https://learnteq.com).
 
