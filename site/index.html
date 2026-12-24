@@ -18,6 +18,7 @@
     <link rel="canonical" href="https://learnteqs.github.io/conformica/" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="styles.css" />
+    <script src="download.js" defer></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -74,7 +75,7 @@
               <span class="pill pill--ok">Version 1.0 available</span>
             </p>
             <div class="actions">
-              <a class="btn btn--primary" href="#start">Download Conformica</a>
+              <a class="btn btn--primary" id="hero-download" href="#download">Download Conformica</a>
               <a class="btn btn--ghost" href="https://github.com/learnteqs/conformica">View on GitHub</a>
             </div>
             <p class="fineprint">A cross-platform desktop app. No upload, no account, no server to deploy.</p>
@@ -273,34 +274,54 @@
           <p class="kicker">Get started</p>
           <h2>Download Conformica, or build it from source.</h2>
           <p class="section-lead">
-            Installers for macOS, Windows and Linux are attached to the latest release on GitHub. On-device
-            testing of 1.0 is still under way, on Windows and Linux too, so please report anything that
-            misbehaves. The macOS app is
-            signed and notarized by Apple; the Windows and Linux installers are not signed.
+            Conformica 1.0 is a desktop app for Windows, macOS and Linux. Pick your system and the download
+            starts straight away. On-device testing of 1.0 is still under way, on Windows and Linux too, so
+            please report anything that misbehaves.
           </p>
-          <ul class="prereqs">
-            <li>
-              <strong>macOS</strong> (<code>.dmg</code>, Apple Silicon and Intel): signed with a Developer ID
-              certificate and notarized by Apple. macOS asks once to confirm you want to open an app downloaded
-              from the internet.
-            </li>
-            <li>
-              <strong>Windows</strong> (<code>.msi</code> or setup <code>.exe</code>): not signed, so SmartScreen
-              warns on first open. Choose More info, then Run anyway.
-            </li>
-            <li>
-              <strong>Linux</strong> (AppImage, <code>.deb</code> or <code>.rpm</code>): unsigned, as is usual
-              for these formats. Make the AppImage executable before you run it.
-            </li>
-          </ul>
+          <p class="download-mobile" id="download-mobile" hidden>
+            You're on a phone or tablet. Conformica runs on Windows, macOS and Linux computers, so open this
+            page on one of those to download it.
+          </p>
+          <!-- The three links name the 1.0.0 files. Update them with each release (see docs/decisions.md). -->
+          <div class="cards cards--3 downloads" id="download">
+            <article class="card download" data-os="windows">
+              <p class="download__suggested" hidden>Suggested for this computer</p>
+              <h3>Windows</h3>
+              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.0/Conformica_1.0.0_x64-setup.exe">Download for Windows</a>
+              <p>
+                A setup file for 64-bit Windows. The installer isn't signed, so Windows may warn twice. If
+                Edge holds the file back, open the <strong>…</strong> menu next to it in Downloads and choose
+                <strong>Keep</strong>, <strong>Show more</strong>, then <strong>Keep anyway</strong> (in
+                Chrome, keep it from the Downloads list). When you open it, SmartScreen may warn too: choose
+                <strong>More info</strong>, then <strong>Run anyway</strong>.
+              </p>
+            </article>
+            <article class="card download" data-os="mac">
+              <p class="download__suggested" hidden>Suggested for this computer</p>
+              <h3>macOS</h3>
+              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.0/Conformica_1.0.0_universal.dmg">Download for Mac</a>
+              <p>
+                One file for Apple-chip and Intel Macs, macOS 10.13 or later. Open it and drag Conformica to
+                Applications. It's signed and notarized by Apple, so macOS only asks you to confirm opening it.
+              </p>
+            </article>
+            <article class="card download" data-os="linux">
+              <p class="download__suggested" hidden>Suggested for this computer</p>
+              <h3>Linux</h3>
+              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.0/Conformica_1.0.0_amd64.AppImage">Download for Linux</a>
+              <p>
+                An AppImage for 64-bit Linux. Make it executable (in its file properties, or with
+                <code>chmod +x</code>), then open it. It's unsigned, as is usual on Linux.
+              </p>
+            </article>
+          </div>
           <p class="fineprint">
+            Need another format, such as the Windows <code>.msi</code> or a Linux <code>.deb</code> or
+            <code>.rpm</code>? They're all on the <a href="https://github.com/learnteqs/conformica/releases/latest">latest release</a>.
             On a Mac with <a href="https://brew.sh">Homebrew</a>, you can install it from
             <a href="https://github.com/learnteqs/homebrew-tap">Learnteq's tap</a> instead:
           </p>
           <pre class="code" aria-label="Command to install Conformica with Homebrew"><code>brew install --cask learnteqs/tap/conformica</code></pre>
-          <div class="actions">
-            <a class="btn btn--primary" href="https://github.com/learnteqs/conformica/releases">Get the installers</a>
-          </div>
         </div>
         <div class="wrap start">
           <div>

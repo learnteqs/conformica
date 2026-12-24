@@ -70,7 +70,7 @@ Installers are attached to the latest release on the [Releases page](https://git
 | System | File | On first open |
 |---|---|---|
 | macOS (Apple Silicon and Intel) | `.dmg` | Signed with a Developer ID certificate and notarized by Apple. macOS asks once to confirm you want to open an app downloaded from the internet. |
-| Windows | `.msi` or setup `.exe` | Not signed, so SmartScreen warns. Choose **More info → Run anyway**. |
+| Windows | `.msi` or setup `.exe` | Not signed, so Windows may warn twice. If Edge holds the download back, open the **…** menu next to it in Downloads and choose **Keep → Show more → Keep anyway** (in Chrome, keep it from the Downloads list). When you open it, SmartScreen may warn: choose **More info → Run anyway**. |
 | Linux | AppImage, `.deb`, or `.rpm` | Unsigned, as is usual for these formats. Make the AppImage executable before you run it. |
 
 On a Mac with [Homebrew](https://brew.sh), you can install it from [Learnteq's tap](https://github.com/learnteqs/homebrew-tap) instead:

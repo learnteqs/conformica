@@ -449,6 +449,49 @@ h3 {
   font-size: 16px;
 }
 
+.downloads {
+  margin-top: 28px;
+}
+
+.download {
+  display: flex;
+  flex-direction: column;
+}
+
+.download__btn {
+  display: block;
+  margin-top: 14px;
+  text-align: center;
+}
+
+.download--suggested {
+  border-color: var(--accent);
+}
+
+.download__suggested {
+  margin: 0 0 6px;
+  color: var(--teal);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.card .download__suggested {
+  margin-top: 0;
+  color: var(--teal);
+  font-size: 13px;
+}
+
+.download-mobile {
+  margin-top: 20px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
 .answer {
   margin-top: 32px;
   font-size: 20px;
@@ -599,7 +642,6 @@ h3 {
   color: #8496ad;
 }
 
-#start .actions,
 #contribute .actions {
   margin-top: 28px;
 }
