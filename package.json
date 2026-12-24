@@ -16,7 +16,7 @@
     "verify:runtime": "node scripts/check-runtime.mjs",
     "verify:config": "node scripts/check-config.mjs",
     "verify:egress": "node scripts/check-egress.mjs",
-    "verify:release": "node --test scripts/release-version.test.mjs",
+    "verify:release": "node --test scripts/release-version.test.mjs scripts/site-download.test.mjs",
     "vendor:scorm-again": "node scripts/vendor-scorm-again.mjs",
     "perf": "cargo test --manifest-path src-tauri/Cargo.toml --release perf_ -- --ignored --nocapture",
     "verify:web": "npm run typecheck && npm run lint && npm run test"
