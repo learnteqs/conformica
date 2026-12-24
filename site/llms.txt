@@ -1,0 +1,27 @@
+# Conformica
+
+> Conformica is a local-first, open-source (MIT) desktop app for testing and inspecting e-learning content packages. It supports SCORM 1.2 and SCORM 2004 today: load a package, watch every API call it makes to the LMS, and get a conformance verdict and an exportable report. xAPI, cmi5 and AICC are planned and not supported yet.
+
+Conformica runs on macOS, Windows and Linux. Packages are extracted and run locally, and nothing is uploaded. It provides just enough of the LMS side (an embedded SCORM 1.2 and 2004 API adapter) to exercise and validate content. It is not an authoring tool, not a full LMS and not a hosted service.
+
+Status: an alpha pre-release is available. The first full release, v0.1.0, covers SCORM and is waiting on final on-device checks. Project by Learnteq Solutions.
+
+## Install
+
+- [Releases](https://github.com/learnteqs/conformica/releases): installers for macOS (`.dmg`, Apple Silicon and Intel, signed and notarized), Windows (`.msi` or setup `.exe`, not signed) and Linux (AppImage, `.deb` or `.rpm`, unsigned)
+- [Homebrew tap](https://github.com/learnteqs/homebrew-tap): on macOS, `brew install --cask learnteqs/tap/conformica`
+- [Build from source](https://github.com/learnteqs/conformica#building-from-source): needs Rust (via rustup), Node.js 24 and the Tauri prerequisites
+
+## Docs
+
+- [README](https://github.com/learnteqs/conformica/blob/main/README.md): what Conformica does, supported formats, download and quickstart
+- [Quickstart](https://github.com/learnteqs/conformica#quickstart): load a SCORM package, launch it and export a report
+- [Changelog](https://github.com/learnteqs/conformica/blob/main/CHANGELOG.md): what each release contains
+- [Contributing guide](https://github.com/learnteqs/conformica/blob/main/CONTRIBUTING.md): how to report packages that misbehave and send changes
+- [Security policy](https://github.com/learnteqs/conformica/blob/main/SECURITY.md): how to report a vulnerability privately
+
+## Optional
+
+- [Architecture](https://github.com/learnteqs/conformica/blob/main/docs/conformica-architecture-phase1.md): how the Tauri app, the embedded LMS and the Rust conformance rules fit together
+- [Functional specification](https://github.com/learnteqs/conformica/blob/main/docs/conformica-fsd.md): numbered requirements with acceptance criteria
+- [Decision log](https://github.com/learnteqs/conformica/blob/main/docs/decisions.md): why things are built the way they are
