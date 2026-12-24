@@ -73,9 +73,9 @@ jobs:
       core_version: ${{ steps.plan.outputs.core_version }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
 
@@ -121,7 +121,7 @@ jobs:
     # public repo where anyone can fork.
     environment: release
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Linux Tauri prerequisites
         if: matrix.os == 'ubuntu-22.04'
@@ -139,12 +139,12 @@ jobs:
             file \
             libfuse2
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           rustflags: ""
 

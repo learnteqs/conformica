@@ -46,14 +46,14 @@ jobs:
       PUBLISHER: ${{ inputs.publisher || 'CN=Conformica Test' }}
       PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || 'Conformica Test' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           rustflags: ""
 
