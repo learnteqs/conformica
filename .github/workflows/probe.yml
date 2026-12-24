@@ -1,33 +1,19 @@
 name: probe
 on:
   push:
-    branches: [claude/terminate-verdict-nwqwo6]
+    branches: [claude/fix-open-with-nwqwo6]
 permissions:
   contents: read
 concurrency:
   group: probe-term
   cancel-in-progress: true
 jobs:
-  verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf build-essential libglib2.0-bin xdg-utils
-      - uses: actions/setup-node@v7
-        with: { node-version-file: .nvmrc, cache: npm }
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with: { rustflags: "" }
-      - run: npm ci
-      - run: npm run verify:web
-      - run: npm run build && npm run verify:rust
-        if: always()
   app:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
-        which: [old, new]
+        os: [windows-latest]
+        which: [new]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
