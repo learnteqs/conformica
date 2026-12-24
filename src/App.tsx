@@ -10,6 +10,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "./lib/ipc";
+import { onOpenedFile } from "./lib/opened";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { type Finding, type LoadResult } from "./lib/findings";
@@ -651,6 +652,12 @@ function App() {
     // loadPath reads refs/stable setters; register the listener once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A package the system opens Conformica with (FR-APP-01) loads like a dropped one.
+  // The ref keeps the latest closure, as for the menu.
+  const onOpenedRef = useRef<(path: string) => void>(() => {});
+  onOpenedRef.current = (path: string) => void loadPath(path);
+  useEffect(() => onOpenedFile((path) => onOpenedRef.current(path)), []);
 
   const allFindings = [
     ...(pkg ? [...pkg.findings, ...manifestFindings] : []),
