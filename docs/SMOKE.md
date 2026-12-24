@@ -127,8 +127,9 @@ The menu wiring and the file-association *construction* are unit-tested; the men
 
 ## 4. macOS code signing (when tagging)
 
-1. **Actions → release → Run workflow**, tag `v0.0.0-signtest.1` → **approve** the
-   `release` environment gate.
+1. Push a throwaway tag, `git tag v0.0.0-signtest.1 && git push origin v0.0.0-signtest.1`,
+   which starts the release workflow with that tag as the version → **approve** the
+   `release` environment gate if one is set.
 2. In the macOS leg's log, confirm `codesign` succeeds and notarytool reports
    **`Accepted`**.
 3. Download the draft pre-release `.dmg` and verify on-device:
@@ -136,7 +137,9 @@ The menu wiring and the file-association *construction* are unit-tested; the men
    spctl -a -vvv -t install /Volumes/Conformica/Conformica.app   # → accepted, source=Notarized Developer ID
    xcrun stapler validate /path/to/Conformica.app                # → The validate action worked!
    ```
-4. Delete the `v0.0.0-signtest.1` draft + tag, then push the real `v0.1.0-alpha.1`.
+4. Delete the `v0.0.0-signtest.1` draft + tag, then build the real one: **Actions → release →
+   Run workflow** with the version (e.g. `0.1.0`) and stage (`alpha`, `beta` or `release`);
+   the workflow adds the next build number (see the header of `release.yml`).
 
 - [ ] codesign + notarize Accepted &nbsp;&nbsp;[ ] `spctl` accepts on-device
 
