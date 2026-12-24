@@ -445,6 +445,20 @@ fn reset_session(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Re
         .map_err(|err| err.to_string())
 }
 
+/// The inspector closed the current session's lesson and recorded its last calls
+/// (LCH-04): a session that never terminated is flagged now, not only once another
+/// lesson starts.
+#[tauri::command]
+fn session_closed(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    timed_out: bool,
+) -> Result<(), String> {
+    let marker = state.session.lock().unwrap().record_closed(timed_out);
+    app.emit("session:events", [marker])
+        .map_err(|err| err.to_string())
+}
+
 /// Force-kill the current session (LCH-04): record an abnormal-termination marker
 /// so a session that never called `Terminate`/`LMSFinish` is flagged immediately
 /// (never a synthetic `Terminate`, which would read as a clean close). The
@@ -501,6 +515,8 @@ struct SessionHistoryEntry {
     session_id: u64,
     /// The live (most recent) session — the only one that may still be running.
     is_current: bool,
+    /// The lesson was closed (Terminate, Reset), so even the live session isn't running.
+    closed: bool,
     tier: rules::VerdictTier,
     summary: report::SessionSummary,
     /// Counts over THIS session's runtime findings (so the user sees per-run issues,
@@ -559,6 +575,9 @@ fn get_session_history(state: tauri::State<'_, AppState>) -> Vec<SessionHistoryE
             SessionHistoryEntry {
                 session_id,
                 is_current: Some(session_id) == live,
+                closed: events
+                    .iter()
+                    .any(|e| e.session_id == session_id && e.kind == session::EventKind::Closed),
                 tier: rules::verdict_tier(&all, launched.contains(&session_id)),
                 summary: report::summarize_session(events, session_id),
                 errors,
@@ -1074,6 +1093,7 @@ pub fn run() {
                 record_scorm_events,
                 reset_session,
                 force_kill,
+                session_closed,
                 get_session_events,
                 get_session_events_since,
                 get_session_findings,

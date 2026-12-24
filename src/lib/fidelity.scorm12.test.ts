@@ -76,6 +76,19 @@ describe("SCORM 1.2 LMS fidelity", () => {
     expect(api.LMSGetLastError()).toBe("201");
   });
 
+  it("refuses LMSInitialize / LMSFinish with an argument, which opens or ends nothing", () => {
+    // RT-NEVER-TERMINATED reads the "false".
+    const fresh = new Scorm12API({ autocommit: false }) as unknown as Api & {
+      LMSFinish(p: string): string;
+    };
+    expect(fresh.LMSInitialize("x")).toBe("false");
+    expect(fresh.LMSInitialize("")).toBe("true");
+    expect(fresh.LMSFinish("x")).toBe("false");
+    expect(fresh.LMSSetValue("cmi.core.lesson_status", "completed")).toBe("true");
+    expect(fresh.LMSFinish("")).toBe("true");
+    expect(fresh.LMSGetLastError()).toBe("0");
+  });
+
   it("refuses LMSCommit / LMSFinish before LMSInitialize with false + 301", () => {
     // scorm-again < 3.3.2 answered "true" here — the LMS claiming a commit/finish of a
     // session that never started.

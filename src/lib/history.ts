@@ -20,6 +20,8 @@ export interface SessionSummary {
 export interface SessionHistoryEntry {
   session_id: number;
   is_current: boolean;
+  /** The lesson was closed, so even the live session isn't running. */
+  closed: boolean;
   tier: VerdictTier;
   summary: SessionSummary;
   errors: number;
@@ -34,7 +36,7 @@ export function terminationLabel(entry: SessionHistoryEntry): string {
   const s = entry.summary;
   if (s.abnormal) return "abnormal";
   if (s.terminated) return "terminated";
-  if (s.initialized) return entry.is_current ? "running" : "incomplete";
+  if (s.initialized) return entry.is_current && !entry.closed ? "running" : "incomplete";
   return "not started";
 }
 

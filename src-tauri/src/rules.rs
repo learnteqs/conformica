@@ -17,7 +17,7 @@ use crate::{ingest, manifest, runtime};
 /// `tool.ruleset_version`. Bumps whenever a rule is added or its meaning changes —
 /// independently of the report's `schema_version` (document shape) and the binary
 /// version, so the corpus can grow without reshaping the report.
-pub const RULESET_VERSION: &str = "5";
+pub const RULESET_VERSION: &str = "6";
 
 /// The area a rule belongs to — which checker produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

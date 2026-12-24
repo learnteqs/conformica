@@ -173,6 +173,7 @@ Click **Force-kill** in the Stage controls. Expect:
   `RT-NEVER-TERMINATED`.
 - For contrast, a self-test that *does* finish (B1) then force-killed produces
   **no** finding (the content terminated cleanly before the kill).
+- Load it again and click **Terminate**: a `(closed)` marker, and the same one finding.
 
 ### 🟠 A2 — Static SCO renders (Sprint 3)
 
