@@ -255,13 +255,14 @@
           <h2>Download the alpha, or build it from source.</h2>
           <p class="section-lead">
             Installers for macOS, Windows and Linux are attached to the alpha pre-release on GitHub. It is an
-            early build for testers: the final on-device release checks are still open, and the installers
-            are not signed, so each system asks before it opens them.
+            early build for testers: the final on-device release checks are still open. The macOS app is
+            signed and notarized by Apple; the Windows and Linux installers are not signed.
           </p>
           <ul class="prereqs">
             <li>
-              <strong>macOS</strong> (<code>.dmg</code>, Apple Silicon and Intel): not signed or notarized, so
-              macOS blocks it on first open. Allow it under System Settings, Privacy &amp; Security, Open Anyway.
+              <strong>macOS</strong> (<code>.dmg</code>, Apple Silicon and Intel): signed with a Developer ID
+              certificate and notarized by Apple. macOS asks once to confirm you want to open an app downloaded
+              from the internet.
             </li>
             <li>
               <strong>Windows</strong> (<code>.msi</code> or setup <code>.exe</code>): not signed, so SmartScreen

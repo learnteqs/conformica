@@ -9,7 +9,7 @@ Think Wireshark or Postman, but for learning packages — load any course, watch
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![SCORM 1.2 / 2004: supported](https://img.shields.io/badge/SCORM%201.2%20%2F%202004-supported-brightgreen)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
-[![Download v0.1.0-alpha.1](https://img.shields.io/badge/download-v0.1.0--alpha.1-blue)](https://github.com/learnteqs/conformica/releases)
+[![Download v0.1.0-alpha.2](https://img.shields.io/badge/download-v0.1.0--alpha.2-blue)](https://github.com/learnteqs/conformica/releases)
 
 An open-source initiative by [Learnteq Solutions](https://learnteq.com).
 
@@ -60,11 +60,11 @@ Tauri (Rust) for the desktop shell and an in-process [axum](https://github.com/t
 
 ## Download (alpha)
 
-Installers are attached to the alpha pre-release on the [Releases page](https://github.com/learnteqs/conformica/releases). This is an early build for testers: the final on-device release checks are still open, and the installers are **not signed**, so each system asks before it opens them.
+Installers are attached to the alpha pre-release on the [Releases page](https://github.com/learnteqs/conformica/releases). This is an early build for testers: the final on-device release checks are still open. The macOS app is **signed and notarized** by Apple; the Windows and Linux installers are **not signed**.
 
 | System | File | On first open |
 |---|---|---|
-| macOS (Apple Silicon and Intel) | `.dmg` | Not signed or notarized, so macOS blocks it. Allow it under **System Settings → Privacy & Security → Open Anyway**. |
+| macOS (Apple Silicon and Intel) | `.dmg` | Signed with a Developer ID certificate and notarized by Apple. macOS asks once to confirm you want to open an app downloaded from the internet. |
 | Windows | `.msi` or setup `.exe` | Not signed, so SmartScreen warns. Choose **More info → Run anyway**. |
 | Linux | AppImage, `.deb`, or `.rpm` | Unsigned, as is usual for these formats. Make the AppImage executable before you run it. |
 
