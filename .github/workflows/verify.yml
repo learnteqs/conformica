@@ -23,7 +23,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # Linux webview + Tauri build prerequisites, and the desktop tools that the
       # "Open With" tests run (the last three). macOS (WKWebView) and
@@ -46,7 +46,7 @@ jobs:
             libglib2.0-bin \
             xdg-utils
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -54,7 +54,7 @@ jobs:
       # Reads rust-toolchain.toml (pinned channel + clippy/rustfmt) and caches
       # the cargo build. Clear the action's default RUSTFLAGS so warnings in
       # dependencies don't fail the build (our own clippy still runs -D warnings).
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           rustflags: ""
 
