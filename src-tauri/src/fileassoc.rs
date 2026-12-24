@@ -26,6 +26,9 @@ pub fn register_zip_open_with(exe: &Path) -> Result<String, String> {
     }
     #[cfg(target_os = "windows")]
     {
+        if has_package_identity() {
+            return Err(STORE_NOTE.to_string());
+        }
         windows_register(&exe)
     }
     #[cfg(target_os = "macos")]
@@ -45,6 +48,12 @@ const MACOS_NOTE: &str =
     "On macOS, file-type handlers are declared in the app bundle, so Conformica \
      can't register .zip at runtime without claiming it for every zip. Use \
      drag-and-drop or Load package... - or, in Finder, a .zip's Get Info > Open with.";
+
+#[cfg(target_os = "windows")]
+const STORE_NOTE: &str =
+    "The Microsoft Store version can't add itself to the \"Open With\" list, because \
+     its entry would stop working at the next update. Use drag-and-drop or Load \
+     package... instead.";
 
 // ── Pure constructors (unit-tested on any OS; the side effects below are not) ──
 // Used by the linux/windows side effects + the tests; on other targets only the
@@ -124,6 +133,23 @@ fn dirs_applications() -> Result<std::path::PathBuf, String> {
     Ok(base.join("applications"))
 }
 
+/// Whether the app runs from an MSIX package, as the Microsoft Store version does.
+/// Its program folder has the version in its name, so a registry entry that points
+/// there breaks at the next update, and uninstalling the package may leave it behind.
+#[cfg(target_os = "windows")]
+fn has_package_identity() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+    }
+    const APPMODEL_ERROR_NO_PACKAGE: i32 = 15700;
+    let mut length = 0;
+    // SAFETY: a zero length with a null buffer is the documented way to ask only
+    // whether there is a package; nothing is written to the buffer.
+    let result = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+    result != APPMODEL_ERROR_NO_PACKAGE
+}
+
 #[cfg(target_os = "windows")]
 fn windows_register(exe: &str) -> Result<String, String> {
     use std::process::Command;
@@ -142,6 +168,12 @@ fn windows_register(exe: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn an_ordinary_process_has_no_package_identity() {
+        assert!(!has_package_identity());
+    }
 
     #[test]
     fn desktop_entry_declares_the_zip_mime_and_passes_the_file() {
