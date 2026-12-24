@@ -1,0 +1,86 @@
+name: windows-store
+
+# Makes the MSIX package for the Microsoft Store. It never publishes anything: the
+# package is a workflow artifact that the maintainer uploads in Partner Center, where
+# Microsoft signs it. It is separate from release.yml and touches no release.
+#
+# Run it from the Actions tab with the three identity values that Partner Center shows
+# under Product identity once the app name is reserved (they are public, not secrets).
+# A pull request that changes the packaging runs it too, with a test identity.
+# See packaging/windows-store/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, three numbers, e.g. 1.0.0. Each Store update needs a higher one"
+        required: true
+      identity_name:
+        description: "Package/Identity/Name, exactly as Partner Center shows it"
+        required: true
+      publisher:
+        description: "Package/Identity/Publisher, exactly as shown (starts with CN=)"
+        required: true
+      publisher_display_name:
+        description: "Package/Properties/PublisherDisplayName, exactly as shown"
+        required: true
+  pull_request:
+    paths:
+      - "packaging/windows-store/**"
+      - ".github/workflows/windows-store.yml"
+
+concurrency:
+  group: windows-store-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    # Pinned, not windows-latest: build-msix.ps1 uses this image's Windows SDK.
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version || '1.0.0' }}
+      IDENTITY_NAME: ${{ inputs.identity_name || 'Test.Conformica' }}
+      PUBLISHER: ${{ inputs.publisher || 'CN=Conformica Test' }}
+      PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || 'Conformica Test' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rustflags: ""
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Stamp the version
+        run: node scripts/release-version.mjs stamp "$env:VERSION" "$env:VERSION"
+
+      - name: Build the app
+        run: npm run tauri build -- --no-bundle
+
+      - name: Pack the MSIX
+        run: >
+          ./packaging/windows-store/build-msix.ps1
+          -Version $env:VERSION
+          -IdentityName $env:IDENTITY_NAME
+          -Publisher $env:PUBLISHER
+          -PublisherDisplayName $env:PUBLISHER_DISPLAY_NAME
+
+      - name: Install it, start it, remove it
+        run: ./packaging/windows-store/test-msix.ps1 -Msix "msix-out/Conformica_${env:VERSION}_x64.msix"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformica-msix-${{ github.event_name == 'workflow_dispatch' && 'store' || 'test-identity' }}
+          path: msix-out/*.msix
+          if-no-files-found: error
+          retention-days: 14
