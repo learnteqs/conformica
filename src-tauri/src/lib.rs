@@ -602,7 +602,15 @@ struct Component {
 /// from the Tools menu, never at install. Per-OS side effect; returns a message to
 /// show (success, or on macOS an explanation). See `fileassoc`.
 #[tauri::command]
-fn register_open_with() -> Result<String, String> {
+fn register_open_with(app: tauri::AppHandle) -> Result<String, String> {
+    // An AppImage runs from a mount that is gone once it closes, so register the
+    // AppImage file itself.
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = app.env().appimage {
+        return fileassoc::register_zip_open_with(Path::new(&appimage));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find the running executable: {e}"))?;
     fileassoc::register_zip_open_with(&exe)
