@@ -38,6 +38,6 @@ getrandom = "0.4"
 [dev-dependencies]
 # Validates exported reports against the published JSON Schema in CI (FR-REP-01).
 # Dev-only — the app never validates its own output at runtime.
-jsonschema = "0.63"
+jsonschema = "0.67"
 # The mock runtime: tests that send requests through Tauri's real IPC dispatch.
 tauri = { version = "2", features = ["test"] }
