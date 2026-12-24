@@ -63,7 +63,9 @@ test("bad inputs stop the run", () => {
   }
   assert.throws(() => plan(manual({ stage: "rc" })), /Stage/);
   assert.throws(() => plan(manual({ prerelease: "" })), /prerelease/);
-  assert.throws(() => plan(manual({ stage: "beta", prerelease: "false" })), /always a pre-release/);
+  // Alpha and beta are pre-releases even with the box unticked (the form's default).
+  assert.equal(plan(manual({ stage: "beta", prerelease: "false" })).prerelease, true);
+  assert.equal(plan(manual({ stage: "alpha", prerelease: "false" })).prerelease, true);
   assert.equal(plan(manual({ stage: "release", prerelease: "true" })).prerelease, true);
 });
 

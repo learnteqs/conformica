@@ -8,7 +8,8 @@ name: release
 #   - version: the version number, e.g. 0.1.0;
 #   - stage: alpha or beta add the next free build number for that version and
 #     stage (v0.1.0-alpha.3 after v0.1.0-alpha.2); release builds plain v0.1.0;
-#   - pre-release: whether the draft is marked as a pre-release;
+#   - pre-release: whether a release-stage draft is marked as a pre-release
+#     (alpha and beta always are, whatever the box says);
 #   - unsigned macOS: build macOS unsigned while the Apple secrets stay in place
 #     (the release notes then say so).
 # The `plan` job works out the tag once for all three OSes
@@ -17,8 +18,8 @@ name: release
 # is needed per build. A number counts as used while its tag OR its release
 # exists, drafts included; delete an unwanted draft to free its number. "Re-run
 # failed jobs" and "Re-run all jobs" keep the run's number and draft, and each OS
-# job refuses to upload to a published release or to another run's draft. Alpha
-# and beta builds are always pre-releases.
+# job refuses to upload to a published release or to another run's draft. The
+# form defaults to stage release with the pre-release box unticked.
 #
 # Pushing a version tag (e.g. `git tag v0.0.0-signtest.1 && git push origin
 # v0.0.0-signtest.1`) also builds, with the tag as the version. Publishing a
@@ -43,11 +44,11 @@ on:
           - alpha
           - beta
           - release
-        default: alpha
+        default: release
       prerelease:
-        description: "Mark the release as a pre-release"
+        description: "Mark the release as a pre-release (alpha and beta always are)"
         type: boolean
-        default: true
+        default: false
       unsigned_macos:
         description: "Build macOS unsigned, even if the Apple signing secrets are set"
         type: boolean
