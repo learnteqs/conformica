@@ -92,9 +92,13 @@ are planned for later phases (see *Not in this release*).
   only, and content is served under a `connect-src 'none'` CSP; nothing leaves the
   machine. (CI guards these invariants; full packet-capture confirmation is part of the
   on-device smoke.)
-- Content isolation: the package runs cross-origin to the inspector and cannot reach the
-  app's IPC, navigate the top window, or read the inspector DOM. A self-checking hostile
-  fixture exercises each forbidden action.
+- Content isolation: the package runs cross-origin to the inspector and cannot use the
+  app's commands or read the inspector DOM, and if it replaces the inspector window, the
+  inspector comes back. A self-checking hostile fixture exercises each forbidden action.
+- **Hardening since `0.1.0-alpha.2`:** course content can no longer use the app's own
+  commands from any frame or window, the app's window returns if a course replaces it,
+  and reports are written only where you pick in the save dialog. If you use
+  `0.1.0-alpha.2`, please update to `1.0.0`.
 - Fuzz-hardened ingest and runtime: a malformed/adversarial package corpus (zip bombs,
   XML node bombs, undeclared-namespace storms, call storms, oversized values) produces
   zero process aborts — any package-induced crash is treated as release-blocking.
