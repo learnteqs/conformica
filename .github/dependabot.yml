@@ -1,0 +1,72 @@
+# Routine dependency updates: once a month, in a few grouped pull requests.
+#
+# Every hold below ignores by `update-types`, never by `versions`: GitHub applies
+# `update-types` to routine updates only, so a security fix for a held package
+# still gets its own pull request. A `versions` hold would block that too.
+#
+# Dependabot security updates are switched on in the repository settings, not here.
+# The reasons for the holds are in docs/decisions.md (2026-11-28, 2026-12-24).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      npm-major:
+        patterns: ["*"]
+        update-types: [major]
+    ignore:
+      # The Tauri CLI rejects a crate/npm minor mismatch, and Dependabot can't move
+      # both sides in one of these pull requests. Patch releases still come through.
+      - dependency-name: "@tauri-apps/*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # typescript-eslint supports TypeScript below 6.1 only.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # Needs `npm run vendor:scorm-again` and a behaviour probe, so a bump on its own
+      # always fails `verify:runtime` and would hold up the rest of the group.
+      - dependency-name: scorm-again
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      cargo-major:
+        patterns: ["*"]
+        update-types: [major]
+    ignore:
+      # The other half of the Tauri hold above: tauri, tauri-build, tauri-plugin-*.
+      - dependency-name: "tauri*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]
+        # Only release.yml uses it, so green pull request checks say nothing about it.
+        # It gets its own pull request.
+        exclude-patterns: ["tauri-apps/tauri-action"]
