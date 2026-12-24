@@ -25,7 +25,8 @@ pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
 /// behaviour was tested. Drives the Not tested verdict.
 pub const RULE_NO_SESSION: &str = "RT-NO-SESSION";
 /// Conformica truncated capture (a call storm or oversized values hit the
-/// per-session budget); the verdict reflects only the captured prefix (APP-04).
+/// per-session budget); the verdict reflects only the captured prefix (APP-04). Also a
+/// lesson that didn't close in time and wasn't seen to terminate.
 pub const RULE_CAPTURE_TRUNCATED: &str = "RT-CAPTURE-TRUNCATED";
 /// Content attempted to set a status element to an out-of-vocabulary value (the
 /// LMS rejected it). Flagged from the rejected attempt (S12-04/S20-04).
@@ -68,7 +69,7 @@ pub const RULE_CREDIT_MODE: &str = "RT-CREDIT-MODE";
 /// analysis). Advisory only — makes no conformance claim, never moves the verdict.
 pub const RULE_MASTERY_SCORE: &str = "RT-MASTERY-SCORE";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Role {
     Init,
     Terminate,
@@ -158,12 +159,10 @@ pub fn capture_truncated_finding() -> Finding {
 fn check_one(events: &[&SessionEvent], over: bool, findings: &mut Vec<Finding>) {
     let mut state = State::NotInitialized;
     for event in events {
-        // The LMS refused it, as in LMSInitialize("x") or LMSFinish("x"): the session
-        // neither opened nor ended.
-        let refused = event.return_value.as_deref() == Some("false");
         match role(&event.function) {
             Role::Init => match state {
-                State::NotInitialized if refused => {}
+                // By name: a refused Initialize counts here too. RT-NO-SESSION catches a
+                // session that never opened.
                 State::NotInitialized => state = State::Initialized,
                 State::Initialized => findings.push(rt(
                     RULE_ALREADY_INITIALIZED,
@@ -175,7 +174,6 @@ fn check_one(events: &[&SessionEvent], over: bool, findings: &mut Vec<Finding>) 
                 }
             },
             Role::Terminate => match state {
-                State::Initialized if refused => {}
                 State::Initialized => state = State::Terminated,
                 State::NotInitialized => {
                     findings.push(rt(RULE_CALL_BEFORE_INIT, event, "before initialization"))
@@ -197,25 +195,41 @@ fn check_one(events: &[&SessionEvent], over: bool, findings: &mut Vec<Finding>) 
         }
     }
     // Content must terminate. A session that is over — superseded by a later
-    // session, or its lesson closed or force-killed (LCH-04) — yet was initialized and
-    // never terminated ended abnormally. A still-current, open one may simply still be
-    // running, so skip it; and where capture was truncated, the missing call may be one
-    // that was dropped. The finding is pinned to the
-    // session's last captured event so it attributes to that session (the
-    // per-session history, SES-04) and jump-links in the conformance panel.
-    let has = |kind| events.iter().any(|e| e.kind == kind);
-    if over && state == State::Initialized && !has(EventKind::CaptureTruncated) {
-        let mut message =
-            "the session was initialized but never terminated (no Terminate/LMSFinish)".to_string();
-        if events.iter().any(|e| e.function == CLOSED_LATE) {
-            message += ". The lesson did not close in time, so its last calls may be missing";
-        }
-        let mut finding = session_finding(RULE_NEVER_TERMINATED, message);
-        if let Some(last) = events.last() {
-            finding = finding.with_event(last.seq);
-        }
-        findings.push(finding);
+    // session, or its lesson closed or force-killed (LCH-04) — yet was opened and never
+    // ended, ended abnormally. A still-current, open one may simply still be running, so
+    // skip it. A call that the LMS refused, as it does LMSFinish("x"), opened or ended
+    // nothing. The finding is pinned to the session's last captured event so it
+    // attributes to that session (the per-session history, SES-04) and jump-links in the
+    // conformance panel.
+    let accepted = |r: Role| {
+        events
+            .iter()
+            .any(|e| role(&e.function) == r && e.return_value.as_deref() != Some("false"))
+    };
+    if !over || !accepted(Role::Init) || accepted(Role::Terminate) {
+        return;
     }
+    // Where calls may be missing, the terminate can be one of them.
+    let finding = if events.iter().any(|e| e.kind == EventKind::CaptureTruncated) {
+        return; // the package-wide finding already says so
+    } else if events.iter().any(|e| e.function == CLOSED_LATE) {
+        Finding::new(
+            RULE_CAPTURE_TRUNCATED,
+            Severity::Warning,
+            "the lesson did not close in time, so its last calls may be missing; it was not \
+             seen to terminate, but it cannot be certified either way",
+        )
+        .with_citation(RTE)
+    } else {
+        session_finding(
+            RULE_NEVER_TERMINATED,
+            "the session was initialized but never terminated (no Terminate/LMSFinish)".to_string(),
+        )
+    };
+    findings.push(match events.last() {
+        Some(last) => finding.with_event(last.seq),
+        None => finding,
+    });
 }
 
 fn session_finding(rule: &str, message: String) -> Finding {
@@ -1137,16 +1151,23 @@ mod tests {
     }
 
     #[test]
-    fn a_session_closed_late_says_that_calls_may_be_missing() {
-        let message = |timed_out| {
+    fn a_lesson_closed_late_is_indeterminate_unless_it_terminated() {
+        use crate::rules::{verdict_tier, VerdictTier};
+        for (made, tier) in [
+            (calls(&["LMSInitialize"]), VerdictTier::Indeterminate),
+            (
+                calls(&["LMSInitialize", "LMSFinish"]),
+                VerdictTier::Conformant,
+            ),
+        ] {
             let mut store = SessionStore::default();
             store.start_session();
-            store.record_scorm(calls(&["LMSInitialize"]));
-            store.record_closed(timed_out);
-            check_session(store.events(), false).remove(0).message
-        };
-        assert!(message(true).contains("may be missing"));
-        assert!(!message(false).contains("may be missing"));
+            store.record_scorm(made);
+            store.record_closed(true);
+            let findings = check(store.events(), "12", None, false);
+            assert_eq!(verdict_tier(&findings, true), tier, "{findings:?}");
+            assert_eq!(count(&findings, RULE_NEVER_TERMINATED), 0);
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ p('src/App.tsx','  const allFindings = [\n','''  const probeName = pkg?.name;
       const r = async (sessions?: string) => {
         const j = await invoke<string>("export_report_json", { request: { include_event_logs: true, ...(sessions ? { sessions } : {}) } });
         const d = JSON.parse(j);
-        return `${d.verdict.tier} [${d.findings.runtime.map((f: Finding) => f.rule_id + (f.message.includes("may be missing") ? "+LATE" : ""))}]`;
+        return `${d.verdict.tier} [${d.findings.runtime.map((f: Finding) => f.rule_id)}]`;
       };
       const ev = await invoke<SessionEvent[]>("get_session_events");
       const log = ev.map((e) => (e.kind === "session-start" ? `S${e.session_id}` : e.function.replace("LMS", ""))).join(" ");

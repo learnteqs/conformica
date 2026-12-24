@@ -17,10 +17,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The same goes for Reset.** The new attempt starts clean, as before, but the session
   you left now shows the error in the session history and in reports that include it.
 - **A sign-off that the LMS refused doesn't count as one.** After `LMSFinish("x")`, which
-  returns `"false"`, the lesson counted as signed off. In the same way, a refused
-  `Initialize` no longer counts as one, so calls that follow it get `RT-CALL-BEFORE-INIT`.
-- **A lesson isn't blamed for a sign-off that Conformica dropped.** When a lesson makes so
-  many calls that Conformica stops recording them, the result stays **Indeterminate**.
+  returns `"false"`, the lesson counted as signed off.
+- **A lesson isn't blamed for a sign-off that Conformica may have missed.** If it doesn't
+  close in time, or makes so many calls that Conformica stops recording them, the result
+  is **Indeterminate**. It used to be **Non-conformant** once you opened another lesson.
 
 ### Changed
 
