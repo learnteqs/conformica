@@ -21,6 +21,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Linux AppImage: the "Open With" entry keeps working after Conformica closes.** It
   pointed to a temporary folder that exists only while the app runs. Choose the menu
   item once more to replace an entry made by 1.0.0, and again if you move the AppImage.
+- **Courses with several lessons: each lesson loads once, in its own session.** When a
+  course moved on, or you launched another lesson, the lesson before it started again
+  first, with the new session's settings. Usually the right lesson replaced it at once.
+  Sometimes it didn't: one lesson ran twice, another never ran, and the verdict covered
+  a session of the wrong lesson without saying so. Seen on Linux and macOS. On Windows
+  the right lesson won every time we tried. **If you tested a multi-lesson package with
+  1.0.0 or earlier, test it again.**
 - **A second Conformica window no longer deletes the first one's course.** Every start
   cleared all extracted packages, also those another running Conformica had open.
 
