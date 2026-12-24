@@ -154,14 +154,18 @@ fn partial(slice: Vec<u8>, start: u64, end: u64, total: u64, mime: &str) -> Resp
 fn range_unsatisfiable(total: u64) -> Response<Vec<u8>> {
     Response::builder()
         .status(StatusCode::RANGE_NOT_SATISFIABLE)
+        .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
         .header(header::CONTENT_RANGE, format!("bytes */{total}"))
         .body(Vec::new())
         .unwrap()
 }
 
+/// Carries the CSP like every other response: a course can frame a missing path and
+/// script that empty same-origin document, which must not be able to reach the network.
 fn not_found() -> Response<Vec<u8>> {
     Response::builder()
         .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
         .body(Vec::new())
         .unwrap()
 }
@@ -390,6 +394,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let resp = serve(dir.path(), &req("/nope.html"));
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        // An empty same-origin document must not escape the egress bound.
+        assert_eq!(
+            header_str(&resp, header::CONTENT_SECURITY_POLICY).as_deref(),
+            Some(CONTENT_CSP)
+        );
     }
 
     #[test]
@@ -461,6 +470,10 @@ mod tests {
         std::fs::write(dir.path().join("clip.mp4"), b"0123456789").unwrap();
         let resp = serve(dir.path(), &req_range("/clip.mp4", "bytes=50-60"));
         assert_eq!(resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            header_str(&resp, header::CONTENT_SECURITY_POLICY).as_deref(),
+            Some(CONTENT_CSP)
+        );
         assert_eq!(
             header_str(&resp, header::CONTENT_RANGE).as_deref(),
             Some("bytes */10")
