@@ -105,8 +105,30 @@
         const batch = queue;
         queue = [];
         // The inspector validates event.origin; only our same-tree inspector listens.
-        parent.postMessage({ conformicaScorm: batch }, "*");
+        // The token says which launch the calls belong to.
+        parent.postMessage({ conformicaScorm: batch, conformicaToken: token }, "*");
       }
+      // The inspector closes the lesson before it starts another session. Leaving the
+      // page here, with this wrapper and its API still in place, lets the SCO make the
+      // calls it saves for that moment (beforeunload, pagehide, unload), as in an LMS.
+      // Once the frame is blank they have all been made and sent, so say so.
+      let closing = false;
+      window.addEventListener("message", function (e) {
+        if (e.source !== parent || !e.data || !e.data.conformicaClose) return;
+        closing = true;
+        const frame = document.getElementById("sco");
+        const closed = function () {
+          parent.postMessage({ conformicaClosed: true, conformicaToken: token }, "*");
+        };
+        if (!frame) return closed();
+        frame.addEventListener("load", function onLoad() {
+          // The lesson's own load can still arrive first; wait for the blank page.
+          if (frame.contentWindow.location.href !== "about:blank") return;
+          frame.removeEventListener("load", onLoad);
+          closed();
+        });
+        frame.src = "about:blank";
+      });
       function capture(api, methods, getLastError) {
         const originalGetLastError = api[getLastError].bind(api);
         for (const name of methods) {
@@ -196,6 +218,7 @@
       // The API must exist (and be fully seeded) before the SCO loads and runs
       // findAPI/Initialize.
       function loadSco() {
+        if (closing) return; // closed while it waited for its resume data
         document.getElementById("sco").src = sco;
       }
       if (entry === "resume") {

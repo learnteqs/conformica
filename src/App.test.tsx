@@ -1,10 +1,11 @@
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LaunchTarget } from "./lib/launch";
+import type { Manifest } from "./lib/manifest";
 import type { SessionEvent } from "./lib/session";
 
-// The inspector against a stand-in for Rust and the webview: what the stage loads, and
-// when, during a multi-SCO walk (FR-S20-07).
+// The inspector against a stand-in for Rust and the webview: what the stage loads, when,
+// and which session a lesson's calls end up in (FR-S20-07, FR-LCH-04).
 
 type Handler = (event: { payload: unknown }) => void;
 const backend = vi.hoisted(() => ({
@@ -32,10 +33,39 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: vi.fn(), message: vi.fn(), op
 import App from "./App";
 
 const lessons: LaunchTarget[] = [1, 2, 3].map((n) => ({ identifier: `sco-${n}`, url: `sco${n}.html` }));
+const course: Manifest = {
+  identifier: "course",
+  default_organization: "org",
+  organizations: [
+    {
+      identifier: "org",
+      title: "Course",
+      items: lessons.map((lesson) => ({
+        identifier: lesson.identifier,
+        title: lesson.identifier,
+        identifierref: null,
+        parameters: null,
+        launch_url: lesson.url,
+        sequencing: null,
+        items: [],
+      })),
+    },
+  ],
+  resources: [],
+};
 const indexOf = (id: unknown) => lessons.findIndex((l) => l.identifier === id);
 
-/** What happened, in order: a session began in Rust, or the stage loaded a page. */
+/** What happened, in order: a session began in Rust, the stage loaded a page, a call was
+ * filed under a session. */
 let log: string[];
+/** The calls the running lesson makes as it closes. */
+let lastCalls: { function: string; args: string[]; error_code: string }[];
+/** Whether the wrapper answers when it is told to close the lesson. */
+let wrapperAnswers: boolean;
+/** Whether the wrapper page has loaded and hears what it is told. */
+let wrapperLoaded: boolean;
+/** Runs while Rust is starting the next session. */
+let duringStart: (() => void) | null;
 let session: number;
 let seq: number;
 let root: Root;
@@ -50,7 +80,7 @@ async function answer(command: string, args: Record<string, unknown> = {}): Prom
     case "load_package":
       return { name: "course.zip", sha256: "00", format: null, label: "SCORM 2004 4th Edition", findings: [] };
     case "get_manifest":
-      return { manifest: null, findings: [], default_launch: lessons[0] };
+      return { manifest: course, findings: [], default_launch: lessons[0] };
     case "nav_validity": {
       const at = indexOf(args.currentId);
       return { continue: at < lessons.length - 1, previous: at > 0, choice: [] };
@@ -60,10 +90,22 @@ async function answer(command: string, args: Record<string, unknown> = {}): Prom
       return next ? { identifier: next.identifier, target: next } : null;
     }
     case "start_scorm_session":
+      duringStart?.();
       session += 1;
       log.push(`session ${session}`);
       stream(event({ kind: "session-start", function: "(session start)" }));
       return session;
+    case "record_scorm_events": {
+      const calls = args.calls as typeof lastCalls;
+      log.push(...calls.map((c) => `session ${session}: ${[c.function, ...c.args].join(" ")}`));
+      stream(...calls.map((c) => event(c)));
+      return null;
+    }
+    case "reset_session":
+      log.push("reset");
+      return null;
+    case "get_resume_state":
+      return log.some((line) => line.includes("cmi.suspend_data")) ? { suspend_data: "page 3" } : null;
     case "get_recent":
     case "get_session_events":
     case "get_session_findings":
@@ -111,14 +153,55 @@ function noteLoads(records: MutationRecord[]) {
             : [];
       for (const frame of frames) {
         const q = new URL(frame.src).searchParams;
-        log.push(`load ${q.get("sco")} continue=${q.get("navContinue")} previous=${q.get("navPrevious")}`);
+        const resumed = q.get("entry") === "resume" ? " resumed" : "";
+        log.push(`load ${q.get("sco")} continue=${q.get("navContinue")} previous=${q.get("navPrevious")}${resumed}`);
       }
     }
   }
 }
 
+/** The wrapper page (host.html): told to close the lesson, it sends that lesson's last
+ * calls and then says that the lesson is gone. */
+const wrapper = {
+  postMessage(message: { conformicaClose?: boolean }) {
+    if (!message.conformicaClose || !wrapperLoaded) return;
+    const conformicaToken = new URL(document.querySelector("iframe")!.src).searchParams.get("token");
+    const answer = () => {
+      if (lastCalls.length) fromWrapper({ conformicaScorm: lastCalls, conformicaToken });
+      fromWrapper({ conformicaClosed: true, conformicaToken });
+    };
+    if (wrapperAnswers) setTimeout(answer, 5);
+  },
+};
+
+function fromWrapper(data: unknown) {
+  const message = new Event("message");
+  window.dispatchEvent(Object.assign(message, { data, source: wrapper, origin: "content://localhost" }));
+}
+
+function press(label: string) {
+  [...document.querySelectorAll("button")].find((b) => b.textContent === label)!.click();
+}
+
+const save = { function: "LMSSetValue", args: ["cmi.suspend_data", "page 3"], error_code: "0" };
+const commit = { function: "LMSCommit", args: [""], error_code: "0" };
+const finish = { function: "LMSFinish", args: [""], error_code: "0" };
+const loadLesson1 = "load /sco1.html continue=true previous=false";
+const savedAndFinished = [
+  "session 1: LMSSetValue cmi.suspend_data page 3",
+  "session 1: LMSCommit ",
+  "session 1: LMSFinish ",
+];
+
 beforeEach(async () => {
   log = [];
+  lastCalls = [];
+  wrapperAnswers = true;
+  wrapperLoaded = true;
+  duringStart = null;
+  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(
+    wrapper as unknown as Window,
+  );
   session = 0;
   seq = 0;
   backend.invoke.mockReset().mockImplementation(answer);
@@ -137,6 +220,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   backend.drop = null;
   backend.listeners.clear();
+  vi.restoreAllMocks();
 });
 
 it("walks a course by loading each lesson once, in its own session and with its own settings", async () => {
@@ -151,9 +235,101 @@ it("walks a course by loading each lesson once, in its own session and with its 
 });
 
 it("starts the new session before a relaunched lesson loads", async () => {
-  const load = "load /sco1.html continue=true previous=false";
-  await vi.waitFor(() => expect(log).toEqual(["session 1", load]));
-  const relaunch = [...document.querySelectorAll("button")].find((b) => b.textContent === "Relaunch");
-  relaunch!.click();
-  await vi.waitFor(() => expect(log).toEqual(["session 1", load, "session 2", load]));
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Relaunch");
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1, "session 2", loadLesson1]));
+});
+
+it("files what a lesson does as it closes under its own session, and resumes from it", async () => {
+  lastCalls = [save, commit, finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Relaunch");
+  await vi.waitFor(() =>
+    expect(log).toEqual([
+      "session 1",
+      loadLesson1,
+      ...savedAndFinished,
+      "session 2",
+      `${loadLesson1} resumed`,
+    ]),
+  );
+});
+
+it("never hands a closed lesson's saved data to another lesson", async () => {
+  lastCalls = [save, commit, finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  document.querySelectorAll<HTMLButtonElement>(".tree__launch")[1].click();
+  await vi.waitFor(() =>
+    expect(log).toEqual([
+      "session 1",
+      loadLesson1,
+      ...savedAndFinished,
+      "session 2",
+      "load /sco2.html continue=true previous=true",
+    ]),
+  );
+});
+
+it("keeps a lesson's last calls when the user terminates it or resets the attempt", async () => {
+  lastCalls = [save, commit, finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Terminate");
+  await vi.waitFor(() => expect(document.querySelector("iframe")).toBeNull());
+  expect(log).toEqual(["session 1", loadLesson1, ...savedAndFinished]);
+
+  lastCalls = [finish];
+  log = [];
+  press("Relaunch");
+  await vi.waitFor(() => expect(log).toEqual(["session 2", loadLesson1]));
+  press("Reset");
+  await vi.waitFor(() => expect(document.querySelector("iframe")).toBeNull());
+  expect(log).toEqual(["session 2", loadLesson1, "session 2: LMSFinish ", "reset"]);
+});
+
+it("doesn't follow a navigation request that a lesson makes as the user closes it", async () => {
+  lastCalls = [{ function: "SetValue", args: ["adl.nav.request", "continue"], error_code: "0" }, finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Relaunch");
+  await vi.waitFor(() => expect(log.slice(4)).toEqual(["session 2", loadLesson1]));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(log).toHaveLength(6);
+});
+
+it("moves on from a lesson that won't close, and never counts its calls for the next one", async () => {
+  wrapperAnswers = false;
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  const conformicaToken = new URL(document.querySelector("iframe")!.src).searchParams.get("token");
+  const lateFinish = () => fromWrapper({ conformicaScorm: [finish], conformicaToken });
+  duringStart = lateFinish;
+  press("Relaunch");
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1, "session 2", loadLesson1]), 8000);
+  expect(document.body.textContent).toContain("did not close in time");
+  lateFinish();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(log).toHaveLength(4);
+}, 10_000);
+
+it("closes a lesson whose wrapper is still loading once it has loaded", async () => {
+  wrapperLoaded = false;
+  lastCalls = [finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Relaunch");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(log).toHaveLength(2);
+  wrapperLoaded = true;
+  document.querySelector("iframe")!.dispatchEvent(new Event("load"));
+  await vi.waitFor(() =>
+    expect(log).toEqual(["session 1", loadLesson1, "session 1: LMSFinish ", "session 2", loadLesson1]),
+  );
+});
+
+it("stops waiting for a lesson that the user kills", async () => {
+  wrapperAnswers = false;
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Terminate");
+  press("Force-kill");
+  await vi.waitFor(() => expect(document.querySelector("iframe")).toBeNull());
+  press("Relaunch");
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1, "session 2", loadLesson1]));
+  expect(document.body.textContent).not.toContain("did not close in time");
 });

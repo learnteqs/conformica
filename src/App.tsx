@@ -44,12 +44,17 @@ import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import logoUrl from "./assets/logo-dark.svg";
 import "./App.css";
 
+/** How long a closing lesson gets to make its last calls (see `closeStage`). */
+const CLOSE_TIMEOUT_MS = 5000;
+
 /** One launch, as the stage runs it. */
 interface Stage {
   target: LaunchTarget;
   /** The attempt mode (SES-05). */
   entry: "ab-initio" | "resume";
   token: string;
+  /** The Rust session its calls belong to; null if starting one failed. */
+  session: number | null;
   learner: Learner;
   /** The flow-only adl.nav.request_valid (FR-S20-06), seeded into the wrapper so the
    * content's request_valid reads answer truthfully. */
@@ -74,6 +79,14 @@ function App() {
   // What the stage runs, null when it's empty. One value, so a launch changes the
   // stage exactly once: a unit must never load with another launch's settings.
   const [stage, setStage] = useState<Stage | null>(null);
+  // The same, for code that outlives a render: the message listener and a launch in
+  // progress. Set both with changeStage.
+  const stageRef = useRef<Stage | null>(null);
+  function changeStage(next: Stage | null) {
+    stageRef.current = next;
+    setStage(next);
+    if (!next) onStageClosed.current(); // nothing is left to wait for
+  }
   // The unit to re-run for relaunch/reset after the stage is torn down
   // (terminate/force-kill clear the stage but not this).
   const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
@@ -132,6 +145,11 @@ function App() {
   // another launch's data; consumed (deleted) when the wrapper claims it.
   const resumeSeedsRef = useRef<Map<string, string>>(new Map());
   const launchTokenRef = useRef(0);
+  // A stage being closed: the wait for it, and what to call when the wrapper reports
+  // that the lesson is gone. `callsRecorded` is the latest batch on its way to Rust.
+  const closing = useRef<Promise<void> | null>(null);
+  const onStageClosed = useRef<() => void>(() => {});
+  const callsRecorded = useRef<Promise<unknown>>(Promise.resolve());
   // Multi-SCO auto-advance (FR-S20-07): sessions already advanced-from (honor a
   // terminate once); the item ids visited in the current auto-walk (so a course that
   // navigates back to an already-visited SCO can't spin — bounds the walk to distinct
@@ -238,6 +256,8 @@ function App() {
         return;
       const data = event.data as {
         conformicaScorm?: CapturedCall[];
+        conformicaToken?: string;
+        conformicaClosed?: boolean;
         conformicaResumeReady?: boolean;
         conformicaResumeToken?: string;
       };
@@ -252,9 +272,15 @@ function App() {
         (event.source as Window).postMessage({ conformicaSuspendData: suspendData }, event.origin);
         return;
       }
-      if (Array.isArray(data?.conformicaScorm)) {
-        void invoke("record_scorm_events", { calls: data.conformicaScorm }).catch(() => {});
+      // Rust files calls under its current session, so take them only from the launch
+      // that session was started for.
+      if (!stageRef.current || data?.conformicaToken !== stageRef.current.token) return;
+      if (Array.isArray(data.conformicaScorm)) {
+        callsRecorded.current = invoke("record_scorm_events", {
+          calls: data.conformicaScorm,
+        }).catch(() => {});
       }
+      if (data.conformicaClosed) onStageClosed.current();
     };
     window.addEventListener("message", onMessage);
     return () => {
@@ -276,7 +302,8 @@ function App() {
     setError(null);
     setManifestFindings([]);
     setManifestSummary(null);
-    setStage(null);
+    supersedeLaunch();
+    changeStage(null);
     setManifest(null);
     // Drop the prior package's captured calls and derived views so they don't
     // linger until the new SCO streams its first event. The canonical Rust store
@@ -350,14 +377,57 @@ function App() {
     await loadPath(entry.path);
   }
 
+  // Every action that changes the stage takes the next launch token. One that has to wait
+  // on the way asks the function this returns whether it is still the latest.
+  function supersedeLaunch(): () => boolean {
+    const token = (launchTokenRef.current += 1);
+    return () => launchTokenRef.current === token;
+  }
+
+  // Unload the running lesson, wait for its last calls and clear the stage. Many courses
+  // save and finish only as their page closes; those calls belong to this session, so they
+  // have to be in before anything ends it (Prime Directive 1). The wrapper stays until
+  // then, or its LMS API would go with the page. The wait is bounded, so a lesson can't
+  // block the stage (Prime Directive 2).
+  function closeStage(): Promise<void> {
+    closing.current ??= (async () => {
+      const running = stageRef.current;
+      const frame = stageIframeRef.current;
+      const origin = contentOriginRef.current;
+      if (!running || !frame || !origin) return changeStage(null);
+      setError(null); // a message about an earlier lesson isn't about this one
+      // The user decided what comes next: a navigation request the lesson makes while it
+      // closes must not launch another one.
+      if (running.session != null) autoAdvancedFrom.current.add(running.session);
+      const closed = await new Promise<boolean>((resolve) => {
+        onStageClosed.current = () => resolve(true);
+        setTimeout(() => resolve(false), CLOSE_TIMEOUT_MS);
+        const close = () => frame.contentWindow?.postMessage({ conformicaClose: true }, origin);
+        close();
+        frame.addEventListener("load", close); // a wrapper still loading missed the first one
+      });
+      // From here on nothing more is taken from this lesson: Rust would file it under
+      // whichever session comes next.
+      changeStage(null);
+      await callsRecorded.current;
+      if (!closed)
+        setError("The lesson did not close in time, so its last SCORM calls may be missing.");
+    })().finally(() => {
+      closing.current = null;
+    });
+    return closing.current;
+  }
+
   // Launch a unit: derive the attempt mode from the canonical store (resume if
   // the prior attempt suspended, else ab-initio), start a new session, then point
   // the stage at the wrapper. suspend_data (which can be large) is handed over by
   // the resume handshake keyed by a per-launch token, not the URL — resumeSeedsRef
   // holds it for that reply.
   async function launchUnit(target: LaunchTarget | null, opts?: { auto?: boolean }) {
+    const isLatest = supersedeLaunch();
+    const token = String(launchTokenRef.current);
     if (!target) {
-      setStage(null);
+      changeStage(null);
       return;
     }
     // A user-initiated launch starts a fresh auto-walk and cancels any pending
@@ -368,27 +438,32 @@ function App() {
       autoAdvanceChain.current = new Set([target.identifier]);
       cancelAutoAdvance();
     }
-    // An auto-advance launches a NEXT, never-resumed activity in the flow, so it must
-    // start ab-initio — never inherit the just-terminated SCO's suspend_data, which
-    // is per-SCO (a corrupt cross-SCO resume would be a content-facing lie, PD1). The
-    // explicit Relaunch button (a user launch of the same unit) still resumes.
-    const resume = opts?.auto
-      ? null
-      : await invoke<ResumeState | null>("get_resume_state").catch(() => null);
-    const token = String((launchTokenRef.current += 1));
-    if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
+    // Before the resume state is read: a lesson may save it only as it closes.
+    await closeStage();
+    // Only the same unit launched again resumes. suspend_data is per-SCO, and another
+    // lesson must never inherit it (a corrupt cross-SCO resume would be a content-facing
+    // lie, PD1). An auto-advance launches a NEXT activity, so it is always ab-initio.
+    const again = lastLaunch?.identifier === target.identifier && lastLaunch.url === target.url;
+    const resume =
+      opts?.auto || !again
+        ? null
+        : await invoke<ResumeState | null>("get_resume_state").catch(() => null);
     // The flow-only request_valid for this unit (FR-S20-06), seeded into the wrapper.
     const nav = await invoke<NavValidity>("nav_validity", { currentId: target.identifier }).catch(
       () => null,
     );
+    if (!isLatest()) return;
+    if (resume) resumeSeedsRef.current.set(token, resume.suspend_data);
     setLastLaunch(target);
     setViewingSession(null); // a new launch returns the view to the live session
     // Pass the learner so Rust records the session-start audit marker (UI-06).
-    await invoke("start_scorm_session", { learner }).catch(() => {});
-    setStage({
+    const session = await invoke<number>("start_scorm_session", { learner }).catch(() => null);
+    if (!isLatest()) return;
+    changeStage({
       target,
       entry: resume ? "resume" : "ab-initio",
       token,
+      session,
       learner, // frozen for this session (LCH-05)
       nav: nav ?? undefined,
     });
@@ -410,17 +485,22 @@ function App() {
     // start the ab-initio attempt — rather than auto-rerunning, which would let a
     // deterministic SCO immediately re-write the model and mask the reset.
     cancelAutoAdvance(); // a reset supersedes any in-flight auto-advance
+    const isLatest = supersedeLaunch();
+    await closeStage(); // its last calls belong to the attempt that ends here
+    if (!isLatest()) return;
     await invoke("reset_session").catch(() => {});
-    setStage(null);
   }
-  function terminate() {
+  async function terminate() {
     cancelAutoAdvance();
-    setStage(null);
+    supersedeLaunch();
+    await closeStage();
   }
+  // No closeStage here: a killed lesson gets no chance to save or finish.
   async function forceKill() {
     cancelAutoAdvance();
+    supersedeLaunch();
     await invoke("force_kill").catch(() => {});
-    setStage(null);
+    changeStage(null);
   }
 
   // Session history (FR-SES-04): browse a past session read-only. The live session
@@ -871,7 +951,7 @@ function App() {
               </button>
               <button
                 className="controls__btn"
-                onClick={terminate}
+                onClick={() => void terminate()}
                 disabled={!stage || isViewingHistory}
               >
                 Terminate
