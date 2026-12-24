@@ -1,6 +1,6 @@
 /* Conformica project site. Plain CSS, no build step, no external requests.
-   Colours follow the app icon (navy, sky, teal); dark by default, light when the
-   visitor's system asks for it. */
+   Navy, sky and teal; dark by default, light when the visitor's system asks for it.
+   The logo has one file per theme, with lighter blue and green on dark. */
 
 :root {
   --bg: #0b1626;
@@ -131,19 +131,12 @@ code {
 }
 
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text);
-  font-weight: 700;
-  font-size: 18px;
-  letter-spacing: 0.01em;
-  text-decoration: none;
+  flex: none;
 }
 
 .brand img {
   display: block;
-  width: 28px;
+  width: 143px;
   height: 28px;
 }
 

@@ -42,8 +42,8 @@ body {
 }
 
 .app__brand {
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  align-self: center;
+  height: 24px;
 }
 
 .app__tagline {
