@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lesson 2</title>
+  </head>
+  <body>
+    <h1>Lesson 2</h1>
+    <script>
+      var win = window;
+      while (win.API == null && win.parent !== win) win = win.parent;
+      win.API.LMSInitialize("");
+      win.API.LMSGetValue("cmi.core.entry");
+      win.API.LMSSetValue("cmi.core.lesson_status", "completed");
+      win.API.LMSFinish("");
+    </script>
+  </body>
+</html>

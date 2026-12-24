@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The XML check on `imsmanifest.xml` is a little stricter.** Some rare manifests that
+  1.0.0 read are now reported as not well-formed (`VAL-MALFORMED-XML`, Non-conformant)
+  and can't be launched: a default namespace (`xmlns`) declared twice on one element, an
+  instruction named `xml` in another spelling (`<?XML?>`), or a reference to a code that
+  isn't a character (`&#xD800;`). XML allows none of these, so a strict LMS may refuse
+  such a package too.
+
 ### Fixed
 
 - **"Open With" loads the package.** Opening a `.zip` with Conformica from the file
@@ -28,6 +37,24 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a session of the wrong lesson without saying so. Seen on Linux and macOS. On Windows
   the right lesson won every time we tried. **If you tested a multi-lesson package with
   1.0.0 or earlier, test it again.**
+- **What a lesson does as it closes counts for that lesson.** Many courses save and sign
+  off only when their page closes. Those last calls (`SetValue`, `Commit`, `Terminate`
+  and their SCORM 1.2 names) reached Conformica after the next session had started, or
+  not at all. The closed lesson was then reported as never signed off
+  (`RT-NEVER-TERMINATED`), and the next one was often blamed for calls before
+  `Initialize` (`RT-CALL-BEFORE-INIT`). Conformica now closes the lesson and records its
+  last calls before it starts another one, and before **Terminate** and **Reset**.
+  **Look again at Non-conformant results from 1.0.0 or earlier that rest on one of these
+  two rules, if the lesson was followed by another lesson, Relaunch or Terminate.** Look
+  again too at a Conformant result that ended with **Terminate**: a lesson that signs off
+  a second time as it closes now gets `RT-CALL-AFTER-TERMINATE`. **Force-kill** still
+  gives a lesson no chance to save or sign off. A lesson that signs off only in the
+  `unload` event is still reported on Windows, and one that does it only in
+  `beforeunload` is on macOS, because the webview there doesn't run that event.
+- **A lesson no longer starts with another lesson's saved data.** If a lesson was
+  suspended and you launched a different one from the manifest tree, that one started as
+  a resume (`entry` = `resume`) with the first one's `suspend_data`. Only launching the
+  same lesson again resumes now.
 - **A second Conformica window no longer deletes the first one's course.** Every start
   cleared all extracted packages, also those another running Conformica had open.
 

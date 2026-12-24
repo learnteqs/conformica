@@ -1527,6 +1527,22 @@ mod tests {
         assert_eq!(findings[0].severity, Severity::Error);
     }
 
+    // XML allows each attribute once per tag, and `xmlns` is one: strict parsers refuse
+    // the whole file. roxmltree does since 0.21.3; before that Conformica read it.
+    #[test]
+    fn a_default_namespace_declared_twice_is_malformed() {
+        let ns = r#"xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2""#;
+        let manifest = |attrs: &str| {
+            format!(r#"<manifest identifier="m" {attrs}><organizations/><resources/></manifest>"#)
+        };
+        assert!(parse(&manifest(ns)).0.is_some());
+        let (parsed, findings) = parse(&manifest(&format!("{ns} {ns}")));
+        assert!(parsed.is_none());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id, RULE_MALFORMED_XML);
+        assert_eq!(findings[0].severity, Severity::Error);
+    }
+
     // APP-04: a manifest packed with more elements than MAX_XML_NODES must be
     // rejected, never grow roxmltree's arena without bound (Prime Directive 2).
     #[test]

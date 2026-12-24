@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lesson 1</title>
+  </head>
+  <body>
+    <h1>Lesson 1</h1>
+    <p>This lesson saves and finishes only as its page closes, as many courses do. Launch
+      Lesson 2, or press Relaunch, Terminate or Reset. The <code>LMSSetValue</code>,
+      <code>LMSCommit</code> and <code>LMSFinish</code> calls must stay in this session.</p>
+    <script>
+      var win = window;
+      while (win.API == null && win.parent !== win) win = win.parent;
+      var API = win.API;
+      API.LMSInitialize("");
+      API.LMSGetValue("cmi.core.entry");
+      API.LMSSetValue("cmi.core.lesson_status", "incomplete");
+      window.addEventListener("pagehide", function () {
+        API.LMSSetValue("cmi.suspend_data", "page 3");
+        API.LMSSetValue("cmi.core.exit", "suspend");
+        API.LMSCommit("");
+        API.LMSFinish("");
+      });
+    </script>
+  </body>
+</html>

@@ -29,7 +29,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 npm ci
 npm run tauri build                 # release build (faithful CSP, no dev server)
 #   add  -- --debug  for a faster build
-./scripts/smoke-fixtures.sh         # writes hostile/session/minimal/multi-sco .zip to $TMPDIR (or pass a dir)
+./scripts/smoke-fixtures.sh         # writes the smoke .zip files to $TMPDIR (or pass a dir)
 ```
 
 Release bundle locations:
@@ -186,6 +186,24 @@ webview auto-advance and the content's `adl.nav.request_valid` reads (FR-S20-06/
 - [ ] Lessons auto-advance 1→2→3, no clicks &nbsp;&nbsp;[ ] `request_valid`
   continue/previous/choice reads correct at the right SCOs (all green on each page)
   &nbsp;&nbsp;[ ] exactly three sessions, walk stops at 3
+
+---
+
+## 6. LCH-04 a lesson that saves and finishes as it closes
+
+Many courses call `LMSSetValue`, `LMSCommit` and `LMSFinish` only when their page closes.
+Conformica closes the lesson before it starts the next session, so that those calls count
+for the right one. This runs in `host.html`, so only a real webview shows it.
+
+1. **Load** `finish-on-close.zip`. **Lesson 1** launches; the log shows `LMSInitialize`,
+   `LMSGetValue cmi.core.entry` (`ab-initio`) and one `LMSSetValue`.
+2. Press ▶ on **Lesson 2**. Session 1 gains three `LMSSetValue`/`LMSCommit` calls and
+   `LMSFinish`; session 2 starts with its own `LMSInitialize`, and
+   its `cmi.core.entry` is `ab-initio`. Verdict: **Conformant**.
+3. Load it again, press **Terminate**: the same calls arrive. Press **Relaunch**: the
+   lesson resumes (`cmi.core.entry` is `resume`), and the verdict stays **Conformant**.
+
+- [ ] macOS &nbsp;&nbsp;[ ] Windows &nbsp;&nbsp;[ ] Linux — the calls stay in session 1, no errors
 
 ---
 
