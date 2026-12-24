@@ -4,8 +4,8 @@ name: release
 # pre-release with the installers attached. Publishing the draft (and any code
 # signing / notarization) stays a manual maintainer act.
 #
-# Trigger by pushing a version tag (e.g. `git tag v0.1.0-alpha.1 && git push
-# origin v0.1.0-alpha.1`) or run it manually from the Actions tab. A manual run
+# Trigger by pushing a version tag (e.g. `git tag v0.1.0-alpha.2 && git push
+# origin v0.1.0-alpha.2`) or run it manually from the Actions tab. A manual run
 # can tick "unsigned_macos" to build macOS unsigned while the Apple secrets stay
 # in place; the release notes then say so.
 on:
@@ -15,9 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0-alpha.1)"
+        description: "Release tag (e.g. v0.1.0-alpha.2)"
         required: true
-        default: "v0.1.0-alpha.1"
+        default: "v0.1.0-alpha.2"
       unsigned_macos:
         description: "Build macOS unsigned, even if the Apple signing secrets are set"
         type: boolean
