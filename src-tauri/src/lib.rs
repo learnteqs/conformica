@@ -935,8 +935,11 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            // Clear any temp workspaces left by a crashed run (FR-ING-02).
-            let _ = ingest::sweep_orphan_workspaces();
+            // Clear any temp workspaces left by a crashed run (FR-ING-02), and hold on to
+            // the sign that keeps another Conformica from clearing this one's.
+            if let Ok(in_use) = ingest::sweep_orphan_workspaces() {
+                app.manage(in_use);
+            }
             app.manage(AppState::default());
 
             // Bind the loopback server up front so its port is known before the

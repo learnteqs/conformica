@@ -86,11 +86,36 @@ impl Workspace {
     }
 }
 
-/// Remove leftover workspace directories from prior (possibly crashed) runs.
-/// Call once at startup, before any package is loaded — it clears the entire
-/// Conformica base, so it must not run while a workspace is live.
-pub fn sweep_orphan_workspaces() -> io::Result<()> {
-    sweep_in(&workspaces_base())
+/// The sign that a running Conformica may have workspaces open: a shared lock on a file
+/// in the base, which the system releases when the process ends, also after a crash.
+/// Keep it for as long as the app runs.
+#[derive(Debug)]
+pub struct WorkspacesInUse {
+    _lock: fs::File,
+}
+
+/// Remove leftover workspace directories from prior (possibly crashed) runs, unless
+/// another Conformica is running: the sweep clears the entire base, and one of those
+/// workspaces may be its open package. Call once at startup, before any package is
+/// loaded, and keep the result.
+pub fn sweep_orphan_workspaces() -> io::Result<WorkspacesInUse> {
+    sweep_unless_in_use(&workspaces_base())
+}
+
+fn sweep_unless_in_use(base: &Path) -> io::Result<WorkspacesInUse> {
+    fs::create_dir_all(base)?;
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(base.join("in-use.lock"))?;
+    // Only a process with no company can lock the file for itself alone.
+    if lock.try_lock().is_ok() {
+        let _ = sweep_in(base);
+        lock.unlock()?;
+    }
+    lock.lock_shared()?;
+    Ok(WorkspacesInUse { _lock: lock })
 }
 
 fn sweep_in(base: &Path) -> io::Result<()> {
@@ -869,5 +894,35 @@ mod tests {
 
         assert!(!orphan.exists(), "orphan workspace swept");
         assert!(base.path().exists(), "base dir itself remains");
+    }
+
+    #[test]
+    fn a_second_conformica_leaves_the_first_ones_workspace_alone() {
+        let base = tempfile::tempdir().unwrap();
+        let orphan = base.path().join("pkg-orphan");
+        fs::create_dir_all(&orphan).unwrap();
+
+        let first = sweep_unless_in_use(base.path()).unwrap();
+        assert!(!orphan.exists(), "the first one sweeps");
+        let open = Workspace::create_in(base.path()).unwrap();
+
+        // Two more start while the first is running, and one of them closes.
+        let second = sweep_unless_in_use(base.path()).unwrap();
+        drop(sweep_unless_in_use(base.path()).unwrap());
+        assert!(open.path().is_dir(), "the open package survives");
+
+        // All gone, the first by a crash: the next start sweeps again.
+        let left_behind = open.dir.keep();
+        drop((first, second));
+        // A few tries, because other tests start programs: until one of those has fully
+        // started, it holds a copy of every open file, locks included.
+        for _ in 0..50 {
+            let _next = sweep_unless_in_use(base.path()).unwrap();
+            if !left_behind.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the orphan was never swept");
     }
 }
