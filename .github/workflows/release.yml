@@ -8,6 +8,11 @@ name: release
 # origin v0.1.0-alpha.2`) or run it manually from the Actions tab. A manual run
 # can tick "unsigned_macos" to build macOS unsigned while the Apple secrets stay
 # in place; the release notes then say so.
+#
+# Publishing a draft from a manual run creates its tag, and that tag push starts
+# this workflow again. The `check` job stops that second run: a tag push builds
+# only when no release, draft or published, exists yet for the tag, so the files
+# a maintainer checked and published are never rebuilt and replaced.
 on:
   push:
     tags:
@@ -27,8 +32,37 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - name: Skip a tag push whose release already exists
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Lists drafts too (the token has contents: write); a draft has a
+          # tag_name even before its tag exists.
+          count=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq "[.[] | select(.tag_name == \"$TAG\")] | length" | awk '{ n += $1 } END { print n + 0 }')
+          if [ "$count" -gt 0 ]; then
+            echo "::notice::A release for $TAG already exists, so this tag push builds nothing. Its files stay as they are."
+            echo 'build=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
+
   release:
     name: release (${{ matrix.os }})
+    needs: check
+    if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
