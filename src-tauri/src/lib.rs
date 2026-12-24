@@ -12,6 +12,7 @@ mod fileassoc;
 pub mod findings;
 mod flow;
 pub mod ingest;
+mod inspector;
 pub mod manifest;
 mod nav;
 mod recent;
@@ -27,13 +28,15 @@ mod replay;
 mod testsupport;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 use findings::{Finding, Location, Severity};
 use ingest::Format;
+use inspector::InspectorKey;
 
 /// State shared with the webview: the ephemeral port the embedded loopback HTTP
 /// server is listening on. SCORM (Phase 1) reaches Rust over IPC, not HTTP, so
@@ -83,6 +86,14 @@ struct AppState {
     /// re-reading and re-parsing the manifest on every nav. `None` until the
     /// manifest is parsed, or if it failed to parse.
     parsed_manifest: Mutex<Option<manifest::Manifest>>,
+}
+
+/// Hand the inspector the key that every other command requires (FR-LCH-02a; see
+/// `inspector`). Answers only until the first package load begins.
+#[tauri::command]
+fn claim_inspector_key(key: tauri::State<'_, Arc<InspectorKey>>) -> Result<String, String> {
+    key.claim()
+        .ok_or_else(|| "the inspector key is no longer handed out".to_string())
 }
 
 /// Returns the ephemeral port of the embedded loopback server.
@@ -182,7 +193,10 @@ fn ingest_package(path: PathBuf) -> IngestOutcome {
 async fn load_package(
     path: String,
     state: tauri::State<'_, AppState>,
+    key: tauri::State<'_, Arc<InspectorKey>>,
 ) -> Result<LoadResult, String> {
+    // From here on a course page may run, so the inspector key is no longer handed out.
+    key.seal();
     let mut outcome =
         tauri::async_runtime::spawn_blocking(move || ingest_package(PathBuf::from(path)))
             .await
@@ -743,24 +757,55 @@ fn export_report_json(
     serde_json::to_string_pretty(&report).map_err(|err| err.to_string())
 }
 
-/// Write the report to a user-chosen path (FR-REP-03). The path comes from the
-/// save dialog the inspector opened, so this command's authority is bounded to
-/// "write a report where the user just pointed" — no general file-write surface,
-/// and no `fs` plugin. `format` is `"html"` or (default) `"json"`.
+/// Ask the user where to save the report and write it there (FR-REP-03). Returns
+/// whether it was saved (`false` when the user cancelled). The dialog is opened here,
+/// not in the inspector, so no caller can name a path: the only place this can write is
+/// the one the user just picked. Async because a blocking dialog must not run on the
+/// main thread. `format` is `"html"` or (default) `"json"`.
 #[tauri::command]
-fn save_report(
+async fn save_report(
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
-    path: String,
     format: String,
     request: Option<report::ScopeRequest>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let extension = if format == "html" { "html" } else { "json" };
+    let package_name = match state.current_package.lock().unwrap().as_ref() {
+        Some(package) => package.name.clone(),
+        None => return Err("no package is loaded".to_string()),
+    };
+    let picked = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(report_file_name(&package_name, extension))
+        .add_filter(extension.to_uppercase(), &[extension])
+        .blocking_save_file();
+    let Some(picked) = picked else {
+        return Ok(false);
+    };
+    let path = picked.into_path().map_err(|err| err.to_string())?;
     let report = report_from_state(&state, request)?;
-    let contents = if format == "html" {
+    let contents = if extension == "html" {
         report::render_html(&report)
     } else {
         serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?
     };
-    std::fs::write(&path, contents).map_err(|err| format!("could not write {path}: {err}"))
+    std::fs::write(&path, contents)
+        .map_err(|err| format!("could not write {}: {err}", path.display()))?;
+    Ok(true)
+}
+
+/// The suggested file name for a report: the package's name without `.zip`, then
+/// `.report.<extension>`.
+fn report_file_name(package_name: &str, extension: &str) -> String {
+    let stem = Path::new(package_name)
+        .extension()
+        .filter(|ext| ext.eq_ignore_ascii_case("zip"))
+        .map_or(package_name, |ext| {
+            &package_name[..package_name.len() - ext.len() - 1]
+        });
+    format!("{stem}.report.{extension}")
 }
 
 /// The recent-packages list, newest first (FR-ING-07). Empty if none / unreadable.
@@ -855,15 +900,18 @@ pub fn run() {
         return;
     }
 
+    let inspector_key =
+        Arc::new(InspectorKey::generate().expect("the operating system provides random bytes"));
+
     let app = tauri::Builder::default()
+        // Managed here, not in `setup`, so it is there before the window can ask for it.
+        .manage(inspector_key.clone())
         .plugin(tauri_plugin_dialog::init())
         // Refuse navigations that would replace the inspector with an external
-        // origin — the activated cross-origin top-nav write a hostile SCO could
-        // otherwise perform (FR-LCH-02b; see nav.rs and the 2026-06-10 entry in
-        // docs/decisions.md). The handler sees the top document on every engine
-        // (and child frames on WKWebView/WebKitGTK), with only the URL — so the
-        // content origin is allowed (the content iframe loads the wrapper/SCO/
-        // assets from it); only foreign origins are cut.
+        // origin, and bring the inspector back if a course page replaces it — the
+        // activated cross-origin top-nav write a hostile SCO could otherwise perform
+        // (FR-LCH-02b; see nav.rs, and the 2026-06-10 and 2026-12-24 entries in
+        // docs/decisions.md).
         .plugin(nav::guard())
         // Serve the active package's extracted files on the `content` scheme — a
         // distinct origin from the inspector's `tauri://` (FR-LCH-01; see the
@@ -972,36 +1020,42 @@ pub fn run() {
             };
             let _ = app.emit("menu", action);
         })
-        .invoke_handler(tauri::generate_handler![
-            server_port,
-            server_health,
-            load_package,
-            current_package,
-            get_manifest,
-            resolve_nav,
-            nav_validity,
-            content_origin,
-            start_scorm_session,
-            record_scorm_events,
-            reset_session,
-            force_kill,
-            get_session_events,
-            get_session_events_since,
-            get_session_findings,
-            get_session_history,
-            get_rules,
-            get_verdict,
-            get_cmi_model,
-            get_total_time,
-            get_resume_state,
-            export_report_json,
-            save_report,
-            get_recent,
-            record_recent,
-            file_exists,
-            about_info,
-            register_open_with
-        ])
+        // Every command goes through the inspector-key check (FR-LCH-02a): a course
+        // page that reaches Tauri's bridge gets a refusal, not a command.
+        .invoke_handler(inspector::guard(
+            inspector_key,
+            tauri::generate_handler![
+                claim_inspector_key,
+                server_port,
+                server_health,
+                load_package,
+                current_package,
+                get_manifest,
+                resolve_nav,
+                nav_validity,
+                content_origin,
+                start_scorm_session,
+                record_scorm_events,
+                reset_session,
+                force_kill,
+                get_session_events,
+                get_session_events_since,
+                get_session_findings,
+                get_session_history,
+                get_rules,
+                get_verdict,
+                get_cmi_model,
+                get_total_time,
+                get_resume_state,
+                export_report_json,
+                save_report,
+                get_recent,
+                record_recent,
+                file_exists,
+                about_info,
+                register_open_with
+            ],
+        ))
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
@@ -1113,5 +1167,158 @@ mod tests {
         assert_eq!(first.result.findings, second.result.findings);
         assert_eq!(first.result.sha256, second.result.sha256);
         assert_eq!(first.result.label, second.result.label);
+    }
+
+    #[test]
+    fn report_file_name_replaces_only_a_zip_extension() {
+        assert_eq!(report_file_name("course.zip", "json"), "course.report.json");
+        assert_eq!(
+            report_file_name("My.Course.ZIP", "html"),
+            "My.Course.report.html"
+        );
+        assert_eq!(report_file_name("course", "json"), "course.report.json");
+        assert_eq!(report_file_name("v1.2", "json"), "v1.2.report.json");
+    }
+}
+
+/// FR-LCH-02a end to end, over Tauri's own IPC dispatch and a mock window.
+///
+/// Not on Windows: a test that builds a Tauri `App` needs the Common Controls v6
+/// manifest there, which tauri-build embeds in the app but not in a test binary, so the
+/// whole test run would fail to start. The key check itself has no per-OS code and is
+/// unit-tested on every OS in `inspector`.
+#[cfg(all(test, not(windows)))]
+mod ipc_tests {
+    use super::*;
+
+    use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
+
+    const INSPECTOR_URL: &str = "tauri://localhost/";
+    const COURSE_URL: &str = "content://localhost/index.html";
+
+    /// The app's own handler and state behind the mock runtime, with the `content`
+    /// scheme registered as `run` does. Commands that need the real runtime's
+    /// `AppHandle` can't be mounted here; the check sits in front of all of them alike.
+    fn mock_window(guarded: bool) -> (tauri::App<MockRuntime>, tauri::WebviewWindow<MockRuntime>) {
+        let key = Arc::new(InspectorKey::generate().unwrap());
+        let builder = mock_builder()
+            .register_uri_scheme_protocol("content", |_ctx, _request| {
+                tauri::http::Response::new(Vec::<u8>::new())
+            })
+            .manage(AppState::default())
+            .manage(key.clone());
+        let commands: Box<dyn Fn(tauri::ipc::Invoke<MockRuntime>) -> bool + Send + Sync> =
+            Box::new(tauri::generate_handler![
+                claim_inspector_key,
+                load_package,
+                current_package,
+                file_exists
+            ]);
+        let builder = if guarded {
+            builder.invoke_handler(inspector::guard(key, commands))
+        } else {
+            builder.invoke_handler(commands)
+        };
+        let app = builder.build(mock_context(noop_assets())).unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        (app, window)
+    }
+
+    fn call(
+        window: &tauri::WebviewWindow<MockRuntime>,
+        from: &str,
+        key: Option<&str>,
+        command: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        let mut headers = tauri::http::HeaderMap::new();
+        if let Some(key) = key {
+            headers.insert("x-conformica-inspector", key.parse().unwrap());
+        }
+        tauri::test::get_ipc_response(
+            window,
+            tauri::webview::InvokeRequest {
+                cmd: command.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: from.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(args),
+                headers,
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize().unwrap())
+    }
+
+    #[test]
+    fn tauri_alone_lets_a_content_page_call_commands() {
+        // Why the inspector key exists. If this starts failing, Tauri has begun to tell
+        // the content origin from the app's own, and the reasoning in `inspector` needs
+        // another look.
+        let (_app, window) = mock_window(false);
+        let args = serde_json::json!({ "path": "nowhere" });
+        assert_eq!(
+            call(&window, COURSE_URL, None, "file_exists", args),
+            Ok(serde_json::json!(false))
+        );
+    }
+
+    #[test]
+    fn a_course_page_cannot_call_commands_but_the_inspector_can() {
+        let (_app, window) = mock_window(true);
+        let nothing = serde_json::json!({});
+
+        // The inspector claims its key before a package is open, then loads one.
+        let key = call(
+            &window,
+            INSPECTOR_URL,
+            None,
+            "claim_inspector_key",
+            nothing.clone(),
+        )
+        .unwrap();
+        let key = key.as_str().unwrap();
+        let zip = crate::testsupport::build_fixture_zip("scorm12/minimal");
+        let load = serde_json::json!({ "path": zip.path() });
+        let loaded = call(
+            &window,
+            INSPECTOR_URL,
+            Some(key),
+            "load_package",
+            load.clone(),
+        )
+        .unwrap();
+        assert_eq!(loaded["label"], "SCORM 1.2");
+
+        // Now course content may run. From any URL, without the key or with a wrong one,
+        // every command is refused, and the key is no longer handed out.
+        for from in [COURSE_URL, INSPECTOR_URL] {
+            for wrong in [None, Some("0000")] {
+                for (command, args) in [
+                    ("load_package", load.clone()),
+                    ("file_exists", load.clone()),
+                    ("current_package", nothing.clone()),
+                    ("claim_inspector_key", nothing.clone()),
+                ] {
+                    assert!(
+                        call(&window, from, wrong, command, args).is_err(),
+                        "{command} answered {from} with key {wrong:?}"
+                    );
+                }
+            }
+        }
+
+        // The inspector still works, also after a reload, when it sends the key it kept.
+        let current = call(
+            &window,
+            INSPECTOR_URL,
+            Some(key),
+            "current_package",
+            nothing,
+        )
+        .unwrap();
+        assert_eq!(current["label"], "SCORM 1.2");
     }
 }

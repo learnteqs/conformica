@@ -32,8 +32,12 @@ roxmltree = "0.21"
 # field, injected so the rest of the report stays byte-reproducible). Already in
 # the tree transitively via tokio/tauri.
 time = { version = "0.3", features = ["formatting"] }
+# The inspector key's random bytes (inspector.rs). Already in the tree via tempfile.
+getrandom = "0.4"
 
 [dev-dependencies]
 # Validates exported reports against the published JSON Schema in CI (FR-REP-01).
 # Dev-only — the app never validates its own output at runtime.
 jsonschema = "0.63"
+# The mock runtime: tests that send requests through Tauri's real IPC dispatch.
+tauri = { version = "2", features = ["test"] }
