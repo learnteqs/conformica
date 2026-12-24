@@ -1,0 +1,55 @@
+name: probe
+on:
+  push:
+    branches: [claude/terminate-verdict-nwqwo6]
+permissions:
+  contents: read
+concurrency:
+  group: probe-term
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf build-essential libglib2.0-bin xdg-utils
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: npm }
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with: { rustflags: "" }
+      - run: npm ci
+      - run: npm run verify:web
+      - run: npm run build && npm run verify:rust
+        if: always()
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+        which: [old, new]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf build-essential dbus-x11 xvfb openbox imagemagick
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc, cache: npm }
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with: { rustflags: "" }
+      - run: |
+          T=${RUNNER_TEMP//\\//}/probe; cp -r probe "$T"; PY=$(command -v python3 || command -v python)
+          if [ ${{ matrix.which }} = old ]; then git checkout -q origin/main; fi
+          npm ci; "$PY" "$T/patch.py"; npm run tauri build -- --no-bundle; "$PY" "$T/courses.py"
+      - run: |
+          T=${RUNNER_TEMP//\\//}/probe
+          if [ "$RUNNER_OS" = Linux ]; then export DISPLAY=:9; Xvfb :9 -screen 0 1300x860x24 >/dev/null 2>&1 & sleep 2; openbox >/dev/null 2>&1 & sleep 1
+          dbus-run-session -- bash "$T/run.sh" ${{ matrix.which }} 2>&1 | grep -v dbus-daemon
+          else bash "$T/run.sh" ${{ matrix.which }}; fi
