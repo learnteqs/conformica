@@ -68,6 +68,12 @@ Installers are attached to the alpha pre-release on the [Releases page](https://
 | Windows | `.msi` or setup `.exe` | Not signed, so SmartScreen warns. Choose **More info → Run anyway**. |
 | Linux | AppImage, `.deb`, or `.rpm` | Unsigned, as is usual for these formats. Make the AppImage executable before you run it. |
 
+On a Mac with [Homebrew](https://brew.sh), you can install it from [Learnteq's tap](https://github.com/learnteqs/homebrew-tap) instead:
+
+```bash
+brew install --cask learnteqs/tap/conformica
+```
+
 Found a package that misbehaves, or an installer that does? Please [open an issue](https://github.com/learnteqs/conformica/issues).
 
 ## Building from source
