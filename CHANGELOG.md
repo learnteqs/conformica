@@ -6,8 +6,31 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-24
+
+Fixes for wrong verdicts and for "Open With". If you test packages with 1.0.0, please
+update: some results from 1.0.0 and earlier need another look, and the entries below say
+which.
+
 ### Changed
 
+- **A lesson that makes no SCORM calls no longer reads "Conformant".** The new verdict
+  **Not tested** says that nothing wrong was seen, but that there was nothing to judge
+  either: no SCORM lesson was launched, or a launched one never called `Initialize`
+  successfully. Such a lesson gets the new warning `RT-NO-SESSION`.
+  **Look again at "Conformant" results from 1.0.0 or earlier if the API-call log shows a
+  launched lesson without any calls after it.**
+  - A course reads **Not tested** until every lesson you launched has made its calls.
+    Launching a lesson again and getting its calls is enough.
+  - A lesson that has only just started reads **Not tested** until it calls `Initialize`.
+  - Items declared as assets make no calls, so they don't hold a course back. They don't
+    make it conformant either: a package of assets alone reads **Not tested**.
+  - An error still reads **Non-conformant**.
+- **JSON report: `verdict.tier` can be `"not-tested"`**, and the rule set is now version 5.
+  If you read reports with your own tools, handle the new value. The report schema says
+  when it applies. A launched lesson without calls now gives `mode` `"session"` instead
+  of `"static-only"`. Launch entries in the event log also name the lesson and say whether
+  it is a `sco` or an `asset`.
 - **The XML check on `imsmanifest.xml` is a little stricter.** Some rare manifests that
   1.0.0 read are now reported as not well-formed (`VAL-MALFORMED-XML`, Non-conformant)
   and can't be launched: a default namespace (`xmlns`) declared twice on one element, an
@@ -71,6 +94,8 @@ conforms and where it breaks. Nothing is uploaded; everything runs on your machi
 
 **This release covers SCORM 1.2 and SCORM 2004 (all editions).** xAPI, cmi5, and AICC
 are planned for later phases (see *Not in this release*).
+
+The app has a new icon and wordmark since `0.1.0-alpha.2`.
 
 ### Load & inspect
 
@@ -202,7 +227,8 @@ tried without building from source. It is **not** the signed-off `0.1.0`: the on
 release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
 installers and every report it exports identify themselves as `0.1.0-alpha.1`.
 
-[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.0...main
+[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.1...main
+[1.0.1]: https://github.com/learnteqs/conformica/releases/tag/v1.0.1
 [1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
 [0.1.0-alpha.2]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.1

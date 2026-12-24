@@ -4,12 +4,12 @@ Conformica runs untrusted e-learning packages on your machine, so we take securi
 
 ## Supported versions
 
-Conformica has not had a stable (1.0) release yet. Security fixes go into the latest code on `main` and the most recent release, if there is one. Older pre-1.0 releases are not patched.
+Security fixes go into the latest code on `main` and into the next release. Older releases are not patched, so please keep to the latest one.
 
 | Version | Supported |
 |---|---|
 | `main` / latest release | Yes |
-| Older pre-1.0 releases | No |
+| Older releases | No |
 
 ## Reporting a vulnerability
 
