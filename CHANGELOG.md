@@ -21,6 +21,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A lesson isn't blamed for a sign-off that Conformica may have missed.** If it doesn't
   close in time, or makes so many calls that Conformica stops recording them, the result
   is **Indeterminate**. It used to be **Non-conformant** once you opened another lesson.
+- **Linux: the text in the dropdowns is readable on a light desktop theme.** The
+  log filters and the export scope were light text on a white background.
 
 ### Changed
 

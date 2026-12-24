@@ -890,6 +890,12 @@ body {
   padding: 0.1rem 0.25rem;
 }
 
+/* WebKitGTK paints a select in the desktop theme's colours and ignores our background, so
+   on a light theme our light text was unreadable. The app is always dark. */
+select {
+  color-scheme: dark;
+}
+
 /* Global search + log filters (FR-UI-02 / UI-07). */
 .app__search {
   flex: 1;
