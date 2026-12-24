@@ -1,6 +1,9 @@
-# v0.1.0 release sign-off
+# 1.0.0 release sign-off (planned as v0.1.0)
 
-The gate before tagging `v0.1.0`. Two conditions must both hold:
+This was planned as the gate before tagging `v0.1.0`. The maintainer chose to number the
+first full release `1.0.0` and to publish it before this sheet is complete
+(`decisions.md` 2026-12-24), so the checks below continue after the release and are
+recorded here. The sign-off needs two conditions:
 
 1. **FSD §6 phase gate** — every Phase-1 Must FR's acceptance tests green in CI
    (`npm run verify` on all three OSes). This is automated.
@@ -92,9 +95,9 @@ All 🔴 cases pass on all three OSes, no open ❌, CI gate green.
 - **Tagged commit:** ____________________
 - **Notes / waived items:** ____________________________________________
 
-On GO: run **Actions → release → Run workflow** with version `0.1.0`, stage `release`
-and the pre-release box unticked (the run stamps `0.1.0` into the app; see
+The release itself: **Actions → release → Run workflow** with version `1.0.0`, stage
+`release` and the pre-release box unticked (the run stamps `1.0.0` into the app; see
 `decisions.md` 2026-12-24), check the draft's installers, then publish the draft, which
-creates the `v0.1.0` tag. Set the date on the `[0.1.0]` heading in
-`CHANGELOG.md`, and check the remaining boxes in `docs/conformica-sprint-plan.md`
-Sprint 8.
+creates the `v1.0.0` tag. If it is published on another day than the `[1.0.0]` heading in
+`CHANGELOG.md` says, correct that date. On GO, fill the lines above and check the
+remaining boxes in `docs/conformica-sprint-plan.md` Sprint 8.

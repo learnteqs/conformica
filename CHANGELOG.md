@@ -4,29 +4,14 @@ All notable changes to Conformica are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Draft for maintainer review.** The `0.1.0` entry below is finalized at tag time,
-> after the 3-OS on-device smoke sign-off (`docs/release-signoff-v0.1.0.md`). Set the
-> release date on the `[0.1.0]` heading when you tag.
+## [1.0.0] — 2026-12-24
 
-## [0.1.0-alpha.2] — pre-release
+First full release. It was planned as `0.1.0` and is numbered `1.0.0` instead. It is
+released before the on-device sign-off in `docs/release-signoff-v0.1.0.md` is complete:
+testing on macOS, Windows and Linux is still under way, and reports of anything that
+misbehaves are welcome in the issue tracker.
 
-The same app as `0.1.0-alpha.1`, rebuilt so that the macOS download is signed with a
-Developer ID certificate and notarized by Apple, and opens without the Open Anyway
-step. Windows and Linux installers are unsigned, as before. It is still a pre-release:
-the on-device checks in `docs/release-signoff-v0.1.0.md` are open. The app, its
-installers and every report it exports identify themselves as `0.1.0-alpha.2`.
-
-## [0.1.0-alpha.1] — pre-release
-
-An early build of the `0.1.0` feature set described below, published so the app can be
-tried without building from source. It is **not** the signed-off `0.1.0`: the on-device
-release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
-installers and every report it exports identify themselves as `0.1.0-alpha.1`.
-
-## [0.1.0] — unreleased (pending 3-OS on-device smoke sign-off)
-
-First public release. Conformica is a **local-first, MIT-licensed conformance lab for
-e-learning content** — think Wireshark or Postman, but for learning packages: load a
+Conformica is a **local-first, MIT-licensed conformance lab for e-learning content** — think Wireshark or Postman, but for learning packages: load a
 course, watch every conversation it has with the LMS, and get told exactly where it
 conforms and where it breaks. Nothing is uploaded; everything runs on your machine.
 
@@ -139,10 +124,26 @@ are planned for later phases (see *Not in this release*).
 
 ### Install
 
-No pre-built binaries are published independently of releases. With this tag, CI
-attaches the installers above to a draft release; or build from source — see the README
-(`npm run verify` and the release builds run on macOS, Windows, and Linux in CI).
+Installers for macOS (signed and notarized), Windows and Linux are attached to the
+release on the Releases page; on a Mac, `brew install --cask learnteqs/tap/conformica`
+also installs it. Or build from source — see the README (`npm run verify` and the
+release builds run on macOS, Windows, and Linux in CI).
 
+## [0.1.0-alpha.2] — pre-release
+
+The same app as `0.1.0-alpha.1`, rebuilt so that the macOS download is signed with a
+Developer ID certificate and notarized by Apple, and opens without the Open Anyway
+step. Windows and Linux installers are unsigned, as before. It is still a pre-release:
+the on-device checks in `docs/release-signoff-v0.1.0.md` are open. The app, its
+installers and every report it exports identify themselves as `0.1.0-alpha.2`.
+
+## [0.1.0-alpha.1] — pre-release
+
+An early build of the feature set described above (released as `1.0.0`), published so the app can be
+tried without building from source. It is **not** the signed-off `0.1.0`: the on-device
+release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
+installers and every report it exports identify themselves as `0.1.0-alpha.1`.
+
+[1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
 [0.1.0-alpha.2]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.1
-[0.1.0]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0

@@ -4,7 +4,7 @@
 
 Conformica runs on macOS, Windows and Linux. Packages are extracted and run locally, and nothing is uploaded. It provides just enough of the LMS side (an embedded SCORM 1.2 and 2004 API adapter) to exercise and validate content. It is not an authoring tool, not a full LMS and not a hosted service.
 
-Status: an alpha pre-release is available. The first full release, v0.1.0, covers SCORM and is waiting on final on-device checks. Project by Learnteq Solutions.
+Status: version 1.0 is available. On-device testing is still under way, on Windows and Linux too, and reports are welcome in the issue tracker. Project by Learnteq Solutions.
 
 ## Install
 

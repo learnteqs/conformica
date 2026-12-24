@@ -2,14 +2,14 @@
 
 **A local-first, open-source conformance lab for e-learning content.**
 
-> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. An **alpha pre-release** with installers for macOS, Windows, and Linux is on the [Releases page](https://github.com/learnteqs/conformica/releases); the first full release (`v0.1.0`) is waiting on final on-device checks. Stars, issues, and contributions are welcome.
+> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. **Version 1.0** is out, with installers for macOS, Windows, and Linux on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing is still under way, on Windows and Linux too, so please report anything that misbehaves. Stars, issues, and contributions are welcome.
 
 Think Wireshark or Postman, but for learning packages — load any course, watch every conversation it has with the LMS, and get told exactly where it conforms and where it breaks.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![SCORM 1.2 / 2004: supported](https://img.shields.io/badge/SCORM%201.2%20%2F%202004-supported-brightgreen)
-![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
-[![Download v0.1.0-alpha.2](https://img.shields.io/badge/download-v0.1.0--alpha.2-blue)](https://github.com/learnteqs/conformica/releases)
+![Status: 1.0, testing continues](https://img.shields.io/badge/status-1.0%2C%20testing%20continues-yellowgreen)
+[![Latest release](https://img.shields.io/github/v/release/learnteqs/conformica?include_prereleases&label=download)](https://github.com/learnteqs/conformica/releases)
 
 An open-source initiative by [Learnteq Solutions](https://learnteq.com).
 
@@ -39,7 +39,7 @@ No upload, no cloud account, no server to deploy.
 
 | Spec | Status |
 |---|---|
-| SCORM 1.2 / 2004 | **Supported** (Phase 1). Alpha pre-release available; `v0.1.0` pending final on-device checks. |
+| SCORM 1.2 / 2004 | **Supported** (Phase 1) in version 1.0. On-device testing continues. |
 
 ## Roadmap
 
@@ -58,9 +58,9 @@ These specs are planned and **not supported yet**:
 
 Tauri (Rust) for the desktop shell and an in-process [axum](https://github.com/tokio-rs/axum) HTTP server, a React + TypeScript inspector UI, and [`scorm-again`](https://github.com/jcputney/scorm-again) for the SCORM runtime. See [`docs/conformica-architecture-phase1.md`](docs/conformica-architecture-phase1.md) for the full architecture and [`docs/conformica-pitch.md`](docs/conformica-pitch.md) for the vision.
 
-## Download (alpha)
+## Download
 
-Installers are attached to the alpha pre-release on the [Releases page](https://github.com/learnteqs/conformica/releases). This is an early build for testers: the final on-device release checks are still open. The macOS app is **signed and notarized** by Apple; the Windows and Linux installers are **not signed**.
+Installers are attached to the latest release on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing of 1.0 is still under way, on Windows and Linux too, so please report anything that misbehaves. The macOS app is **signed and notarized** by Apple; the Windows and Linux installers are **not signed**.
 
 | System | File | On first open |
 |---|---|---|
@@ -93,7 +93,7 @@ The check suite (`npm run verify`) and release builds run on macOS, Windows, and
 
 ## Quickstart
 
-With the app running (an installed pre-release, `npm run tauri dev`, or a binary from `npm run tauri build`):
+With the app running (an installed release, `npm run tauri dev`, or a binary from `npm run tauri build`):
 
 1. **Load a package** — drag a SCORM `.zip` onto the window, or use **File ▸ Open package…**. It's extracted into a private workspace (defended against zip-slip and decompression bombs), with the detected format/version and a SHA-256.
 2. **Inspect the manifest** — browse the `imsmanifest.xml` tree and its validation findings.

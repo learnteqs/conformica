@@ -60,5 +60,5 @@ real ~100 MB package for the ingest-responsiveness check.
   if available) and confirm scrolling / filtering / searching the log stays smooth.
   - [ ] log stays responsive at ~10k events
 
-A budget miss here is a release concern for v0.1.0 — record results (or an issue)
+A budget miss here is a release concern for 1.0.0 — record results (or an issue)
 alongside the [`SMOKE.md`](SMOKE.md) checkpoints before tagging.
