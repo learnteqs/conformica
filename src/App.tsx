@@ -85,7 +85,7 @@ function App() {
   function changeStage(next: Stage | null) {
     stageRef.current = next;
     setStage(next);
-    if (!next) onStageClosed.current(); // nothing is left to wait for
+    if (!next) onStageClosed.current("gone"); // nothing is left to wait for
   }
   // The unit to re-run for relaunch/reset after the stage is torn down
   // (terminate/force-kill clear the stage but not this).
@@ -148,7 +148,7 @@ function App() {
   // A stage being closed: the wait for it, and what to call when the wrapper reports
   // that the lesson is gone. `callsRecorded` is the latest batch on its way to Rust.
   const closing = useRef<Promise<void> | null>(null);
-  const onStageClosed = useRef<() => void>(() => {});
+  const onStageClosed = useRef<(end: "closed" | "gone") => void>(() => {});
   const callsRecorded = useRef<Promise<unknown>>(Promise.resolve());
   // Multi-SCO auto-advance (FR-S20-07): sessions already advanced-from (honor a
   // terminate once); the item ids visited in the current auto-walk (so a course that
@@ -280,7 +280,7 @@ function App() {
           calls: data.conformicaScorm,
         }).catch(() => {});
       }
-      if (data.conformicaClosed) onStageClosed.current();
+      if (data.conformicaClosed) onStageClosed.current("closed");
     };
     window.addEventListener("message", onMessage);
     return () => {
@@ -399,9 +399,10 @@ function App() {
       // The user decided what comes next: a navigation request the lesson makes while it
       // closes must not launch another one.
       if (running.session != null) autoAdvancedFrom.current.add(running.session);
-      const closed = await new Promise<boolean>((resolve) => {
-        onStageClosed.current = () => resolve(true);
-        setTimeout(() => resolve(false), CLOSE_TIMEOUT_MS);
+      // "gone": the user killed it or loaded another package meanwhile.
+      const end = await new Promise<"closed" | "late" | "gone">((resolve) => {
+        onStageClosed.current = resolve;
+        setTimeout(() => resolve("late"), CLOSE_TIMEOUT_MS);
         const close = () => frame.contentWindow?.postMessage({ conformicaClose: true }, origin);
         close();
         frame.addEventListener("load", close); // a wrapper still loading missed the first one
@@ -410,7 +411,9 @@ function App() {
       // whichever session comes next.
       changeStage(null);
       await callsRecorded.current;
-      if (!closed)
+      if (end !== "gone")
+        await invoke("session_closed", { timedOut: end === "late" }).catch(() => {});
+      if (end === "late")
         setError("The lesson did not close in time, so its last SCORM calls may be missing.");
     })().finally(() => {
       closing.current = null;
@@ -474,7 +477,8 @@ function App() {
 
   // Lifecycle controls (LCH-04). Relaunch re-runs the last unit (resuming if it
   // suspended); reset records an attempt boundary then relaunches ab-initio;
-  // terminate is a graceful close (the content is expected to have called Finish);
+  // terminate is a graceful close: the content gets to call Finish as it closes, and is
+  // flagged if it hasn't by then (closeStage, session_closed);
   // force-kill records an abnormal-termination marker so an un-terminated session
   // is flagged immediately, then tears the stage down.
   function relaunch() {
@@ -1048,6 +1052,7 @@ function App() {
                 <option value="session-start">launches</option>
                 <option value="reset">resets</option>
                 <option value="force-kill">kills</option>
+                <option value="closed">closings</option>
                 <option value="capture-truncated">truncations</option>
               </select>
               {sessions.length > 1 && (

@@ -10,6 +10,7 @@ function entry(over: Partial<SessionHistoryEntry>): SessionHistoryEntry {
   return {
     session_id: 1,
     is_current: false,
+    closed: false,
     tier: "conformant",
     summary: {
       call_count: 0,
@@ -38,6 +39,7 @@ describe("terminationLabel", () => {
     const open = { ...entry({}).summary, initialized: true };
     expect(terminationLabel(entry({ is_current: true, summary: open }))).toBe("running");
     expect(terminationLabel(entry({ is_current: false, summary: open }))).toBe("incomplete");
+    expect(terminationLabel(entry({ is_current: true, closed: true, summary: open }))).toBe("incomplete");
     expect(terminationLabel(entry({}))).toBe("not started");
   });
 });

@@ -6,6 +6,28 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A lesson that never signs off no longer reads "Conformant" when you close it with
+  Terminate.** If nothing was opened after it, the missing `Terminate`/`LMSFinish` went
+  unnoticed. It now gets `RT-NEVER-TERMINATED` and reads **Non-conformant** as soon as it
+  is closed. A lesson that signs off as it closes is still fine, and so is one that you
+  haven't closed yet. **Look again at "Conformant" results from 1.0.1 or earlier for a
+  single lesson, or for the last one you opened.**
+- **The same goes for Reset.** The new attempt starts clean, as before, but the session
+  you left now shows the error in the session history and in reports that include it.
+- **A sign-off that the LMS refused doesn't count as one.** After `LMSFinish("x")`, which
+  returns `"false"`, the lesson counted as signed off. In the same way, a refused
+  `Initialize` no longer counts as one, so calls that follow it get `RT-CALL-BEFORE-INIT`.
+- **A lesson isn't blamed for a sign-off that Conformica dropped.** When a lesson makes so
+  many calls that Conformica stops recording them, the result stays **Indeterminate**.
+
+### Changed
+
+- **The API-call log has a `(closed)` line** where a lesson was closed, after the last
+  calls it made. JSON reports with full logs have it as event `kind` `"closed"`. The rule
+  set is now version 6.
+
 ## [1.0.1] — 2026-12-24
 
 Fixes for wrong verdicts and for "Open With". If you test packages with 1.0.0, please

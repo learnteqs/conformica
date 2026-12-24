@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::findings::{Finding, Severity};
-use crate::session::{EventKind, SessionEvent};
+use crate::session::{EventKind, SessionEvent, CLOSED_LATE};
 
 const RTE: &str = "[SCORM12]/[SCORM2004] RTE";
 
@@ -105,10 +105,9 @@ enum State {
 /// `current_attempt`; per-session/subset evaluation passes a single attempt). The
 /// engine no longer re-scopes, so an arbitrary scope can be evaluated honestly
 /// without re-deriving any rule (SES-04). A session that is not the last in its
-/// attempt — superseded by a later launch — or was force-killed, yet initialized
-/// and never terminated, ended abnormally; the last (live) session may still be
-/// running, and a session the user reset out of is the last of its (past) attempt,
-/// so neither is faulted (matching the pre-SES-04 current-attempt behavior).
+/// attempt — superseded by a later launch — or whose lesson was closed (Terminate,
+/// Reset) or force-killed, yet initialized and never terminated, ended abnormally; the
+/// last (live) session may still be running, so it isn't faulted.
 ///
 /// `capture_truncated` is the PACKAGE-wide capture-budget failure, derived from the
 /// FULL log by the caller: once capture is truncated no scope can be certified, so
@@ -116,11 +115,11 @@ enum State {
 /// (Prime Directive 1).
 pub fn check_session(events: &[SessionEvent], capture_truncated: bool) -> Vec<Finding> {
     let mut by_session: BTreeMap<u64, Vec<&SessionEvent>> = BTreeMap::new();
-    let mut force_killed: BTreeSet<u64> = BTreeSet::new();
+    let mut ended: BTreeSet<u64> = BTreeSet::new();
     for event in events {
         by_session.entry(event.session_id).or_default().push(event);
-        if event.kind == EventKind::ForceKill {
-            force_killed.insert(event.session_id);
+        if matches!(event.kind, EventKind::ForceKill | EventKind::Closed) {
+            ended.insert(event.session_id);
         }
     }
     let last = by_session.keys().next_back().copied();
@@ -129,8 +128,7 @@ pub fn check_session(events: &[SessionEvent], capture_truncated: bool) -> Vec<Fi
         let is_last = Some(*session_id) == last;
         check_one(
             session_events,
-            is_last,
-            force_killed.contains(session_id),
+            !is_last || ended.contains(session_id),
             &mut findings,
         );
     }
@@ -157,19 +155,15 @@ pub fn capture_truncated_finding() -> Finding {
     .with_citation(RTE)
 }
 
-fn check_one(
-    events: &[&SessionEvent],
-    is_last: bool,
-    force_killed: bool,
-    findings: &mut Vec<Finding>,
-) {
+fn check_one(events: &[&SessionEvent], over: bool, findings: &mut Vec<Finding>) {
     let mut state = State::NotInitialized;
     for event in events {
+        // The LMS refused it, as in LMSInitialize("x") or LMSFinish("x"): the session
+        // neither opened nor ended.
+        let refused = event.return_value.as_deref() == Some("false");
         match role(&event.function) {
             Role::Init => match state {
-                // We treat any Initialize as a transition; scorm-again's first
-                // Initialize always returns "true" and Phase 1 has no replay path,
-                // so a failed Initialize isn't reachable here (revisit if it is).
+                State::NotInitialized if refused => {}
                 State::NotInitialized => state = State::Initialized,
                 State::Initialized => findings.push(rt(
                     RULE_ALREADY_INITIALIZED,
@@ -181,6 +175,7 @@ fn check_one(
                 }
             },
             Role::Terminate => match state {
+                State::Initialized if refused => {}
                 State::Initialized => state = State::Terminated,
                 State::NotInitialized => {
                     findings.push(rt(RULE_CALL_BEFORE_INIT, event, "before initialization"))
@@ -202,16 +197,20 @@ fn check_one(
         }
     }
     // Content must terminate. A session that is over — superseded by a later
-    // session, or force-killed (LCH-04) — yet was initialized and never called
-    // Terminate/LMSFinish ended abnormally. A still-current, un-killed session
-    // may simply still be running, so skip it. The finding is pinned to the
+    // session, or its lesson closed or force-killed (LCH-04) — yet was initialized and
+    // never terminated ended abnormally. A still-current, open one may simply still be
+    // running, so skip it; and where capture was truncated, the missing call may be one
+    // that was dropped. The finding is pinned to the
     // session's last captured event so it attributes to that session (the
     // per-session history, SES-04) and jump-links in the conformance panel.
-    if (!is_last || force_killed) && state == State::Initialized {
-        let mut finding = session_finding(
-            RULE_NEVER_TERMINATED,
-            "the session was initialized but never terminated (no Terminate/LMSFinish)".to_string(),
-        );
+    let has = |kind| events.iter().any(|e| e.kind == kind);
+    if over && state == State::Initialized && !has(EventKind::CaptureTruncated) {
+        let mut message =
+            "the session was initialized but never terminated (no Terminate/LMSFinish)".to_string();
+        if events.iter().any(|e| e.function == CLOSED_LATE) {
+            message += ". The lesson did not close in time, so its last calls may be missing";
+        }
+        let mut finding = session_finding(RULE_NEVER_TERMINATED, message);
         if let Some(last) = events.last() {
             finding = finding.with_event(last.seq);
         }
@@ -1091,6 +1090,87 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_session_that_never_terminated_is_flagged_immediately() {
+        let refused = |f: &str| crate::session::ScormCall {
+            return_value: Some("false".to_string()),
+            error_code: Some("201".to_string()),
+            ..calls(&[f]).remove(0)
+        };
+        let init = || calls(&["LMSInitialize"]).remove(0);
+        let init_2004 = || calls(&["Initialize"]).remove(0);
+        // (calls, RT-NEVER-TERMINATED findings once the lesson is closed)
+        let cases = [
+            (vec![init()], 1),
+            (vec![init_2004()], 1),
+            (calls(&["LMSInitialize", "LMSSetValue", "LMSCommit"]), 1),
+            (calls(&["LMSInitialize", "LMSFinish"]), 0),
+            (calls(&["Initialize", "Terminate"]), 0),
+            // It never opened a session, so there is none to end.
+            (calls(&[]), 0),
+            (calls(&["LMSGetLastError"]), 0),
+            (vec![refused("LMSInitialize")], 0),
+            // The LMS refused the sign-off, so the session is still open.
+            (vec![init(), refused("LMSFinish")], 1),
+            (vec![init_2004(), refused("Terminate")], 1),
+            (
+                vec![
+                    init(),
+                    refused("LMSFinish"),
+                    calls(&["LMSFinish"]).remove(0),
+                ],
+                0,
+            ),
+        ];
+        for (made, expected) in cases {
+            let mut store = SessionStore::default();
+            store.start_session();
+            store.record_scorm(made.clone());
+            let count = |store: &SessionStore| {
+                let findings = check_session(store.events(), false);
+                let never = |f: &&Finding| f.rule_id == RULE_NEVER_TERMINATED;
+                findings.iter().filter(never).count()
+            };
+            assert_eq!(count(&store), 0, "still open: {made:?}");
+            store.record_closed(false);
+            assert_eq!(count(&store), expected, "{made:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_closed_late_says_that_calls_may_be_missing() {
+        let message = |timed_out| {
+            let mut store = SessionStore::default();
+            store.start_session();
+            store.record_scorm(calls(&["LMSInitialize"]));
+            store.record_closed(timed_out);
+            check_session(store.events(), false).remove(0).message
+        };
+        assert!(message(true).contains("may be missing"));
+        assert!(!message(false).contains("may be missing"));
+    }
+
+    #[test]
+    fn a_dropped_call_is_not_a_missing_terminate() {
+        // The budget ran out before the lesson terminated, so its LMSFinish was dropped.
+        let mut store = SessionStore::default();
+        store.start_session();
+        let big = "y".repeat(70_000);
+        let mut storm = calls(&["LMSInitialize"]);
+        storm.extend((0..600).map(|_| set("cmi.suspend_data", &big, "0")));
+        storm.extend(calls(&["LMSFinish"]));
+        store.record_scorm(storm);
+        store.record_closed(false);
+        assert_eq!(
+            store.events().last().unwrap().kind,
+            EventKind::Closed,
+            "the marker is kept"
+        );
+        let findings = check(store.events(), "12", None, true);
+        assert_eq!(count(&findings, RULE_NEVER_TERMINATED), 0);
+        assert_eq!(count(&findings, RULE_CAPTURE_TRUNCATED), 1);
+    }
+
+    #[test]
     fn a_force_killed_session_that_never_terminated_is_flagged_immediately() {
         // LCH-04: force-kill an initialized-but-not-terminated session → finding,
         // even though it is the last (and only) session — no later session needed.
@@ -1188,7 +1268,7 @@ mod tests {
     }
 
     #[test]
-    fn per_session_flags_superseded_but_not_the_reset_or_live_session() {
+    fn per_session_flags_superseded_and_closed_but_not_the_live_session() {
         // Attempt 1: session 1 (initialized, never terminated) is SUPERSEDED by a
         // relaunch (session 2, same attempt, also never terminated). The user then
         // RESETS. Attempt 2: session 3 (live) is still running.
@@ -1197,6 +1277,7 @@ mod tests {
         store.record_scorm(vec![accepted("LMSInitialize")]);
         store.start_session(); // 2 — supersedes 1 within attempt 1
         store.record_scorm(vec![accepted("LMSInitialize")]);
+        store.record_closed(false); // the reset closes the lesson first
         store.record_reset();
         store.start_session(); // 3 — live
         store.record_scorm(vec![accepted("LMSInitialize")]);
@@ -1204,9 +1285,8 @@ mod tests {
         let per = per_session(store.events(), "12", None);
         // 1 was superseded mid-attempt → never-terminated is a real content fault.
         assert!(per[&1].iter().any(|f| f.rule_id == RULE_NEVER_TERMINATED));
-        // 2 is the last of its (past) attempt — the user reset out of it, not a
-        // content fault → not flagged (matches the live-verdict semantics).
-        assert!(per[&2].iter().all(|f| f.rule_id != RULE_NEVER_TERMINATED));
+        // 2 was closed by the reset, and had its chance to terminate as it closed.
+        assert!(per[&2].iter().any(|f| f.rule_id == RULE_NEVER_TERMINATED));
         // 3 is live (may still be running) → not flagged.
         assert!(per[&3].iter().all(|f| f.rule_id != RULE_NEVER_TERMINATED));
     }

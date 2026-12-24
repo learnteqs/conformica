@@ -1459,6 +1459,7 @@ mod tests {
             EventKind::SessionStart,
             EventKind::Reset,
             EventKind::ForceKill,
+            EventKind::Closed,
             EventKind::CaptureTruncated,
         ] {
             let expected = match kind {
@@ -1466,6 +1467,7 @@ mod tests {
                 EventKind::SessionStart => "session-start",
                 EventKind::Reset => "reset",
                 EventKind::ForceKill => "force-kill",
+                EventKind::Closed => "closed",
                 EventKind::CaptureTruncated => "capture-truncated",
             };
             assert_eq!(

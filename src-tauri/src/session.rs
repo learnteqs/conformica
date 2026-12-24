@@ -33,6 +33,9 @@ pub enum EventKind {
     Reset,
     /// The user force-killed the session (LCH-04) — abnormal termination.
     ForceKill,
+    /// The inspector closed the lesson: Terminate, Reset, or another launch. It comes
+    /// after the last calls the lesson made as it closed, so nothing more can follow.
+    Closed,
     /// Conformica truncated capture for this package: a call storm or oversized
     /// values exceeded the per-session capture budget, so the log (and the
     /// verdict derived from it) reflect only the captured prefix. Recorded so
@@ -109,6 +112,9 @@ fn cap_value(s: String) -> String {
     out.push_str(&format!("…[truncated by Conformica: {count} chars]"));
     out
 }
+
+/// The label of a [`EventKind::Closed`] marker whose lesson didn't close in time.
+pub const CLOSED_LATE: &str = "(closed, but not in time)";
 
 /// The append-only event log plus the current session counter. A new launch
 /// starts a new session; events accumulate across sessions in one ordered log.
@@ -236,6 +242,16 @@ impl SessionStore {
     /// new session — a later launch or reset does. Returns the stored marker.
     pub fn record_force_kill(&mut self) -> SessionEvent {
         self.marker(EventKind::ForceKill, "(force-kill)")
+    }
+
+    /// Record that the inspector closed the current session's lesson (LCH-04), after the
+    /// calls the lesson made as it closed. `timed_out`: it didn't close in time, so calls
+    /// may be missing. Returns the stored marker.
+    pub fn record_closed(&mut self, timed_out: bool) -> SessionEvent {
+        self.marker(
+            EventKind::Closed,
+            if timed_out { CLOSED_LATE } else { "(closed)" },
+        )
     }
 
     /// Append a lifecycle marker for the current session and advance `seq`.

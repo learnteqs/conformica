@@ -19,8 +19,9 @@
   <body>
     <h1>Conformica no-terminate self-test (SCORM 1.2)</h1>
     <p>Initializes and stays "in progress" — it deliberately never calls
-      <code>LMSFinish</code>. Click <strong>Force-kill</strong>: Conformica must
-      raise one <code>RT-NEVER-TERMINATED</code> finding for the abnormal end. The
+      <code>LMSFinish</code>. Click <strong>Force-kill</strong> or
+      <strong>Terminate</strong>: Conformica must raise one
+      <code>RT-NEVER-TERMINATED</code> finding for the abnormal end. The
       lines below should be green (the LMS accepted the in-progress writes).</p>
     <ul id="log"></ul>
     <script>
@@ -48,7 +49,7 @@
         var set = API.LMSSetValue("cmi.core.lesson_status", "incomplete");
         line("LMSSetValue(lesson_status, incomplete) → " + set, set === "true");
         // Deliberately no LMSFinish — the session is left running.
-        line("running — never calls LMSFinish; click Force-kill", true);
+        line("running — never calls LMSFinish; click Force-kill or Terminate", true);
       }
     </script>
   </body>
