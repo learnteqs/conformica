@@ -1,4 +1,9 @@
-# Conformica
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/logo-dark.svg">
+    <img src="site/logo-light.svg" alt="Conformica" width="360">
+  </picture>
+</h1>
 
 **A local-first, open-source conformance lab for e-learning content.**
 

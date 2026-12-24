@@ -40,6 +40,7 @@ import type { AboutInfo } from "./lib/about";
 import AboutDialog from "./components/AboutDialog";
 import type { CapturedCall } from "./lib/capture";
 import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
+import logoUrl from "./assets/logo-dark.svg";
 import "./App.css";
 
 interface ManifestResult {
@@ -689,7 +690,7 @@ function App() {
   return (
     <div className="app">
       <header className="app__header">
-        <span className="app__brand">Conformica</span>
+        <img className="app__brand" src={logoUrl} alt="Conformica" />
         <button className="app__load" onClick={pickPackage} disabled={loading}>
           {loading ? "Loading…" : "Load package…"}
         </button>
