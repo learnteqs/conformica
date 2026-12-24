@@ -44,6 +44,18 @@ import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import logoUrl from "./assets/logo-dark.svg";
 import "./App.css";
 
+/** One launch, as the stage runs it. */
+interface Stage {
+  target: LaunchTarget;
+  /** The attempt mode (SES-05). */
+  entry: "ab-initio" | "resume";
+  token: string;
+  learner: Learner;
+  /** The flow-only adl.nav.request_valid (FR-S20-06), seeded into the wrapper so the
+   * content's request_valid reads answer truthfully. */
+  nav?: NavValidity;
+}
+
 interface ManifestResult {
   manifest: Manifest | null;
   findings: Finding[];
@@ -59,21 +71,16 @@ function App() {
   const [manifestFindings, setManifestFindings] = useState<Finding[]>([]);
   const [manifestSummary, setManifestSummary] = useState<string | null>(null);
   const [contentOrigin, setContentOrigin] = useState<string | null>(null);
-  const [stageTarget, setStageTarget] = useState<LaunchTarget | null>(null);
-  // The attempt mode seeded into the next launch (SES-05): "ab-initio" or
-  // "resume". lastLaunch is the unit to re-run for relaunch/reset after the
-  // stage is torn down (terminate/force-kill clear stageTarget but not this).
-  const [stageEntry, setStageEntry] = useState<string>("ab-initio");
-  const [stageToken, setStageToken] = useState<string>("");
-  // The flow-only adl.nav.request_valid for the current launch (FR-S20-06), seeded
-  // into the wrapper so the content's request_valid reads answer truthfully.
-  const [stageNav, setStageNav] = useState<NavValidity | null>(null);
+  // What the stage runs, null when it's empty. One value, so a launch changes the
+  // stage exactly once: a unit must never load with another launch's settings.
+  const [stage, setStage] = useState<Stage | null>(null);
+  // The unit to re-run for relaunch/reset after the stage is torn down
+  // (terminate/force-kill clear the stage but not this).
   const [lastLaunch, setLastLaunch] = useState<LaunchTarget | null>(null);
   // The simulated learner (FR-LCH-05): `learner` is the editable identity; it is
-  // frozen into `stageLearner` at launch so editing it can never mutate a running
+  // frozen into the stage at launch so editing it can never mutate a running
   // session — only the next launch picks up a change.
   const [learner, setLearner] = useState<Learner>(DEFAULT_LEARNER);
-  const [stageLearner, setStageLearner] = useState<Learner>(DEFAULT_LEARNER);
   // Resizable inspector panes (FR-UI-05): the left and right column widths (px);
   // the middle stage flexes. A pointer-captured gutter drag adjusts them.
   const [leftW, setLeftW] = useState(280);
@@ -269,7 +276,7 @@ function App() {
     setError(null);
     setManifestFindings([]);
     setManifestSummary(null);
-    setStageTarget(null);
+    setStage(null);
     setManifest(null);
     // Drop the prior package's captured calls and derived views so they don't
     // linger until the new SCO streams its first event. The canonical Rust store
@@ -286,7 +293,6 @@ function App() {
     setExportScope("current");
     setSelectedSessions(new Set());
     // Reset the multi-SCO auto-advance state for the new package.
-    setStageNav(null);
     autoAdvancedFrom.current = new Set();
     autoAdvanceChain.current = new Set();
     cancelAutoAdvance();
@@ -351,7 +357,7 @@ function App() {
   // holds it for that reply.
   async function launchUnit(target: LaunchTarget | null, opts?: { auto?: boolean }) {
     if (!target) {
-      setStageTarget(null);
+      setStage(null);
       return;
     }
     // A user-initiated launch starts a fresh auto-walk and cancels any pending
@@ -375,15 +381,17 @@ function App() {
     const nav = await invoke<NavValidity>("nav_validity", { currentId: target.identifier }).catch(
       () => null,
     );
-    setStageNav(nav);
-    setStageEntry(resume ? "resume" : "ab-initio");
-    setStageToken(token);
-    setStageLearner(learner); // freeze the identity for this session (LCH-05)
     setLastLaunch(target);
     setViewingSession(null); // a new launch returns the view to the live session
-    // Pass the frozen learner so Rust records the session-start audit marker (UI-06).
+    // Pass the learner so Rust records the session-start audit marker (UI-06).
     await invoke("start_scorm_session", { learner }).catch(() => {});
-    setStageTarget(target);
+    setStage({
+      target,
+      entry: resume ? "resume" : "ab-initio",
+      token,
+      learner, // frozen for this session (LCH-05)
+      nav: nav ?? undefined,
+    });
   }
 
   // Lifecycle controls (LCH-04). Relaunch re-runs the last unit (resuming if it
@@ -403,16 +411,16 @@ function App() {
     // deterministic SCO immediately re-write the model and mask the reset.
     cancelAutoAdvance(); // a reset supersedes any in-flight auto-advance
     await invoke("reset_session").catch(() => {});
-    setStageTarget(null);
+    setStage(null);
   }
   function terminate() {
     cancelAutoAdvance();
-    setStageTarget(null);
+    setStage(null);
   }
   async function forceKill() {
     cancelAutoAdvance();
     await invoke("force_kill").catch(() => {});
-    setStageTarget(null);
+    setStage(null);
   }
 
   // Session history (FR-SES-04): browse a past session read-only. The live session
@@ -444,7 +452,7 @@ function App() {
   // launch if the user force-killed / terminated / switched to history / launched
   // during the resolve round-trip.
   useEffect(() => {
-    if (isViewingHistory || !stageTarget || !lastLaunch || events.length === 0) return;
+    if (isViewingHistory || !stage || !lastLaunch || events.length === 0) return;
     const live = events[events.length - 1].session_id;
     if (autoAdvancedFrom.current.has(live)) return;
     const sessionEvents = events.filter((e) => e.session_id === live);
@@ -466,7 +474,7 @@ function App() {
       .catch(() => {});
     // launchUnit is a stable declaration; the effect re-runs on new events.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events, stageTarget, lastLaunch, isViewingHistory]);
+  }, [events, stage, lastLaunch, isViewingHistory]);
 
   // Switch the export scope; default a fresh "selected" to every session so an
   // empty checkbox set never silently exports a static-only report.
@@ -682,15 +690,15 @@ function App() {
   const filteredCmi = search ? cmiModel.filter((el) => cmiMatches(el, search)) : cmiModel;
   const scormVersion: "12" | "2004" = pkg?.label?.startsWith("SCORM 2004") ? "2004" : "12";
   const stageSrc =
-    contentOrigin && stageTarget
+    contentOrigin && stage
       ? hostUrl(
           contentOrigin,
-          stageTarget,
+          stage.target,
           scormVersion,
-          stageLearner,
-          stageEntry,
-          stageToken,
-          stageNav ?? undefined,
+          stage.learner,
+          stage.entry,
+          stage.token,
+          stage.nav,
         )
       : null;
 
@@ -864,14 +872,14 @@ function App() {
               <button
                 className="controls__btn"
                 onClick={terminate}
-                disabled={!stageTarget || isViewingHistory}
+                disabled={!stage || isViewingHistory}
               >
                 Terminate
               </button>
               <button
                 className="controls__btn controls__btn--danger"
                 onClick={() => void forceKill()}
-                disabled={!stageTarget || isViewingHistory}
+                disabled={!stage || isViewingHistory}
               >
                 Force-kill
               </button>
@@ -884,7 +892,7 @@ function App() {
                 className="learner__input"
                 value={learner.id}
                 onChange={(e) => setLearner((l) => ({ ...l, id: e.target.value }))}
-                disabled={!!stageTarget || isViewingHistory}
+                disabled={!!stage || isViewingHistory}
                 aria-label="Learner id"
                 placeholder="id"
               />
@@ -892,14 +900,14 @@ function App() {
                 className="learner__input"
                 value={learner.name}
                 onChange={(e) => setLearner((l) => ({ ...l, name: e.target.value }))}
-                disabled={!!stageTarget || isViewingHistory}
+                disabled={!!stage || isViewingHistory}
                 aria-label="Learner name"
                 placeholder="name"
               />
               <span className="learner__note">
                 {isViewingHistory
                   ? "viewing history"
-                  : stageTarget
+                  : stage
                     ? "locked during a session"
                     : "applies to the next launch"}
               </span>
