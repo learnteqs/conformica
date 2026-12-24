@@ -1,0 +1,125 @@
+name: winget
+
+# Makes the three files that put a published release into winget, the Windows
+# package manager, and tries them on a real Windows machine: winget checks them,
+# installs Conformica from them without asking anything, and it uninstalls cleanly.
+# Handing them to Microsoft stays a manual maintainer act (docs/winget.md), so
+# this needs no secret and writes to no repository.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version, e.g. 1.0.0 (without the v)"
+        required: true
+  # A change to the files or the script is tried on the newest published release.
+  pull_request:
+    paths:
+      - "packaging/winget/**"
+      - "scripts/winget-manifests*"
+      - ".github/workflows/winget.yml"
+
+concurrency:
+  group: winget-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: this reads the repo and its public releases.
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Test the script
+        run: node --test scripts/winget-manifests.test.mjs
+
+      - name: Write the files
+        id: files
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:INPUT_VERSION
+          if (-not $version) {
+            $version = (gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select(.draft | not)][0].tag_name').TrimStart('v')
+          }
+          $folder = node scripts/winget-manifests.mjs $version out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "folder=$folder" >> $env:GITHUB_OUTPUT
+          Get-ChildItem $folder | ForEach-Object { "--- $($_.Name)"; Get-Content $_ }
+
+      # The runner's own winget can be older than the manifest version we write.
+      - name: Update winget
+        run: |
+          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+          Repair-WinGetPackageManager -Latest -Force
+          winget --version
+
+      - name: Check them with winget
+        env:
+          FOLDER: ${{ steps.files.outputs.folder }}
+        run: |
+          winget validate --manifest $env:FOLDER --disable-interactivity
+          exit $LASTEXITCODE
+
+      # Microsoft's review scans the installer too, so a detection is better found here.
+      - name: Scan the installer with Microsoft Defender
+        env:
+          VERSION: ${{ steps.files.outputs.version }}
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'setup.exe'
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSION/Conformica_$($env:VERSION)_x64-setup.exe" -OutFile $setup
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $setup -DisableRemediation
+          exit $LASTEXITCODE
+
+      - name: Install, check and uninstall Conformica
+        timeout-minutes: 5
+        env:
+          FOLDER: ${{ steps.files.outputs.folder }}
+          VERSION: ${{ steps.files.outputs.version }}
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Conformica'
+          winget settings --enable LocalManifestFiles
+
+          # winget trusts files from its own list, but marks one from a local manifest as
+          # downloaded from the internet, and an unsigned installer then waits at a security
+          # prompt. Trusting github.com here gives the same result as the real list.
+          foreach ($map in 'Domains', 'EscDomains') {
+            $site = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\$map\github.com"
+            New-Item $site -Force | New-ItemProperty -Name https -Value 2 -PropertyType DWord | Out-Null
+          }
+
+          winget install --manifest $env:FOLDER --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { throw "winget install failed: $LASTEXITCODE" }
+
+          $app = Get-ItemProperty $key
+          $app | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString
+          if ($app.DisplayVersion -ne $env:VERSION) { throw "Windows lists version $($app.DisplayVersion), not $env:VERSION." }
+          if (-not (Test-Path (Join-Path $app.InstallLocation.Trim('"') 'conformica.exe'))) { throw 'conformica.exe is missing.' }
+
+          # winget opens the app's own uninstaller, which asks for a confirmation; /S answers it.
+          # It finishes in a second process, so wait for the entry to go.
+          Start-Process $app.UninstallString.Trim('"') -ArgumentList '/S' -Wait
+          for ($i = 0; (Test-Path $key) -and $i -lt 30; $i++) { Start-Sleep 1 }
+          if (Test-Path $key) { throw 'Conformica is still listed after the uninstall.' }
+
+      # The archive holds Learnteq/Conformica/<version>/, ready to drop into manifests/l/.
+      - name: Upload the files
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-${{ steps.files.outputs.version }}
+          path: out
+          if-no-files-found: error
