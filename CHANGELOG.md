@@ -4,6 +4,26 @@ All notable changes to Conformica are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **"Open With" loads the package.** Opening a `.zip` with Conformica from the file
+  manager started the app with nothing loaded. It now opens the package, on Windows,
+  Linux and macOS, and so does a path on the command line (`conformica course.zip`).
+  On Windows and Linux each file opens in its own window; on macOS it opens in the
+  window that is already there, after asking.
+- **Linux: Tools ▸ Register "Open With" no longer makes Conformica the default app for
+  `.zip` files.** It adds Conformica to the list and leaves the default as it was. If
+  1.0.0 made Conformica your default, choose the menu item once more: the default goes
+  back to your system's archive app. The result names the app; if you had picked another
+  one before, set it again in your file manager.
+- **Linux AppImage: the "Open With" entry keeps working after Conformica closes.** It
+  pointed to a temporary folder that exists only while the app runs. Choose the menu
+  item once more to replace an entry made by 1.0.0, and again if you move the AppImage.
+- **A second Conformica window no longer deletes the first one's course.** Every start
+  cleared all extracted packages, also those another running Conformica had open.
+
 ## [1.0.0] — 2026-12-24
 
 First full release. It was planned as `0.1.0` and is numbered `1.0.0` instead. It is
@@ -148,6 +168,7 @@ tried without building from source. It is **not** the signed-off `0.1.0`: the on
 release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
 installers and every report it exports identify themselves as `0.1.0-alpha.1`.
 
+[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.0...main
 [1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
 [0.1.0-alpha.2]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.2
 [0.1.0-alpha.1]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.1
