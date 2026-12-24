@@ -204,7 +204,7 @@ jobs:
       # job, which CI proves. Both steps share one `with:`.
       - name: Build and attach to the draft release (macOS signed and notarized)
         if: steps.notes.outputs.signed == 'true'
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # linuxdeploy / appimagetool are themselves AppImages; on FUSE-less CI
@@ -248,7 +248,7 @@ jobs:
 
       - name: Build and attach to the draft release (macOS unsigned)
         if: steps.notes.outputs.signed != 'true'
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # action-v0.6.2
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
