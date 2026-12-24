@@ -66,11 +66,11 @@ export function plan({ event, version, stage, prerelease, pushedTag, tags, relea
   if (!CORE.test(version ?? "")) throw new Error(`Version "${version}" must be three numbers, like 0.1.0.`);
   if (!STAGES.includes(stage)) throw new Error(`Stage "${stage}" must be one of ${STAGES.join(", ")}.`);
   if (prerelease !== "true" && prerelease !== "false") throw new Error(`prerelease must be "true" or "false".`);
-  if (stage !== "release" && prerelease !== "true") {
-    throw new Error(`An ${stage} build is always a pre-release: tick the pre-release box, or pick stage release.`);
-  }
+  // Alpha and beta are always pre-releases, whatever the box says, so GitHub can
+  // never mark one as the latest release. The box only matters for stage release.
+  const isPrerelease = stage !== "release" || prerelease === "true";
 
-  const result = (tag) => ({ build: true, tag, version: tag.slice(1), msiVersion: version, prerelease: prerelease === "true" });
+  const result = (tag) => ({ build: true, tag, version: tag.slice(1), msiVersion: version, prerelease: isPrerelease });
 
   // A re-run of this same run (attempt 2+) keeps the tag its first attempt drafted.
   const own = releases.find((r) => (r.body ?? "").includes(runMarker(runId)));
