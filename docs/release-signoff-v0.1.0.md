@@ -92,8 +92,9 @@ All 🔴 cases pass on all three OSes, no open ❌, CI gate green.
 - **Tagged commit:** ____________________
 - **Notes / waived items:** ____________________________________________
 
-On GO: set the version back from the pre-release (`0.1.0-alpha.N`) to `0.1.0` — the
-files are listed in `decisions.md` 2026-12-23 — then tag `v0.1.0` (publishes the draft
-release with the attached installers), set the date on the `[0.1.0]` heading in
+On GO: run **Actions → release → Run workflow** with version `0.1.0`, stage `release`
+and the pre-release box unticked (the run stamps `0.1.0` into the app; see
+`decisions.md` 2026-12-24), check the draft's installers, then publish the draft, which
+creates the `v0.1.0` tag. Set the date on the `[0.1.0]` heading in
 `CHANGELOG.md`, and check the remaining boxes in `docs/conformica-sprint-plan.md`
 Sprint 8.

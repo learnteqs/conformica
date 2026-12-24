@@ -1,28 +1,53 @@
 name: release
 
-# Builds the desktop app for all three OSes and assembles a DRAFT GitHub
-# pre-release with the installers attached. Publishing the draft (and any code
-# signing / notarization) stays a manual maintainer act.
+# Builds the desktop app for all three OSes and assembles a DRAFT GitHub release
+# with the installers attached. Publishing the draft (and any code signing /
+# notarization set-up) stays a manual maintainer act.
 #
-# Trigger by pushing a version tag (e.g. `git tag v0.1.0-alpha.2 && git push
-# origin v0.1.0-alpha.2`) or run it manually from the Actions tab. A manual run
-# can tick "unsigned_macos" to build macOS unsigned while the Apple secrets stay
-# in place; the release notes then say so.
+# Run it from the Actions tab: Run workflow, then pick
+#   - version: the version number, e.g. 0.1.0;
+#   - stage: alpha or beta add the next free build number for that version and
+#     stage (v0.1.0-alpha.3 after v0.1.0-alpha.2); release builds plain v0.1.0;
+#   - pre-release: whether the draft is marked as a pre-release;
+#   - unsigned macOS: build macOS unsigned while the Apple secrets stay in place
+#     (the release notes then say so).
+# The `plan` job works out the tag once for all three OSes
+# (scripts/release-version.mjs, tested by `npm run verify:release`), and each OS
+# job stamps that version into the app before building it, so no version-bump PR
+# is needed per build. A number counts as used while its tag OR its release
+# exists, drafts included; delete an unwanted draft to free its number. "Re-run
+# failed jobs" and "Re-run all jobs" keep the run's number and draft, and each OS
+# job refuses to upload to a published release or to another run's draft. Alpha
+# and beta builds are always pre-releases.
 #
-# Publishing a draft from a manual run creates its tag, and that tag push starts
-# this workflow again. The `check` job stops that second run: a tag push builds
-# only when no release, draft or published, exists yet for the tag, so the files
-# a maintainer checked and published are never rebuilt and replaced.
+# Pushing a version tag (e.g. `git tag v0.0.0-signtest.1 && git push origin
+# v0.0.0-signtest.1`) also builds, with the tag as the version. Publishing a
+# draft creates its tag, and that push starts this workflow again: a tag push
+# therefore builds only when no release, draft or published, exists yet for the
+# tag, so the files a maintainer checked and published are never rebuilt and
+# replaced.
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag (e.g. v0.1.0-alpha.2)"
+      version:
+        description: "Version number, e.g. 0.1.0 (the build number is added for you)"
         required: true
-        default: "v0.1.0-alpha.2"
+        default: "0.1.0"
+      stage:
+        description: "Stage: alpha or beta get the next build number (v0.1.0-alpha.3); release is plain v0.1.0"
+        type: choice
+        options:
+          - alpha
+          - beta
+          - release
+        default: alpha
+      prerelease:
+        description: "Mark the release as a pre-release"
+        type: boolean
+        default: true
       unsigned_macos:
         description: "Build macOS unsigned, even if the Apple signing secrets are set"
         type: boolean
@@ -31,38 +56,41 @@ on:
 permissions:
   contents: write
 
+# One release run at a time, so two runs can't pick the same build number: a run
+# waits until the one before it has made its draft. GitHub keeps only one waiting
+# run per group, so a newer run cancels an older one that is still waiting.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  check:
+  plan:
     runs-on: ubuntu-latest
     outputs:
-      build: ${{ steps.check.outputs.build }}
+      build: ${{ steps.plan.outputs.build }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      core_version: ${{ steps.plan.outputs.core_version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
     steps:
-      - name: Skip a tag push whose release already exists
-        id: check
-        shell: bash
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      # Lists tags and releases (drafts too: the token has contents: write).
+      - name: Work out the version and tag
+        id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
-            echo 'build=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Lists drafts too (the token has contents: write); a draft has a
-          # tag_name even before its tag exists.
-          count=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
-            --jq "[.[] | select(.tag_name == \"$TAG\")] | length" | awk '{ n += $1 } END { print n + 0 }')
-          if [ "$count" -gt 0 ]; then
-            echo "::notice::A release for $TAG already exists, so this tag push builds nothing. Its files stay as they are."
-            echo 'build=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'build=true' >> "$GITHUB_OUTPUT"
-          fi
+          VERSION: ${{ inputs.version }}
+          STAGE: ${{ inputs.stage }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: node scripts/release-version.mjs plan
 
   release:
     name: release (${{ matrix.os }})
-    needs: check
-    if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +105,12 @@ jobs:
           - os: windows-latest
             args: ""
     runs-on: ${{ matrix.os }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    env:
+      # Only in pre-release notes: the detailed reason for 0.1.0, a general one after it.
+      PRERELEASE_WHY_GENERIC: "**Why this is a pre-release:** it has not passed the on-device release checks yet. Please report what you find in the issue tracker."
+      PRERELEASE_WHY_010: "**Why this is a pre-release:** the code for `v0.1.0` is complete and passes CI on macOS, Windows and Linux, but the on-device release checks are still open — the content-isolation smoke on each OS, a packet-capture zero-egress check, and the cold-start / event-latency performance pass. Please report what you find in the issue tracker."
     # Gate the build behind a protected environment: with a required reviewer on
     # the `release` environment (configured in repo Settings → Environments), the
     # job pauses for an approval click before it runs — so the signing/notarization
@@ -117,6 +151,23 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
+
+      # The version comes from the plan job, not from the files on the branch.
+      - name: Stamp the version (${{ needs.plan.outputs.tag }})
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          CORE_VERSION: ${{ needs.plan.outputs.core_version }}
+        run: node scripts/release-version.mjs stamp "$VERSION" "$CORE_VERSION"
+
+      # "Re-run failed jobs" skips the plan job, so check again right before
+      # uploading: no release for the tag yet, or this run's own draft.
+      - name: Check the release is still this run's
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node scripts/release-version.mjs guard
 
       # Decides, from whether all six Apple secrets are present and whether the run
       # asked for an unsigned macOS build, both which build step below runs and
@@ -165,12 +216,12 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with: &release-inputs
-          tagName: ${{ github.event.inputs.tag || github.ref_name }}
-          releaseName: "Conformica ${{ github.event.inputs.tag || github.ref_name }}"
+          tagName: ${{ needs.plan.outputs.tag }}
+          releaseName: "Conformica ${{ needs.plan.outputs.tag }}"
           releaseBody: |
-            **Pre-release for early testers. This is not the signed-off `v0.1.0`.**
+            ${{ needs.plan.outputs.prerelease == 'true' && format('**Pre-release `v{0}` for early testers.{1}**', needs.plan.outputs.version, needs.plan.outputs.version != needs.plan.outputs.core_version && format(' This is not the signed-off `v{0}`.', needs.plan.outputs.core_version) || '') || format('**Conformica `v{0}`.**', needs.plan.outputs.version) }}
 
-            Conformica is a local-first conformance lab for e-learning content — load a course package, watch every conversation it has with the LMS, and see exactly where it conforms. This preview covers the **SCORM 1.2 / 2004** inspection loop:
+            Conformica is a local-first conformance lab for e-learning content — load a course package, watch every conversation it has with the LMS, and see exactly where it conforms. This build covers the **SCORM 1.2 / 2004** inspection loop:
             - drag a SCORM `.zip` onto the window (or use **Load package…**) — safely extracted (zip-slip / decompression-bomb defended), with detected format + version and SHA-256;
             - browse the **manifest tree** and its validation findings;
             - **launch** a SCO into the embedded LMS, with an editable simulated learner;
@@ -182,11 +233,13 @@ jobs:
 
             **Not yet in this build:** the xAPI / cmi5 / AICC specs (later phases).
 
-            **Why this is a pre-release:** the code for `v0.1.0` is complete and passes CI on macOS, Windows and Linux, but the on-device release checks are still open — the content-isolation smoke on each OS, a packet-capture zero-egress check, and the cold-start / event-latency performance pass. Please report what you find in the issue tracker.
+            ${{ needs.plan.outputs.prerelease == 'true' && (needs.plan.outputs.core_version == '0.1.0' && env.PRERELEASE_WHY_010 || env.PRERELEASE_WHY_GENERIC) || '' }}
 
             **Code signing:** ${{ steps.notes.outputs.macos }} The **Windows** build is **not signed** — SmartScreen will warn on first open, so choose **"More info" → "Run anyway"**. **Linux** AppImage / `.deb` / `.rpm` builds are unsigned, as is normal for those formats. Nothing is uploaded; everything runs locally.
+
+            <!-- release-run: ${{ github.run_id }} -->
           releaseDraft: true
-          prerelease: true
+          prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
           args: ${{ matrix.args }}
 
       - name: Build and attach to the draft release (macOS unsigned)
