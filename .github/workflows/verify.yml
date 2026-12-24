@@ -25,7 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Linux webview + Tauri build prerequisites. macOS (WKWebView) and
+      # Linux webview + Tauri build prerequisites, and the desktop tools that the
+      # "Open With" tests run (the last three). macOS (WKWebView) and
       # Windows (WebView2) ship these with the OS / runner image.
       - name: Install Linux Tauri prerequisites
         if: matrix.os == 'ubuntu-latest'
@@ -40,7 +41,10 @@ jobs:
             libxdo-dev \
             patchelf \
             build-essential \
-            file
+            file \
+            desktop-file-utils \
+            libglib2.0-bin \
+            xdg-utils
 
       - uses: actions/setup-node@v5
         with:

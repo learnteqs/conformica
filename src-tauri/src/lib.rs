@@ -15,6 +15,7 @@ pub mod ingest;
 mod inspector;
 pub mod manifest;
 mod nav;
+mod opened;
 mod recent;
 mod report;
 mod rules;
@@ -37,6 +38,7 @@ use tauri_plugin_dialog::DialogExt;
 use findings::{Finding, Location, Severity};
 use ingest::Format;
 use inspector::InspectorKey;
+use opened::OpenedFile;
 
 /// State shared with the webview: the ephemeral port the embedded loopback HTTP
 /// server is listening on. SCORM (Phase 1) reaches Rust over IPC, not HTTP, so
@@ -109,6 +111,13 @@ fn server_port(state: tauri::State<'_, ServerState>) -> u16 {
 #[tauri::command]
 async fn server_health(port: u16) -> bool {
     server::check_health(port).await
+}
+
+/// The package the system opened Conformica with, if one is waiting (FR-APP-01; see
+/// `opened`). The inspector loads it through `load_package`, like any other.
+#[tauri::command]
+fn take_opened_file(opened: tauri::State<'_, OpenedFile>) -> Option<String> {
+    opened.take()
 }
 
 /// What `load_package` returns to the inspector: package identity plus the
@@ -593,7 +602,15 @@ struct Component {
 /// from the Tools menu, never at install. Per-OS side effect; returns a message to
 /// show (success, or on macOS an explanation). See `fileassoc`.
 #[tauri::command]
-fn register_open_with() -> Result<String, String> {
+fn register_open_with(app: tauri::AppHandle) -> Result<String, String> {
+    // An AppImage runs from a mount that is gone once it closes, so register the
+    // AppImage file itself.
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = app.env().appimage {
+        return fileassoc::register_zip_open_with(Path::new(&appimage));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find the running executable: {e}"))?;
     fileassoc::register_zip_open_with(&exe)
@@ -894,7 +911,7 @@ pub fn run() {
     // Dev surface (FR-CNF-01): `conformica --list-rules` prints the declared rule
     // registry as JSON and exits, without standing up the window — the enumerable
     // view of the catalog for tooling and review.
-    if std::env::args().any(|a| a == "--list-rules") {
+    if std::env::args_os().any(|a| a == "--list-rules") {
         let json = serde_json::to_string_pretty(rules::rules()).expect("rule registry serializes");
         println!("{json}");
         return;
@@ -906,6 +923,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         // Managed here, not in `setup`, so it is there before the window can ask for it.
         .manage(inspector_key.clone())
+        .manage(OpenedFile::from_args(std::env::args_os().skip(1)))
         .plugin(tauri_plugin_dialog::init())
         // Refuse navigations that would replace the inspector with an external
         // origin, and bring the inspector back if a course page replaces it — the
@@ -935,8 +953,11 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            // Clear any temp workspaces left by a crashed run (FR-ING-02).
-            let _ = ingest::sweep_orphan_workspaces();
+            // Clear any temp workspaces left by a crashed run (FR-ING-02), and hold on to
+            // the sign that keeps another Conformica from clearing this one's.
+            if let Ok(in_use) = ingest::sweep_orphan_workspaces() {
+                app.manage(in_use);
+            }
             app.manage(AppState::default());
 
             // Bind the loopback server up front so its port is known before the
@@ -1053,13 +1074,22 @@ pub fn run() {
                 record_recent,
                 file_exists,
                 about_info,
-                register_open_with
+                register_open_with,
+                take_opened_file
             ],
         ))
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|handle, event| {
+        // macOS hands files over as an event, also while the app is running (FR-APP-01).
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            if let Some(path) = urls.iter().find_map(|url| url.to_file_path().ok()) {
+                handle.state::<OpenedFile>().set(&path);
+                let _ = handle.emit(opened::OPENED_EVENT, ());
+            }
+        }
         // Tauri exits via process::exit, which skips destructors — drop the live
         // workspace on exit so its extracted files are removed (FR-ING-02, NFR-01).
         if let tauri::RunEvent::ExitRequested { .. } = event {
@@ -1206,13 +1236,15 @@ mod ipc_tests {
                 tauri::http::Response::new(Vec::<u8>::new())
             })
             .manage(AppState::default())
+            .manage(OpenedFile::from_args(["/packages/opened.zip".into()]))
             .manage(key.clone());
         let commands: Box<dyn Fn(tauri::ipc::Invoke<MockRuntime>) -> bool + Send + Sync> =
             Box::new(tauri::generate_handler![
                 claim_inspector_key,
                 load_package,
                 current_package,
-                file_exists
+                file_exists,
+                take_opened_file
             ]);
         let builder = if guarded {
             builder.invoke_handler(inspector::guard(key, commands))
@@ -1300,6 +1332,7 @@ mod ipc_tests {
                     ("load_package", load.clone()),
                     ("file_exists", load.clone()),
                     ("current_package", nothing.clone()),
+                    ("take_opened_file", nothing.clone()),
                     ("claim_inspector_key", nothing.clone()),
                 ] {
                     assert!(
@@ -1316,9 +1349,24 @@ mod ipc_tests {
             INSPECTOR_URL,
             Some(key),
             "current_package",
-            nothing,
+            nothing.clone(),
         )
         .unwrap();
         assert_eq!(current["label"], "SCORM 1.2");
+
+        // Only the inspector gets the path the system opened the app with, and only once.
+        for expected in [
+            serde_json::json!("/packages/opened.zip"),
+            serde_json::Value::Null,
+        ] {
+            let opened = call(
+                &window,
+                INSPECTOR_URL,
+                Some(key),
+                "take_opened_file",
+                nothing.clone(),
+            );
+            assert_eq!(opened, Ok(expected));
+        }
     }
 }

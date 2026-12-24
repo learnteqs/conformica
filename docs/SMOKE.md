@@ -129,9 +129,16 @@ The menu wiring and the file-association *construction* are unit-tested; the men
   - **Windows / Linux:** then check a SCORM `.zip` in the file manager offers
     Conformica under "Open With" (it should **not** be the default handler).
     - [ ] Windows &nbsp; [ ] Linux — appears in Open-With, not default
+  - Close Conformica, then open the `.zip` with it from the file manager: the package
+    loads. With that window still open, open a second `.zip` the same way: it gets its
+    own window, and the first course still runs.
+    - [ ] Windows &nbsp; [ ] Linux — both load, the first one is unharmed
   - **macOS:** the dialog should *explain* that macOS can't register at runtime
     (handlers are bundle-declared), not claim success.
     - [ ] macOS — shows the explanation, no false success
+  - **macOS:** open a `.zip` with Conformica from Finder (**Open With ▸ Other…**): the
+    package loads. A second one asks before it replaces the first.
+    - [ ] macOS — both load
 
 ---
 
