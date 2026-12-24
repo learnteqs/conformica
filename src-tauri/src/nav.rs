@@ -1,36 +1,35 @@
-//! Navigation guard for the inspector webview (FR-LCH-02b, defense-in-depth).
+//! Navigation guard for the inspector webview (FR-LCH-02b).
 //!
 //! The content iframe runs untrusted SCO code on a cross-origin scheme. With no
 //! iframe `sandbox` attribute (the deliberate 2026-06-08 SPIKE), the Same-Origin
 //! Policy does not by itself stop an *activated* cross-origin top-navigation
 //! write — a hostile SCO calling `window.top.location = "https://evil"` could
-//! replace the whole inspector (the gap the 2026-06-10 isolation audit found the
-//! hostile fixture never actually exercised). This guard refuses such a
-//! navigation at the webview layer: a `tauri::plugin` `on_navigation` handler
-//! that allows only the inspector's own origin, the content origin, and `about:`,
-//! and cancels everything else (returning false vetoes the navigation).
+//! replace the whole inspector. A `tauri::plugin` handles that in two steps:
 //!
-//! The handler carries no frame information, just the URL. It fires for the top
-//! document on every engine; on WKWebView (macOS) and WebKitGTK (Linux) it also
-//! fires for child-frame navigations, while WebView2 (Windows) routes only
-//! top-level navigations here. So where the handler *does* see subframes, the
-//! content origin MUST be allowed or the inspector's own content iframe (the
-//! wrapper, scorm-again, package files) would be blocked from loading (Prime
-//! Directive 2). The net effect for the TOP frame is what LCH-02(b) cares about:
-//! navigation to an external attacker origin is refused. Two consequences of
-//! having no frame information:
-//!   - Navigating the top frame to a `content://` page stays possible — cross-
-//!     origin to the inspector (no DOM read). Whether a top document on the
-//!     content origin also has no IPC is assumed on the same grounds as the
-//!     cross-origin child frame but is not separately proven; the 3-OS smoke
-//!     confirms it. Either way a sandboxed self-DoS, not an isolation breach.
-//!   - `data:`/`blob:` are deliberately NOT allowed: a navigated-to `data:` top
-//!     document may not inherit the content CSP's `connect-src 'none'`, so
-//!     allowing it could open an egress path (Prime Directive 3). The cost is
-//!     that a SCO embedding a `data:`/`blob:` *sub*-frame could render blank on
-//!     WKWebView/WebKitGTK if the handler intercepts it — an open tension the
-//!     3-OS smoke resolves (does the engine route subframe `data:` here at all,
-//!     and does a `data:` top document escape `connect-src`?).
+//! 1. **`on_navigation` refuses** every URL but the inspector's own origin, `about:`
+//!    and, where the engine makes it necessary, the content origin. The handler gets
+//!    only the URL, not the frame. WebView2 (Windows) calls it for top-level
+//!    navigations alone, so there the content origin is refused too. WKWebView
+//!    (macOS) and WebKitGTK (Linux) also call it for child frames, so there the
+//!    content origin MUST be allowed or the inspector's own content iframe (the
+//!    wrapper, scorm-again, package files) could not load (Prime Directive 2).
+//! 2. **`on_page_load` brings the inspector back.** It fires for the top document
+//!    only, on every engine. When that document is on the content origin, a course
+//!    has replaced the inspector, so the guard navigates back to it. This covers the
+//!    case that step 1 has to let through on macOS and Linux.
+//!
+//! Neither step is what keeps a course page away from the app's commands. Between a
+//! course page taking the top frame and the inspector coming back, its scripts can
+//! run, and Tauri counts the content origin as the app's own. The inspector key does
+//! that job (see `inspector`), whatever page or frame a request comes from.
+//!
+//! `data:`/`blob:` are deliberately NOT allowed: a navigated-to `data:` top document
+//! may not inherit the content CSP's `connect-src 'none'`, so allowing it could open
+//! an egress path (Prime Directive 3). The cost is that a SCO embedding a
+//! `data:`/`blob:` *sub*-frame could render blank on WKWebView/WebKitGTK if the
+//! handler intercepts it — an open tension the 3-OS smoke resolves (does the engine
+//! route subframe `data:` here at all, and does a `data:` top document escape
+//! `connect-src`?).
 //!
 //! New-window navigations (`window.open`, `target="_blank"`) do NOT pass through
 //! this handler; their safety rests on Tauri's default no-new-window behaviour
@@ -38,44 +37,96 @@
 //! it cannot parse — not a concern here, since an unparseable navigation reaches
 //! no attacker origin, but noted so the allow-list isn't mistaken for fail-closed.
 
+use tauri::webview::PageLoadEvent;
 use tauri::Url;
 
-/// Whether the inspector webview may navigate to `url`. `dev` is `cfg!(dev)` at
-/// the call site — true only when the frontend is actually the Vite dev server
+/// Whether `on_navigation` is also called for child frames, which carry the content
+/// iframe's own loads: true on WKWebView and WebKitGTK, false on WebView2.
+const HANDLER_SEES_CHILD_FRAMES: bool = !cfg!(windows);
+
+/// Whether `url` is on the inspector's own origin. `dev` is `cfg!(dev)` at the call
+/// site — true only when the frontend is actually the Vite dev server
 /// (`http://localhost`), which production bundles never use (so a `--debug`
 /// production build still denies localhost).
-pub(crate) fn navigation_allowed(url: &Url, dev: bool) -> bool {
+fn is_inspector(url: &Url, dev: bool) -> bool {
     match url.scheme() {
-        // Production inspector + content custom schemes (macOS/Linux). These are
-        // app-controlled schemes; the host is unconstrained because no external
-        // content is reachable through them.
-        "tauri" | "content" => true,
-        // about:blank / about:srcdoc — a hostile top-nav here only blanks the
-        // app (recoverable), and some engines route iframe init through it, so
-        // allow it rather than risk breaking frame creation.
-        "about" => true,
-        // Windows custom-scheme form (http(s)://{tauri,content}.localhost) and,
-        // in a dev build only, the Vite dev server (http://localhost:PORT).
+        "tauri" => true,
+        // The Windows custom-scheme form and, in a dev build only, the dev server.
         "http" | "https" => {
-            matches!(
-                url.host_str(),
-                Some("tauri.localhost") | Some("content.localhost")
-            ) || (dev && url.host_str() == Some("localhost"))
+            url.host_str() == Some("tauri.localhost")
+                || (dev && url.host_str() == Some("localhost"))
         }
-        // Everything else is refused: the external http(s) origin a hostile SCO
-        // would navigate the top frame to (FR-LCH-02b), and data:/blob: (kept out
-        // to preserve the content egress bound — see the module docs).
         _ => false,
     }
 }
 
-/// The navigation-guard plugin: registers [`navigation_allowed`] as the
-/// inspector webview's `on_navigation` handler (returning false cancels the
-/// navigation). The explicit `TauriPlugin<R>` return type pins the plugin's
-/// config generic to `()`, which call-site inference cannot.
+/// Whether `url` is on the content origin, in either platform form. The host of the
+/// custom scheme is unconstrained: no external content is reachable through it.
+fn is_content(url: &Url) -> bool {
+    match url.scheme() {
+        "content" => true,
+        "http" | "https" => url.host_str() == Some("content.localhost"),
+        _ => false,
+    }
+}
+
+/// Whether the inspector webview may navigate to `url`. `sees_child_frames` is
+/// [`HANDLER_SEES_CHILD_FRAMES`] at the call site.
+fn navigation_allowed(url: &Url, dev: bool, sees_child_frames: bool) -> bool {
+    // about:blank / about:srcdoc — a hostile top-nav here only blanks the app, and
+    // some engines route iframe init through it, so allow it rather than risk breaking
+    // frame creation. Everything else is refused: the external http(s) origin a hostile
+    // SCO would navigate the top frame to (FR-LCH-02b), and data:/blob: (kept out to
+    // preserve the content egress bound — see the module docs).
+    is_inspector(url, dev) || url.scheme() == "about" || (sees_child_frames && is_content(url))
+}
+
+/// Follows the top document's page loads and says when to bring the inspector back.
+#[derive(Default)]
+struct TopDocument {
+    /// The inspector page as it first loaded, so a return works in a dev build too.
+    inspector: Option<Url>,
+}
+
+impl TopDocument {
+    /// Record that the top document is now `url`. Returns the inspector page to go back
+    /// to when a course page has taken its place.
+    fn loaded(&mut self, url: &Url, dev: bool) -> Option<Url> {
+        if is_content(url) {
+            return self.inspector.clone();
+        }
+        if self.inspector.is_none() && is_inspector(url, dev) {
+            self.inspector = Some(url.clone());
+        }
+        None
+    }
+}
+
+/// The navigation-guard plugin: registers [`navigation_allowed`] as the inspector
+/// webview's `on_navigation` handler (returning false cancels the navigation) and
+/// [`TopDocument`] on its page loads. The explicit `TauriPlugin<R>` return type pins
+/// the plugin's config generic to `()`, which call-site inference cannot.
 pub(crate) fn guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    let mut top = TopDocument::default();
     tauri::plugin::Builder::new("conformica-nav-guard")
-        .on_navigation(|_webview, url| navigation_allowed(url, cfg!(dev)))
+        .on_navigation(|_webview, url| {
+            navigation_allowed(url, cfg!(dev), HANDLER_SEES_CHILD_FRAMES)
+        })
+        .on_page_load(move |webview, payload| {
+            // `Started` is when the document is committed, before its scripts are done.
+            if !matches!(payload.event(), PageLoadEvent::Started) {
+                return;
+            }
+            if let Some(inspector) = top.loaded(payload.url(), cfg!(dev)) {
+                // Off this callback: the engine is still inside the load it reports.
+                let webview = webview.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = webview.navigate(inspector) {
+                        eprintln!("conformica: could not bring the inspector back: {err}");
+                    }
+                });
+            }
+        })
         .build()
 }
 
@@ -83,8 +134,73 @@ pub(crate) fn guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 mod tests {
     use super::*;
 
+    fn url(u: &str) -> Url {
+        Url::parse(u).unwrap()
+    }
+
+    /// The macOS/Linux case, where the handler also sees the content iframe's loads.
     fn allowed(u: &str, dev: bool) -> bool {
-        navigation_allowed(&Url::parse(u).unwrap(), dev)
+        navigation_allowed(&url(u), dev, true)
+    }
+
+    #[test]
+    fn refuses_the_content_origin_where_only_the_top_frame_is_seen() {
+        // Windows: a content-origin navigation here can only be a course page
+        // replacing the inspector.
+        for u in [
+            "http://content.localhost/index.html",
+            "https://content.localhost/index.html",
+            "content://localhost/index.html",
+        ] {
+            assert!(!navigation_allowed(&url(u), false, false), "{u}");
+        }
+        assert!(navigation_allowed(
+            &url("http://tauri.localhost/"),
+            false,
+            false
+        ));
+        assert!(navigation_allowed(&url("about:blank"), false, false));
+    }
+
+    #[test]
+    fn a_course_page_as_the_top_document_sends_the_window_back() {
+        for (inspector, course, dev) in [
+            (
+                "tauri://localhost/",
+                "content://localhost/index.html",
+                false,
+            ),
+            (
+                "http://tauri.localhost/",
+                "http://content.localhost/index.html",
+                false,
+            ),
+            (
+                "http://localhost:1420/",
+                "content://localhost/index.html",
+                true,
+            ),
+        ] {
+            let mut top = TopDocument::default();
+            assert_eq!(top.loaded(&url(inspector), dev), None, "normal start");
+            assert_eq!(top.loaded(&url(course), dev), Some(url(inspector)));
+            // The inspector coming back is an ordinary load, not another return.
+            assert_eq!(top.loaded(&url(inspector), dev), None);
+            assert_eq!(top.loaded(&url(course), dev), Some(url(inspector)));
+        }
+    }
+
+    #[test]
+    fn only_the_inspector_origin_is_remembered_as_the_way_back() {
+        let mut top = TopDocument::default();
+        assert_eq!(top.loaded(&url("about:blank"), false), None);
+        assert_eq!(top.loaded(&url("https://evil.example/"), false), None);
+        assert_eq!(top.loaded(&url("content://localhost/a.html"), false), None);
+        assert_eq!(top.loaded(&url("tauri://localhost/"), false), None);
+        assert_eq!(
+            top.loaded(&url("content://localhost/a.html"), false),
+            Some(url("tauri://localhost/"))
+        );
     }
 
     #[test]

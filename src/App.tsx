@@ -7,9 +7,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
+import { ask, message, open } from "@tauri-apps/plugin-dialog";
+import { invoke } from "./lib/ipc";
 import { formatServerStatus, type ServerHealth } from "./lib/serverStatus";
 import { listen } from "@tauri-apps/api/event";
 import { type Finding, type LoadResult } from "./lib/findings";
@@ -494,23 +494,16 @@ function App() {
     flashTimer.current = window.setTimeout(() => setHighlightedSeq(seq), 0);
   }
 
-  // Export the conformance report (FR-REP-01/02/03): pick a path, then Rust builds
-  // and writes it. `includeEventLogs` is the FR-REP-03 scope toggle.
+  // Export the conformance report (FR-REP-01/02/03): Rust asks where to save it, then
+  // builds and writes it. `includeEventLogs` is the FR-REP-03 scope toggle.
   async function exportReport(format: "json" | "html") {
     if (!pkg) return;
-    const ext = format === "html" ? "html" : "json";
-    const base = pkg.name.replace(/\.zip$/i, "");
     try {
-      const path = await save({
-        defaultPath: `${base}.report.${ext}`,
-        filters: [{ name: format.toUpperCase(), extensions: [ext] }],
-      });
-      if (!path) return; // user cancelled
-      await invoke("save_report", {
-        path,
+      const saved = await invoke<boolean>("save_report", {
         format,
         request: exportScopeRequest(exportScope, selectedSessions, includeEventLogs),
       });
+      if (!saved) return; // user cancelled
       setExportStatus(`Saved ${format.toUpperCase()} report`);
     } catch (err) {
       setExportStatus(`Export failed: ${String(err)}`);

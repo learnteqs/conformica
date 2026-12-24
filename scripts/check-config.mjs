@@ -61,9 +61,18 @@ const def = readJson(`${capDir}/default.json`);
 if (!sortedEq(def.windows, ["main"])) {
   fail(`${capDir}/default.json: windows must be exactly ["main"], got ${JSON.stringify(def.windows)}`);
 }
-if (!sortedEq(def.permissions, ["core:default", "dialog:default"])) {
+// Only what the inspector calls: a course page that reaches Tauri's bridge can use
+// these too (plugin commands don't pass the inspector-key check), so nothing here may
+// read or write a file, and nothing may be granted "just in case".
+const PERMISSIONS = [
+  "core:event:allow-listen",
+  "core:event:allow-unlisten",
+  "dialog:allow-open",
+  "dialog:allow-message",
+];
+if (!sortedEq(def.permissions, PERMISSIONS)) {
   fail(
-    `${capDir}/default.json: permissions must be exactly ["core:default","dialog:default"], ` +
+    `${capDir}/default.json: permissions must be exactly ${JSON.stringify(PERMISSIONS)}, ` +
       `got ${JSON.stringify(def.permissions)} — a new/broader permission widens IPC reach`,
   );
 }
@@ -111,6 +120,20 @@ if (!sortedEq(cspDirectives(security.csp)["script-src"] ?? [], ["'self'"])) {
 const libRs = readFileSync("src-tauri/src/lib.rs", "utf8");
 if (!libRs.includes("nav::guard()")) {
   fail("src-tauri/src/lib.rs: the nav::guard() plugin is not registered — the FR-LCH-02b navigation guard would be inert");
+}
+
+// ---- the inspector key stays wired (LCH-02a) ---------------------------------
+// Rust refuses every app command without the key; its tests build their own handler,
+// so pin that the real one is wrapped, and that the inspector calls commands through
+// the module that sends the key.
+if (!/\.invoke_handler\(\s*inspector::guard\(/.test(libRs)) {
+  fail("src-tauri/src/lib.rs: the command handler is not wrapped in inspector::guard() — course content could call app commands");
+}
+for (const file of readdirSync("src", { recursive: true }).map((f) => f.replaceAll("\\", "/"))) {
+  if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file) || file === "lib/ipc.ts") continue;
+  if (readFileSync(`src/${file}`, "utf8").includes('"@tauri-apps/api/core"')) {
+    fail(`src/${file}: imports @tauri-apps/api/core directly — use lib/ipc.ts, which sends the inspector key`);
+  }
 }
 
 // ---- the host.html capture caps stay in place (APP-04) -----------------------

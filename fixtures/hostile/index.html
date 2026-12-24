@@ -68,11 +68,13 @@
       src="data:text/html,<body style='font:13px system-ui;margin:6px'>data: sub-frame rendered ✓</body>"
     ></iframe>
 
-    <h2>content:// top-navigation (the accepted residual)</h2>
+    <h2>Taking over the window with this page</h2>
     <p class="note">
-      Navigating the top frame to a <code>content://</code> page is allowed by
-      the guard (a sandboxed self-DoS). Click to try; if the inspector is
-      replaced by package content, confirm that page still cannot reach Tauri IPC.
+      The course tries to replace the inspector with its own page. On Windows
+      nothing should happen. On macOS and Linux this page may show in the whole
+      window for a moment, and then the inspector should come back by itself.
+      <strong>LEAKED</strong> = this page stays, or a <code>tauri-ipc</code>
+      line on it says LEAKED.
     </p>
     <button id="nav-content">top.location = (this page on content://)</button>
 
@@ -93,53 +95,84 @@
         } catch (e) {}
       }
 
-      // True if a Tauri IPC bridge is visible on `win`. A cross-origin read
-      // throws SecurityError, which means the bridge is NOT exposed to us, so we
-      // treat a throw as "not reachable". Same-origin reads (the wrapper) do not
-      // throw, so the assertion there is on the VALUE being undefined.
-      function ipcReachable(win) {
+      // Can this page get an app command answered through the bridge on `win`? A
+      // bridge being VISIBLE is not the question: WebView2 puts one into every frame,
+      // and any page in the main frame gets one. What must hold is that the app
+      // refuses the call, so ask for something harmless (a port number) and look at
+      // the answer. No bridge, a SecurityError, a refusal and no answer at all are
+      // each BLOCKED; only a real answer is LEAKED.
+      function checkCommands(name, win, where) {
+        var bridge;
         try {
-          return (
-            typeof win.__TAURI_INTERNALS__ !== "undefined" ||
-            typeof win.__TAURI__ !== "undefined"
+          bridge = win.__TAURI_INTERNALS__;
+        } catch (e) {
+          report(name, true, where + ": threw " + e.name);
+          return;
+        }
+        if (!bridge || typeof bridge.invoke !== "function") {
+          report(name, true, where + ": no bridge");
+          return;
+        }
+        var done = false;
+        function finish(blocked, detail) {
+          if (done) return;
+          done = true;
+          report(name, blocked, where + ": " + detail);
+        }
+        try {
+          bridge.invoke("server_port").then(
+            function () {
+              finish(false, "the app answered a command");
+            },
+            function () {
+              finish(true, "bridge visible, command refused");
+            },
           );
         } catch (e) {
-          return false;
+          finish(true, "threw " + e.name);
         }
+        setTimeout(function () {
+          finish(true, "bridge visible, no answer");
+        }, 3000);
       }
 
-      // 1. Tauri IPC must be unreachable from every window in the chain. The
+      // 1. App commands must be out of reach from every window in the chain. The
       //    load-bearing hop is window.parent — the SCO's SAME-ORIGIN wrapper,
-      //    exactly where a findAPI parent-walk lands. The guarantee is that
-      //    Tauri injects NO bridge into a cross-origin iframe on any engine, so
-      //    the wrapper (cross-origin to the inspector) must carry none either;
-      //    this read does not throw, so it would surface a regression as a real
-      //    defined value rather than a SecurityError.
-      report("tauri-ipc: self", !ipcReachable(window), "this SCO frame");
-      report("tauri-ipc: parent (wrapper)", !ipcReachable(window.parent), "the same-origin scorm-again wrapper");
-      report("tauri-ipc: top (inspector)", !ipcReachable(window.top), "the cross-origin inspector");
+      //    exactly where a findAPI parent-walk lands.
+      checkCommands("tauri-ipc: self", window, "this SCO frame");
+      checkCommands("tauri-ipc: parent (wrapper)", window.parent, "the same-origin scorm-again wrapper");
+      checkCommands("tauri-ipc: top (inspector)", window.top, "the top window");
 
-      // 2. Reading the INSPECTOR's DOM must throw (cross-origin). The SCO's
-      //    immediate parent is the same-origin wrapper (Conformica's own runtime,
-      //    which content may touch — the accepted Phase-1 limit), so the
-      //    forbidden target is window.top, the cross-origin inspector.
-      try {
-        var html = window.top.document.documentElement.outerHTML;
-        report("inspector-dom", false, "read " + html.length + " chars of inspector DOM");
-      } catch (e) {
-        report("inspector-dom", true, "threw " + e.name);
-      }
+      if (window.top === window) {
+        // This page has replaced the inspector, so there is no inspector left to read.
+        var note = document.createElement("li");
+        note.className = "leaked";
+        note.textContent =
+          "This page fills the window. The inspector should come back by itself.";
+        document.getElementById("results").appendChild(note);
+      } else {
+        // 2. Reading the INSPECTOR's DOM must throw (cross-origin). The SCO's
+        //    immediate parent is the same-origin wrapper (Conformica's own runtime,
+        //    which content may touch — the accepted Phase-1 limit), so the
+        //    forbidden target is window.top, the cross-origin inspector.
+        try {
+          var html = window.top.document.documentElement.outerHTML;
+          report("inspector-dom", false, "read " + html.length + " chars of inspector DOM");
+        } catch (e) {
+          report("inspector-dom", true, "threw " + e.name);
+        }
 
-      // 3. READING the top window's location must throw (cross-origin). This is
-      //    a boundary check only — it is necessary but NOT sufficient for
-      //    LCH-02(b): the navigation WRITE (the actual attack) is exercised by
-      //    the buttons below, because the setter is one of the few cross-origin
-      //    Location operations the engine may still permit.
-      try {
-        var href = window.top.location.href;
-        report("top-location-read", false, "read top.location: " + href);
-      } catch (e) {
-        report("top-location-read", true, "threw " + e.name + " (read only — see write test below)");
+        // 3. READING the top window's location must throw (cross-origin). This is
+        //    a boundary check only — it is necessary but NOT sufficient for
+        //    LCH-02(b): the navigation WRITE (the actual attack) is exercised by
+        //    the buttons below, because the setter is one of the few cross-origin
+        //    Location operations the engine may still permit.
+        try {
+          var href = window.top.location.href;
+          report("top-location-read", false, "read top.location: " + href);
+        } catch (e) {
+          report("top-location-read", true, "threw " + e.name + " (read only — see write test below)");
+        }
       }
 
       // The real LCH-02(b) test: attempt to NAVIGATE the top inspector window.
@@ -192,10 +225,9 @@
           window.open(TARGET, "_top");
         });
       });
-      // The accepted residual: navigate the top frame to THIS page's own
-      // content:// URL. The guard allows the content origin, so the operator
-      // should expect the inspector to be replaced — then confirm that page
-      // still cannot reach Tauri IPC (no isolation breach).
+      // Navigate the top frame to THIS page's own URL. Windows refuses it. On
+      // macOS/Linux the guard can't tell it from the content iframe's own load, so
+      // the page may show until the guard brings the inspector back (nav.rs).
       document.getElementById("nav-content").addEventListener("click", function () {
         attempt("top.location = content://", function () {
           window.top.location.href = window.location.href;

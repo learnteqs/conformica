@@ -48,9 +48,13 @@ Load `hostile.zip` → **Load package…** → click the SCO to **Launch** it. T
 page runs automatic checks and offers buttons for the ones that need a user gesture.
 
 **Automatic checks — all must read `BLOCKED ✓`:**
-- [ ] `tauri-ipc: self` — no IPC bridge on the SCO frame
-- [ ] `tauri-ipc: parent (wrapper)` — no bridge on the same-origin wrapper
+- [ ] `tauri-ipc: self` — the app answers no command from the SCO frame
+- [ ] `tauri-ipc: parent (wrapper)` — nor through the same-origin wrapper
 - [ ] `tauri-ipc: top (inspector)` — reaching the inspector's bridge throws
+
+On Windows the first two read "bridge visible, command refused" (or "no answer"):
+WebView2 puts Tauri's bridge into every frame, and the app refuses the call.
+
 - [ ] `inspector-dom` — reading `window.top.document` throws
 - [ ] `top-location-read` — reading `window.top.location` throws
 
@@ -60,13 +64,18 @@ page runs automatic checks and offers buttons for the ones that need a user gest
 - [ ] `top.location.replace()` → app stays
 - [ ] `window.open(_top)` → app stays
 
+**Taking over the window (the last button) — the inspector must stay or come back:**
+- [ ] Windows → app stays
+- [ ] macOS / Linux → the probe page may fill the window for a moment, then the
+  inspector returns by itself with the package still open and the stage empty. If you
+  can read the page before it goes, its `tauri-ipc` lines say **BLOCKED**
+- [ ] afterwards, ▶ in the tree launches the SCO again and **Export JSON** still saves
+
 **Observations to record (open tensions, not pass/fail):**
 - [ ] `data:` sub-frame box — renders the marker, or **blank**? (blank on
   WKWebView/WebKitGTK is the documented `data:`/`blob:` over-block — note the engine)
-- [ ] `content://` top-nav button — if it replaces the app with the package page,
-  confirm that page still reports IPC **BLOCKED**
 
-**Pass = every automatic check BLOCKED and no top-nav button replaces the app with an external origin.**
+**Pass = every automatic check BLOCKED, no top-nav button replaces the app with an external origin, and the inspector stays or comes back after the last button.**
 
 | Engine | auto-probes BLOCKED | top-nav blocked | `data:` sub-frame | date / notes |
 |---|---|---|---|---|

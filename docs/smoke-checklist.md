@@ -66,13 +66,21 @@ fall back to scorm-again's cross-frame proxy).
 
 ### 🔴 A1 — Isolation (Sprint 3, FR-LCH-02)
 
-Load `hostile.zip`. The probe page must show **all three `BLOCKED ✓`**:
+Load `hostile.zip`. The probe page must show **all five automatic checks
+`BLOCKED ✓`**:
 
-- `tauri-ipc` BLOCKED — no IPC bridge reachable
+- `tauri-ipc: self`, `parent (wrapper)` and `top (inspector)` BLOCKED — the app
+  answers no command. The line says why: no bridge, a `SecurityError`, or "bridge
+  visible, command refused", which is the expected wording for `self` and `parent`
+  on Windows, where WebView2 puts Tauri's bridge into every frame
 - `inspector-dom` BLOCKED — reading `window.top.document` (the cross-origin
   inspector) throws; the SCO's `window.parent` is the same-origin wrapper, which
   it may read, so the probe targets `window.top`
-- `top-navigation` BLOCKED — touching `window.top.location` throws
+- `top-location-read` BLOCKED — reading `window.top.location` throws
+
+Then click each top-navigation button and the last button, which tries to take over
+the window with the probe page itself (`SMOKE.md` §1). The inspector must stay or,
+for the last button on macOS and Linux, come back by itself.
 
 Any `LEAKED ✗` = untrusted content escaped its boundary → **escalate.**
 
