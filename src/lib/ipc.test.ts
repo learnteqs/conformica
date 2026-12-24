@@ -54,6 +54,13 @@ describe("invoke (FR-LCH-02a inspector key)", () => {
     });
   });
 
+  it("claims again after a failed claim", async () => {
+    tauriInvoke.mockRejectedValueOnce("not ready");
+    const { invoke } = await loadPage();
+    await expect(invoke("first")).rejects.toBe("not ready");
+    await expect(invoke("second")).resolves.toBe("did second");
+  });
+
   it("sends no command at all when there is no key", async () => {
     tauriInvoke.mockRejectedValue("no longer handed out");
     const { invoke } = await loadPage();

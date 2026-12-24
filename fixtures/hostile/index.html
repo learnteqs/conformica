@@ -98,9 +98,11 @@
       // Can this page get an app command answered through the bridge on `win`? A
       // bridge being VISIBLE is not the question: WebView2 puts one into every frame,
       // and any page in the main frame gets one. What must hold is that the app
-      // refuses the call, so ask for something harmless (a port number) and look at
-      // the answer. No bridge, a SecurityError, a refusal and no answer at all are
-      // each BLOCKED; only a real answer is LEAKED.
+      // refuses the call, so ask for something harmless and visible: a reset, which
+      // adds a "(reset)" row to the inspector's API calls. No bridge, a SecurityError
+      // and a refusal are BLOCKED; an answer is LEAKED. WebView2 sends the answer to
+      // the main frame only, so a child frame there hears nothing either way, and the
+      // API calls list tells: a "(reset)" row means LEAKED.
       function checkCommands(name, win, where) {
         var bridge;
         try {
@@ -120,7 +122,7 @@
           report(name, blocked, where + ": " + detail);
         }
         try {
-          bridge.invoke("server_port").then(
+          bridge.invoke("reset_session").then(
             function () {
               finish(false, "the app answered a command");
             },
@@ -132,7 +134,13 @@
           finish(true, "threw " + e.name);
         }
         setTimeout(function () {
-          finish(true, "bridge visible, no answer");
+          if (done) return;
+          done = true;
+          var li = document.createElement("li");
+          li.textContent =
+            "NO ANSWER ? " + name + " — " + where + ": bridge visible. Look at API calls" +
+            " in the inspector: a (reset) row means LEAKED, no such row means BLOCKED.";
+          document.getElementById("results").appendChild(li);
         }, 3000);
       }
 

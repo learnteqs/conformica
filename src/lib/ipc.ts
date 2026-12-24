@@ -28,6 +28,9 @@ async function claimKey(): Promise<string> {
 
 /** Call an app command as the inspector. */
 export async function invoke<T>(command: string, args?: InvokeArgs): Promise<T> {
-  key ??= claimKey();
+  key ??= claimKey().catch((err) => {
+    key = null; // let the next command try again
+    throw err;
+  });
   return tauriInvoke<T>(command, args, { headers: { [KEY_HEADER]: await key } });
 }

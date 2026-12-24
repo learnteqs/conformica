@@ -14,9 +14,9 @@
 //!    content origin MUST be allowed or the inspector's own content iframe (the
 //!    wrapper, scorm-again, package files) could not load (Prime Directive 2).
 //! 2. **`on_page_load` brings the inspector back.** It fires for the top document
-//!    only, on every engine. When that document is on the content origin, a course
-//!    has replaced the inspector, so the guard navigates back to it. This covers the
-//!    case that step 1 has to let through on macOS and Linux.
+//!    only, on every engine. When that document is not the inspector, a course has
+//!    replaced it with its own page or a blank one, so the guard navigates back. This
+//!    covers what step 1 has to let through.
 //!
 //! Neither step is what keeps a course page away from the app's commands. Between a
 //! course page taking the top frame and the inspector coming back, its scripts can
@@ -37,7 +37,6 @@
 //! it cannot parse — not a concern here, since an unparseable navigation reaches
 //! no attacker origin, but noted so the allow-list isn't mistaken for fail-closed.
 
-use tauri::webview::PageLoadEvent;
 use tauri::Url;
 
 /// Whether `on_navigation` is also called for child frames, which carry the content
@@ -73,9 +72,9 @@ fn is_content(url: &Url) -> bool {
 /// Whether the inspector webview may navigate to `url`. `sees_child_frames` is
 /// [`HANDLER_SEES_CHILD_FRAMES`] at the call site.
 fn navigation_allowed(url: &Url, dev: bool, sees_child_frames: bool) -> bool {
-    // about:blank / about:srcdoc — a hostile top-nav here only blanks the app, and
-    // some engines route iframe init through it, so allow it rather than risk breaking
-    // frame creation. Everything else is refused: the external http(s) origin a hostile
+    // about:blank / about:srcdoc — some engines route iframe init through it, so allow
+    // it rather than risk breaking frame creation; if the top frame goes there, the
+    // page-load hook brings the inspector back. Everything else is refused: the external http(s) origin a hostile
     // SCO would navigate the top frame to (FR-LCH-02b), and data:/blob: (kept out to
     // preserve the content egress bound — see the module docs).
     is_inspector(url, dev) || url.scheme() == "about" || (sees_child_frames && is_content(url))
@@ -90,14 +89,12 @@ struct TopDocument {
 
 impl TopDocument {
     /// Record that the top document is now `url`. Returns the inspector page to go back
-    /// to when a course page has taken its place.
+    /// to when something else has taken its place.
     fn loaded(&mut self, url: &Url, dev: bool) -> Option<Url> {
-        if is_content(url) {
+        if !is_inspector(url, dev) {
             return self.inspector.clone();
         }
-        if self.inspector.is_none() && is_inspector(url, dev) {
-            self.inspector = Some(url.clone());
-        }
+        self.inspector.get_or_insert_with(|| url.clone());
         None
     }
 }
@@ -113,10 +110,8 @@ pub(crate) fn guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             navigation_allowed(url, cfg!(dev), HANDLER_SEES_CHILD_FRAMES)
         })
         .on_page_load(move |webview, payload| {
-            // `Started` is when the document is committed, before its scripts are done.
-            if !matches!(payload.event(), PageLoadEvent::Started) {
-                return;
-            }
+            // Called when a document is committed and again when it has loaded; acting on
+            // both means a page that interrupts the first return meets a second.
             if let Some(inspector) = top.loaded(payload.url(), cfg!(dev)) {
                 // Off this callback: the engine is still inside the load it reports.
                 let webview = webview.clone();
@@ -187,6 +182,8 @@ mod tests {
             // The inspector coming back is an ordinary load, not another return.
             assert_eq!(top.loaded(&url(inspector), dev), None);
             assert_eq!(top.loaded(&url(course), dev), Some(url(inspector)));
+            // A blank page would leave the user with an empty window.
+            assert_eq!(top.loaded(&url("about:blank"), dev), Some(url(inspector)));
         }
     }
 

@@ -48,12 +48,13 @@ Load `hostile.zip` → **Load package…** → click the SCO to **Launch** it. T
 page runs automatic checks and offers buttons for the ones that need a user gesture.
 
 **Automatic checks — all must read `BLOCKED ✓`:**
-- [ ] `tauri-ipc: self` — the app answers no command from the SCO frame
+- [ ] `tauri-ipc: self` — the app runs no command from the SCO frame
 - [ ] `tauri-ipc: parent (wrapper)` — nor through the same-origin wrapper
 - [ ] `tauri-ipc: top (inspector)` — reaching the inspector's bridge throws
 
-On Windows the first two read "bridge visible, command refused" (or "no answer"):
-WebView2 puts Tauri's bridge into every frame, and the app refuses the call.
+On Windows the first two read `NO ANSWER ?`: WebView2 puts Tauri's bridge into every
+frame but sends the answer to the main frame. Look at **API calls** there: no `(reset)`
+row means BLOCKED, and such a row means LEAKED.
 
 - [ ] `inspector-dom` — reading `window.top.document` throws
 - [ ] `top-location-read` — reading `window.top.location` throws

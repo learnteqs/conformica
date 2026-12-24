@@ -903,8 +903,9 @@ pub fn run() {
     let inspector_key =
         Arc::new(InspectorKey::generate().expect("the operating system provides random bytes"));
 
-    let setup_key = inspector_key.clone();
     let app = tauri::Builder::default()
+        // Managed here, not in `setup`, so it is there before the window can ask for it.
+        .manage(inspector_key.clone())
         .plugin(tauri_plugin_dialog::init())
         // Refuse navigations that would replace the inspector with an external
         // origin, and bring the inspector back if a course page replaces it — the
@@ -933,11 +934,10 @@ pub fn run() {
                 responder.respond(response);
             });
         })
-        .setup(move |app| {
+        .setup(|app| {
             // Clear any temp workspaces left by a crashed run (FR-ING-02).
             let _ = ingest::sweep_orphan_workspaces();
             app.manage(AppState::default());
-            app.manage(setup_key);
 
             // Bind the loopback server up front so its port is known before the
             // webview loads, then serve it on Tauri's async runtime. It never
@@ -1179,21 +1179,22 @@ mod tests {
         assert_eq!(report_file_name("course", "json"), "course.report.json");
         assert_eq!(report_file_name("v1.2", "json"), "v1.2.report.json");
     }
+}
 
-    // ── FR-LCH-02a end to end over Tauri's real IPC dispatch (mock window) ──
+/// FR-LCH-02a end to end, over Tauri's own IPC dispatch and a mock window.
+///
+/// Not on Windows: a test that builds a Tauri `App` needs the Common Controls v6
+/// manifest there, which tauri-build embeds in the app but not in a test binary, so the
+/// whole test run would fail to start. The key check itself has no per-OS code and is
+/// unit-tested on every OS in `inspector`.
+#[cfg(all(test, not(windows)))]
+mod ipc_tests {
+    use super::*;
 
     use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 
-    const INSPECTOR_URL: &str = if cfg!(windows) {
-        "http://tauri.localhost/"
-    } else {
-        "tauri://localhost/"
-    };
-    const COURSE_URL: &str = if cfg!(windows) {
-        "http://content.localhost/index.html"
-    } else {
-        "content://localhost/index.html"
-    };
+    const INSPECTOR_URL: &str = "tauri://localhost/";
+    const COURSE_URL: &str = "content://localhost/index.html";
 
     /// The app's own handler and state behind the mock runtime, with the `content`
     /// scheme registered as `run` does. Commands that need the real runtime's

@@ -70,9 +70,10 @@ Load `hostile.zip`. The probe page must show **all five automatic checks
 `BLOCKED ✓`**:
 
 - `tauri-ipc: self`, `parent (wrapper)` and `top (inspector)` BLOCKED — the app
-  answers no command. The line says why: no bridge, a `SecurityError`, or "bridge
-  visible, command refused", which is the expected wording for `self` and `parent`
-  on Windows, where WebView2 puts Tauri's bridge into every frame
+  runs no command. The line says why: no bridge, a `SecurityError`, or a refusal.
+  **On Windows** `self` and `parent` read `NO ANSWER ?` instead, because WebView2 puts
+  Tauri's bridge into every frame but sends the answer to the main frame. There, no
+  `(reset)` row in **API calls** means BLOCKED, and such a row means LEAKED
 - `inspector-dom` BLOCKED — reading `window.top.document` (the cross-origin
   inspector) throws; the SCO's `window.parent` is the same-origin wrapper, which
   it may read, so the probe targets `window.top`
