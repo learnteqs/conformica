@@ -33,9 +33,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version number, e.g. 0.1.0 (the build number is added for you)"
+        description: "Version number, e.g. 1.0.0 (the build number is added for you)"
         required: true
-        default: "0.1.0"
+        default: "1.0.0"
       stage:
         description: "Stage: alpha or beta get the next build number (v0.1.0-alpha.3); release is plain v0.1.0"
         type: choice
@@ -110,6 +110,9 @@ jobs:
     env:
       # Only in pre-release notes: the detailed reason for 0.1.0, a general one after it.
       PRERELEASE_WHY_GENERIC: "**Why this is a pre-release:** it has not passed the on-device release checks yet. Please report what you find in the issue tracker."
+      # Only in release notes that aren't a pre-release. Remove or reword it once the
+      # on-device sign-off in docs/release-signoff-v0.1.0.md is complete.
+      RELEASE_TESTING: "**Testing:** on-device testing of this release is still under way on macOS, Windows and Linux. Please report anything that misbehaves in the issue tracker."
       PRERELEASE_WHY_010: "**Why this is a pre-release:** the code for `v0.1.0` is complete and passes CI on macOS, Windows and Linux, but the on-device release checks are still open — the content-isolation smoke on each OS, a packet-capture zero-egress check, and the cold-start / event-latency performance pass. Please report what you find in the issue tracker."
     # Gate the build behind a protected environment: with a required reviewer on
     # the `release` environment (configured in repo Settings → Environments), the
@@ -233,7 +236,7 @@ jobs:
 
             **Not yet in this build:** the xAPI / cmi5 / AICC specs (later phases).
 
-            ${{ needs.plan.outputs.prerelease == 'true' && (needs.plan.outputs.core_version == '0.1.0' && env.PRERELEASE_WHY_010 || env.PRERELEASE_WHY_GENERIC) || '' }}
+            ${{ needs.plan.outputs.prerelease == 'true' && (needs.plan.outputs.core_version == '0.1.0' && env.PRERELEASE_WHY_010 || env.PRERELEASE_WHY_GENERIC) || env.RELEASE_TESTING }}
 
             **Code signing:** ${{ steps.notes.outputs.macos }} The **Windows** build is **not signed** — SmartScreen will warn on first open, so choose **"More info" → "Run anyway"**. **Linux** AppImage / `.deb` / `.rpm` builds are unsigned, as is normal for those formats. Nothing is uploaded; everything runs locally.
 

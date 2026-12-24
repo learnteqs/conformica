@@ -158,7 +158,7 @@ _Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-or
 
 ### Sprint 8 — Phase-1 hardening and release
 
-**Goal:** v0.1.0 ships: robust against hostile packages, verified private, packaged for three OSes.
+**Goal:** v1.0.0 (planned as v0.1.0) ships: robust against hostile packages, verified private, packaged for three OSes.
 **FRs:** APP-01 (complete), APP-03, APP-04, NFR verification.
 
 - [ ] Hostile/fuzz package suite (malformed zips, manifests, runtime call storms): zero process aborts — any package-induced crash is release-blocking (APP-04).
@@ -168,7 +168,7 @@ _Status (2026-06-10, see the LCH-02 entry in `docs/decisions.md`):_ the cross-or
 - [ ] Shell completion: native menus, about dialog with license inventory, OS file-association for package zips (APP-01, NFR-08). _(Status 2026-06-11: native menus (File/Edit/Tools/Help) wired to the existing actions; About dialog/NFR-08 done; file-association is opt-in via Tools ▸ "Register Open With for .zip" — runtime registration on Windows/Linux, with macOS honestly declining (bundle-declared only). Menu rendering + the OS registration are on-device — see `docs/SMOKE.md` §3.)_
 - [x] Packaging: installers/bundles for Windows/macOS/Linux from CI. _(2026-06-11: two workflows — `release.yml` (tag / dispatch, behind the protected `release` environment) builds a **universal-macOS `.dmg` (signed + notarized), Ubuntu-22.04 AppImage/`.deb`, and Windows `.msi`/`.exe`** via `tauri-action` into a **draft pre-release**, with accurate notes; `build.yml` runs the **same unsigned 3-OS bundle build** on demand + whenever packaging config changes, uploading the installers as workflow artifacts — so a `tauri.conf`/bundle-config regression is caught in CI (not at release time) and a build can be grabbed without cutting a release. End-to-end signing/notarization + the published draft remain the human release act — dry-run procedure in `docs/SMOKE.md` §4. Windows Authenticode signing is a separate follow-up.)_
 - [x] Docs: README build-from-source finalized (it's marked provisional), short user quickstart. _(2026-06-11: build-from-source confirmed + a "no pre-built binaries yet / CI on 3 OSes" note; added a Quickstart covering the Phase-1 SCORM load → launch → inspect → export flow.)_
-- [ ] Tag `v0.1.0` after human sign-off.
+- [ ] Release `v1.0.0` (planned as `v0.1.0`). _(2026-12-24: the maintainer chose to publish it before the human sign-off is complete; the on-device checks continue in `release-signoff-v0.1.0.md`.)_
 
 **Exit:** **FSD §6 phase gate** — every Phase-1 Must FR's acceptance tests green in CI; **human checkpoint #4** — manual smoke on all three OSes with real-world packages.
 
@@ -195,7 +195,7 @@ All three entries are dated 2026-11-28 in `docs/decisions.md`.
 | Sprint 8 — APP-03 zero egress | one packet-capture session (`SMOKE.md` §2) |
 | Sprint 8 — NFR-04 perf | cold start / event p95 / UI-during-ingest on-device (`PERF.md`) |
 | Sprint 8 — APP-01 shell completion | menus + Open-With registration per OS (`SMOKE.md` §3) |
-| Sprint 8 — tag `v0.1.0` | the filled `release-signoff-v0.1.0.md` (go/no-go) |
+| Sprint 8 — release `v1.0.0` | the filled `release-signoff-v0.1.0.md` (go/no-go) |
 
 The June macOS smoke results (`smoke-checklist.md`) predate scorm-again 3.5.0, Tauri 2.12 and the `request_valid` fix, so the macOS column of the sign-off sheet needs a fresh run too.
 
@@ -342,7 +342,7 @@ The agent stops and requests these; they are not automatable:
 | 5 | S12-03/05, S20-03/05, SES-05, LCH-04/05, UI-03 |
 | 6 | CNF-01..05, S12-04, S20-04/06, UI-04 |
 | 7 | REP-01/02/03, S20-07/08, SES-04, UI-02 (full)/06/07, ING-07 (stretch) |
-| 8 | APP-01 (complete), APP-03/04, NFR gate, release v0.1.0 |
+| 8 | APP-01 (complete), APP-03/04, NFR gate, release v1.0.0 |
 | 9 | APP-02 (CORS), LRS-06/07/09 |
 | 10 | LRS-01/02/03 |
 | 11 | LRS-04/05/08 |

@@ -132,13 +132,13 @@ The menu wiring and the file-association *construction* are unit-tested; the men
    `release` environment gate if one is set.
 2. In the macOS leg's log, confirm `codesign` succeeds and notarytool reports
    **`Accepted`**.
-3. Download the draft pre-release `.dmg` and verify on-device:
+3. Download the draft release's `.dmg` and verify on-device:
    ```bash
    spctl -a -vvv -t install /Volumes/Conformica/Conformica.app   # → accepted, source=Notarized Developer ID
    xcrun stapler validate /path/to/Conformica.app                # → The validate action worked!
    ```
 4. Delete the `v0.0.0-signtest.1` draft + tag, then build the real one: **Actions → release →
-   Run workflow** with the version (e.g. `0.1.0`) and stage (`alpha`, `beta` or `release`);
+   Run workflow** with the version (e.g. `1.0.0`) and stage (`alpha`, `beta` or `release`);
    the workflow adds the next build number (see the header of `release.yml`).
 
 - [ ] codesign + notarize Accepted &nbsp;&nbsp;[ ] `spctl` accepts on-device
@@ -181,5 +181,5 @@ nit:
   probe and open an issue; do not tag.
 - Any non-loopback connection during a session → **stop**; investigate what opened
   it before claiming local-first.
-- Record results in the tables above (or an issue) so the v0.1.0 sign-off is
+- Record results in the tables above (or an issue) so the 1.0.0 sign-off is
   auditable.

@@ -2,7 +2,7 @@
 
 > The single source of truth for any AI agent (Cowork / Claude Code) working on this project. Keep it short and high-signal — it is read every session.
 
-**Status (2026-11-28):** Phase 1 is code-complete and CI-green on all three OSes. Every remaining unticked Phase-1 box is a **human on-device check** (see the table under Sprint 8r in the sprint plan), then the `v0.1.0` sign-off and tag, which are the maintainer's. Don't start Phase 2 until `v0.1.0` is tagged.
+**Status (2026-12-24):** Phase 1 is code-complete and CI-green on all three OSes. The maintainer chose to release it as `v1.0.0` (planned as `v0.1.0`) before the on-device sign-off is complete (`docs/decisions.md` 2026-12-24). Every remaining unticked Phase-1 box is a **human on-device check** (see the table under Sprint 8r in the sprint plan) that continues after the release and is recorded in `docs/release-signoff-v0.1.0.md`. Don't start Phase 2 until `v1.0.0` is published.
 
 ## What this is
 
