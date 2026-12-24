@@ -17,7 +17,7 @@ use crate::{ingest, manifest, runtime};
 /// `tool.ruleset_version`. Bumps whenever a rule is added or its meaning changes —
 /// independently of the report's `schema_version` (document shape) and the binary
 /// version, so the corpus can grow without reshaping the report.
-pub const RULESET_VERSION: &str = "4";
+pub const RULESET_VERSION: &str = "5";
 
 /// The area a rule belongs to — which checker produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -303,6 +303,14 @@ pub const RULES: &[RuleMeta] = &[
         Attribution::Content,
     ),
     m(
+        runtime::RULE_NO_SESSION,
+        "Launched lesson never opened a SCORM session: its runtime behaviour was not tested",
+        Severity::Warning,
+        RTE,
+        RuleArea::Runtime,
+        Attribution::Content,
+    ),
+    m(
         runtime::RULE_CAPTURE_TRUNCATED,
         "Capture truncated — verdict over a partial session",
         Severity::Warning,
@@ -424,6 +432,10 @@ pub enum VerdictTier {
     /// couldn't be fully observed — it can be certified neither conformant nor
     /// non-conformant (FR-CNF-02 / Prime Directive 1).
     Indeterminate,
+    /// Nothing wrong was seen, but there was no runtime behaviour to judge: no SCO was
+    /// launched, or a launched one never opened a SCORM session. Untested is never
+    /// reported as passing (FR-CNF-02 / Prime Directive 1).
+    NotTested,
     ConformantWithWarnings,
     Conformant,
 }
@@ -439,11 +451,12 @@ pub struct Verdict {
 
 /// Pure verdict tier over a finding set (FR-CNF-02): any error → non-conformant;
 /// else a capture-truncated finding → indeterminate (the session couldn't be fully
-/// observed, so it can't be certified either way — Prime Directive 1); else any
-/// warning → conformant-with-warnings; else conformant. `info` findings don't move
-/// the tier. An observed error still dominates a truncation — a violation we *did*
+/// observed, so it can't be certified either way — Prime Directive 1); else nothing
+/// `launched` in the scope, or a launched lesson that never opened a session → not
+/// tested; else any warning → conformant-with-warnings; else conformant. `info` findings
+/// don't move the tier. An observed error still dominates a truncation — a violation we *did*
 /// see is real — so truncation only matters when there's no error.
-pub fn verdict_tier(findings: &[Finding]) -> VerdictTier {
+pub fn verdict_tier(findings: &[Finding], launched: bool) -> VerdictTier {
     // A package Conformica could not evaluate against a supported spec — a
     // recognized-but-unsupported format (cmi5/xAPI/AICC) or one it could not
     // recognize at all — yields NO conformance verdict, only Indeterminate. Checked
@@ -469,6 +482,12 @@ pub fn verdict_tier(findings: &[Finding]) -> VerdictTier {
             || f.rule_id == manifest::RULE_UNDECLARED_NS_FOREIGN
     }) {
         VerdictTier::Indeterminate
+    } else if !launched
+        || findings
+            .iter()
+            .any(|f| f.rule_id == runtime::RULE_NO_SESSION)
+    {
+        VerdictTier::NotTested
     } else if findings.iter().any(|f| f.severity == Severity::Warning) {
         VerdictTier::ConformantWithWarnings
     } else {
@@ -485,44 +504,85 @@ mod tests {
     }
 
     #[test]
+    fn untested_is_never_conformant() {
+        use VerdictTier::*;
+        let no_session = finding(runtime::RULE_NO_SESSION, Severity::Warning);
+        let warning = finding("r", Severity::Warning);
+        let error = finding("r", Severity::Error);
+        let trunc = finding(runtime::RULE_CAPTURE_TRUNCATED, Severity::Warning);
+        // Nothing launched, or a launched lesson that never opened a session.
+        assert_eq!(verdict_tier(&[], false), NotTested);
+        assert_eq!(
+            verdict_tier(std::slice::from_ref(&warning), false),
+            NotTested
+        );
+        assert_eq!(
+            verdict_tier(&[no_session.clone(), warning], true),
+            NotTested
+        );
+        // What was seen still counts.
+        assert_eq!(
+            verdict_tier(std::slice::from_ref(&error), false),
+            NonConformant
+        );
+        assert_eq!(
+            verdict_tier(&[no_session.clone(), error], true),
+            NonConformant
+        );
+        assert_eq!(verdict_tier(&[no_session, trunc], true), Indeterminate);
+    }
+
+    #[test]
     fn verdict_tier_truth_table() {
         use VerdictTier::*;
-        assert_eq!(verdict_tier(&[]), Conformant);
-        assert_eq!(verdict_tier(&[finding("r", Severity::Info)]), Conformant);
+        assert_eq!(verdict_tier(&[], true), Conformant);
         assert_eq!(
-            verdict_tier(&[finding("r", Severity::Warning)]),
+            verdict_tier(&[finding("r", Severity::Info)], true),
+            Conformant
+        );
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Warning)], true),
             ConformantWithWarnings
         );
         assert_eq!(
-            verdict_tier(&[
-                finding("r", Severity::Info),
-                finding("r", Severity::Warning)
-            ]),
+            verdict_tier(
+                &[
+                    finding("r", Severity::Info),
+                    finding("r", Severity::Warning)
+                ],
+                true
+            ),
             ConformantWithWarnings
         );
         assert_eq!(
-            verdict_tier(&[finding("r", Severity::Error)]),
+            verdict_tier(&[finding("r", Severity::Error)], true),
             NonConformant
         );
         // An error dominates regardless of accompanying warnings/info.
         assert_eq!(
-            verdict_tier(&[
-                finding("r", Severity::Warning),
-                finding("r", Severity::Error),
-                finding("r", Severity::Info),
-            ]),
+            verdict_tier(
+                &[
+                    finding("r", Severity::Warning),
+                    finding("r", Severity::Error),
+                    finding("r", Severity::Info),
+                ],
+                true
+            ),
             NonConformant
         );
         // A capture-truncated finding → Indeterminate (can't certify either way),
         // dominating warnings/info but never an observed error.
         let trunc = finding(runtime::RULE_CAPTURE_TRUNCATED, Severity::Warning);
-        assert_eq!(verdict_tier(std::slice::from_ref(&trunc)), Indeterminate);
         assert_eq!(
-            verdict_tier(&[finding("r", Severity::Warning), trunc.clone()]),
+            verdict_tier(std::slice::from_ref(&trunc), true),
             Indeterminate
         );
         assert_eq!(
-            verdict_tier(&[finding("r", Severity::Error), trunc]),
+            verdict_tier(&[finding("r", Severity::Warning), trunc.clone()], true),
+            Indeterminate
+        );
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Error), trunc], true),
             NonConformant
         );
     }
@@ -534,25 +594,34 @@ mod tests {
         // (the maintainer's case: recovery by local name is faithful, lenient LMSs run it).
         // It must NOT headline Non-conformant.
         assert_eq!(
-            verdict_tier(&[finding(manifest::RULE_UNDECLARED_NS, Severity::Warning)]),
+            verdict_tier(
+                &[finding(manifest::RULE_UNDECLARED_NS, Severity::Warning)],
+                true
+            ),
             ConformantWithWarnings
         );
         // A FOREIGN undeclared prefix → Indeterminate: recovery discarded the URI, so the
         // recovered SCORM-semantic elements can't be certified — the smaller lie than the
         // false certification a Warning tier would give.
         let foreign = finding(manifest::RULE_UNDECLARED_NS_FOREIGN, Severity::Warning);
-        assert_eq!(verdict_tier(std::slice::from_ref(&foreign)), Indeterminate);
         assert_eq!(
-            verdict_tier(&[finding("r", Severity::Warning), foreign.clone()]),
+            verdict_tier(std::slice::from_ref(&foreign), true),
+            Indeterminate
+        );
+        assert_eq!(
+            verdict_tier(&[finding("r", Severity::Warning), foreign.clone()], true),
             Indeterminate
         );
         // ...but a genuine (namespace-protected) structural error is reliable and still
         // dominates — NonConformant, not Indeterminate.
         assert_eq!(
-            verdict_tier(&[
-                finding(manifest::RULE_NO_MANIFEST, Severity::Error),
-                foreign
-            ]),
+            verdict_tier(
+                &[
+                    finding(manifest::RULE_NO_MANIFEST, Severity::Error),
+                    foreign
+                ],
+                true
+            ),
             NonConformant
         );
     }
@@ -565,25 +634,25 @@ mod tests {
         // conformance claim on a package Conformica never evaluated (Prime Directive 1).
         let unsupported = finding(ingest::RULE_FORMAT_UNSUPPORTED, Severity::Warning);
         assert_eq!(
-            verdict_tier(std::slice::from_ref(&unsupported)),
+            verdict_tier(std::slice::from_ref(&unsupported), true),
             Indeterminate
         );
         // An unrecognized format is a load Error; it must NOT masquerade as a
         // NonConformant *conformance* verdict — Conformica didn't evaluate it.
         let unrecognized = finding(ingest::RULE_FORMAT_UNRECOGNIZED, Severity::Error);
         assert_eq!(
-            verdict_tier(std::slice::from_ref(&unrecognized)),
+            verdict_tier(std::slice::from_ref(&unrecognized), true),
             Indeterminate
         );
         // The not-evaluated rule is checked first, so it wins over the error fold.
         assert_eq!(
-            verdict_tier(&[unrecognized, finding("r", Severity::Error)]),
+            verdict_tier(&[unrecognized, finding("r", Severity::Error)], true),
             Indeterminate
         );
         // It does NOT fire for an actual SCORM package (no format finding): a real
         // error there is still NonConformant.
         assert_eq!(
-            verdict_tier(&[finding("RT-NEVER-TERMINATED", Severity::Error)]),
+            verdict_tier(&[finding("RT-NEVER-TERMINATED", Severity::Error)], true),
             NonConformant
         );
     }
@@ -611,8 +680,9 @@ mod tests {
 
     #[test]
     fn registry_covers_every_area_and_is_the_expected_size() {
-        // Phase-1 rules: 10 ING + 15 VAL + 14 RT (4 lifecycle + 10 data-model). VAL gained
-        // VAL-UNDECLARED-NS-FOREIGN; RT gained RT-READONLY-WRITE (read-only write notice).
+        // Phase-1 rules: 10 ING + 15 VAL + 15 RT (5 lifecycle + 10 data-model). VAL gained
+        // VAL-UNDECLARED-NS-FOREIGN; RT gained RT-READONLY-WRITE (read-only write notice)
+        // and RT-NO-SESSION (a launched lesson that tested nothing).
         assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
         assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
         assert!(meta(manifest::RULE_UNDECLARED_NS_FOREIGN).is_some());
@@ -621,7 +691,8 @@ mod tests {
         assert!(meta(runtime::RULE_INTERACTION_RESPONSE).is_some());
         assert!(meta(runtime::RULE_READONLY_WRITE).is_some());
         assert!(meta(runtime::RULE_MASTERY_SCORE).is_some());
-        assert_eq!(RULES.len(), 40);
+        assert!(meta(runtime::RULE_NO_SESSION).is_some());
+        assert_eq!(RULES.len(), 41);
     }
 
     #[test]

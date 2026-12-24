@@ -98,7 +98,9 @@ function ConformancePanel({ verdict, findings, hasPackage, search, onJumpToEvent
         </span>
       </div>
 
-      {findings.length === 0 ? (
+      {findings.length === 0 && tier === "not-tested" ? (
+        <p className="pane__placeholder">No SCORM lesson has run yet, so only the package itself was checked.</p>
+      ) : findings.length === 0 ? (
         <p className="conformance__clean">No violations observed — see coverage below.</p>
       ) : shown.length === 0 ? (
         <p className="pane__placeholder">No findings match “{search}”.</p>

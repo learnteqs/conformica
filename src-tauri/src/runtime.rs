@@ -21,6 +21,9 @@ pub const RULE_CALL_AFTER_TERMINATE: &str = "RT-CALL-AFTER-TERMINATE";
 pub const RULE_ALREADY_INITIALIZED: &str = "RT-ALREADY-INITIALIZED";
 /// A session was initialized but ended without `Terminate`/`LMSFinish`.
 pub const RULE_NEVER_TERMINATED: &str = "RT-NEVER-TERMINATED";
+/// A launched lesson never called `Initialize` successfully, so nothing about its runtime
+/// behaviour was tested. Drives the Not tested verdict.
+pub const RULE_NO_SESSION: &str = "RT-NO-SESSION";
 /// Conformica truncated capture (a call storm or oversized values hit the
 /// per-session budget); the verdict reflects only the captured prefix (APP-04).
 pub const RULE_CAPTURE_TRUNCATED: &str = "RT-CAPTURE-TRUNCATED";
@@ -259,6 +262,63 @@ pub fn check(
     findings.extend(check_nav_requests(events));
     findings.extend(check_credit_mode(events));
     findings.extend(check_mastery_score(events, version, mastery_score));
+    if !capture_truncated {
+        findings.extend(check_untested(events));
+    }
+    findings
+}
+
+/// One `RT-NO-SESSION` for each session in `events` whose lesson was launched but never
+/// opened a SCORM session: no `Initialize` that the LMS accepted. Left out: an asset (it
+/// isn't meant to make calls; `session::launched` doesn't count it either), and a lesson
+/// that did open one in another session of `events`, since it has been tested. A
+/// lesson that has only just started is in here until it calls Initialize, because nothing has
+/// been tested yet.
+pub fn check_untested(events: &[SessionEvent]) -> Vec<Finding> {
+    untested(&by_session(events))
+}
+
+fn untested(sessions: &BTreeMap<u64, Vec<&SessionEvent>>) -> Vec<Finding> {
+    let launch = |session: &[&SessionEvent]| {
+        session
+            .iter()
+            .find(|e| e.kind == EventKind::SessionStart)
+            .map(|e| (e.seq, e.args.get(2).cloned(), e.args.get(3).cloned()))
+    };
+    let opened = |session: &[&SessionEvent]| {
+        session.iter().any(|e| {
+            e.kind == EventKind::ScormCall
+                && matches!(role(&e.function), Role::Init)
+                && e.error_code.as_deref().unwrap_or("0") == "0"
+        })
+    };
+    let tested: BTreeSet<String> = sessions
+        .values()
+        .filter(|s| opened(s))
+        .filter_map(|s| launch(s)?.1)
+        .collect();
+    let mut findings = Vec::new();
+    for (id, session) in sessions {
+        let Some((seq, item, kind)) = launch(session) else {
+            continue;
+        };
+        if opened(session)
+            || kind.as_deref() == Some("asset")
+            || item.as_ref().is_some_and(|i| tested.contains(i))
+        {
+            continue;
+        }
+        let item = item.map(|i| format!(" of item '{i}'")).unwrap_or_default();
+        findings.push(cf(
+            RULE_NO_SESSION,
+            Severity::Warning,
+            seq,
+            format!(
+                "session {id}{item} had no successful Initialize/LMSInitialize call, so its \
+                 runtime behaviour was not tested. A SCO must find the LMS API and call it."
+            ),
+        ));
+    }
     findings
 }
 
@@ -347,6 +407,16 @@ pub fn per_session(
                     }
                 }
             }
+        }
+    }
+    // An attempt doesn't fault a lesson that was tested in another session, but the
+    // session without calls still has to say that it tested nothing.
+    let truncated = events.iter().any(|e| e.kind == EventKind::CaptureTruncated);
+    for (id, session) in self::by_session(events) {
+        let findings = by_session.entry(id).or_default();
+        findings.retain(|f| f.rule_id != RULE_NO_SESSION);
+        if !truncated {
+            findings.extend(untested(&BTreeMap::from([(id, session)])));
         }
     }
     by_session
@@ -1222,7 +1292,7 @@ mod tests {
         // The verdict is Indeterminate — not Conformant/-with-warnings — and the
         // un-observable tail can't make it pass.
         assert_eq!(
-            crate::rules::verdict_tier(&findings),
+            crate::rules::verdict_tier(&findings, true),
             crate::rules::VerdictTier::Indeterminate
         );
     }
@@ -1597,6 +1667,77 @@ mod tests {
         );
     }
 
+    /// A store with one session per entry: the item launched, whether it is an asset, and
+    /// the calls it made.
+    fn launches(sessions: Vec<(&str, bool, Vec<crate::session::ScormCall>)>) -> SessionStore {
+        let mut store = SessionStore::default();
+        for (item, asset, calls) in sessions {
+            store.start_session();
+            let item = Some((item.to_string(), asset));
+            store.record_session_start("id".to_string(), "name".to_string(), item);
+            store.record_scorm(calls);
+        }
+        store
+    }
+
+    #[test]
+    fn a_launched_lesson_without_a_scorm_session_is_not_tested() {
+        use crate::rules::{verdict_tier, VerdictTier};
+        let clean = || vec![init_call(), finish_call()];
+        let last_error = crate::session::ScormCall {
+            function: "LMSGetLastError".to_string(),
+            ..init_call()
+        };
+        let refused = crate::session::ScormCall {
+            args: vec!["x".to_string()],
+            return_value: Some("false".to_string()),
+            error_code: Some("201".to_string()),
+            ..init_call()
+        };
+        let sessions_flagged = |store: &SessionStore| -> Vec<u64> {
+            per_session(store.events(), "12", None)
+                .into_iter()
+                .filter(|(_, f)| f.iter().any(|f| f.rule_id == RULE_NO_SESSION))
+                .map(|(id, _)| id)
+                .collect()
+        };
+        // (launches, findings over the attempt, sessions that say so themselves)
+        let cases = [
+            // No calls at all, and none that opens a session.
+            (vec![("a", false, vec![])], 1, vec![1]),
+            (vec![("a", false, vec![last_error])], 1, vec![1]),
+            // A refused Initialize (it takes an empty string) opens no session.
+            (vec![("a", false, vec![refused])], 1, vec![1]),
+            // Tested, and an asset, which makes no calls.
+            (vec![("a", false, clean())], 0, vec![]),
+            (vec![("a", true, vec![])], 0, vec![]),
+            // One lesson of a course made no calls: the course isn't tested.
+            (
+                vec![("a", false, clean()), ("b", false, vec![])],
+                1,
+                vec![2],
+            ),
+            // A lesson tested on a second try counts as tested; its first session doesn't.
+            (
+                vec![("a", false, vec![]), ("a", false, clean())],
+                0,
+                vec![1],
+            ),
+        ];
+        for (sessions, over_attempt, own) in cases {
+            let store = launches(sessions);
+            let findings = check(store.events(), "12", None, false);
+            assert_eq!(count(&findings, RULE_NO_SESSION), over_attempt);
+            let tier = verdict_tier(&findings, true);
+            assert_eq!(tier == VerdictTier::NotTested, over_attempt > 0);
+            assert_eq!(sessions_flagged(&store), own);
+        }
+        // Calls that were dropped can't be called missing.
+        let store = launches(vec![("a", false, vec![])]);
+        let findings = check(store.events(), "12", None, true);
+        assert_eq!(count(&findings, RULE_NO_SESSION), 0);
+    }
+
     #[test]
     fn writing_a_read_only_keyword_is_an_info_notice_not_an_interaction_error() {
         // The user-reported bug: content SET the read-only cmi.interactions._count keyword
@@ -1623,7 +1764,7 @@ mod tests {
         let findings = check(store.events(), "2004", None, false);
         assert_eq!(count(&findings, RULE_READONLY_WRITE), 1);
         assert_eq!(
-            crate::rules::verdict_tier(&findings),
+            crate::rules::verdict_tier(&findings, true),
             crate::rules::VerdictTier::Conformant
         );
     }
@@ -1692,7 +1833,7 @@ mod tests {
         assert_eq!(count(&findings, RULE_INTERACTION_RESPONSE), 1);
         assert_eq!(count(&findings, RULE_READONLY_WRITE), 0);
         assert_eq!(
-            crate::rules::verdict_tier(&findings),
+            crate::rules::verdict_tier(&findings, true),
             crate::rules::VerdictTier::NonConformant
         );
     }
