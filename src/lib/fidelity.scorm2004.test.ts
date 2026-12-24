@@ -35,6 +35,19 @@ describe("SCORM 2004 LMS fidelity", () => {
     expect(api.GetLastError()).toBe("0");
   });
 
+  it("refuses Initialize / Terminate with an argument, which opens or ends nothing", () => {
+    // RT-NEVER-TERMINATED reads the "false".
+    const fresh = new Scorm2004API({ autocommit: false }) as unknown as Api & {
+      Terminate(p: string): string;
+    };
+    expect(fresh.Initialize("x")).toBe("false");
+    expect(fresh.Initialize("")).toBe("true");
+    expect(fresh.Terminate("x")).toBe("false");
+    expect(fresh.SetValue("cmi.completion_status", "completed")).toBe("true");
+    expect(fresh.Terminate("")).toBe("true");
+    expect(fresh.GetLastError()).toBe("0");
+  });
+
   it("rejects writes to read-only elements with error 404", () => {
     for (const el of ["cmi.learner_id", "cmi.credit"]) {
       expect(api.SetValue(el, "x")).toBe("false");

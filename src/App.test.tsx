@@ -58,6 +58,8 @@ const indexOf = (id: unknown) => lessons.findIndex((l) => l.identifier === id);
 /** What happened, in order: a session began in Rust, the stage loaded a page, a call was
  * filed under a session. */
 let log: string[];
+/** The sessions that Rust was told are closed, and whether in time. */
+let closings: string[];
 /** The calls the running lesson makes as it closes. */
 let lastCalls: { function: string; args: string[]; error_code: string }[];
 /** Whether the wrapper answers when it is told to close the lesson. */
@@ -101,6 +103,9 @@ async function answer(command: string, args: Record<string, unknown> = {}): Prom
       stream(...calls.map((c) => event(c)));
       return null;
     }
+    case "session_closed":
+      closings.push(`session ${session}${args.timedOut ? " late" : ""} after ${log.length}`);
+      return null;
     case "reset_session":
       log.push("reset");
       return null;
@@ -196,6 +201,7 @@ const savedAndFinished = [
 beforeEach(async () => {
   log = [];
   lastCalls = [];
+  closings = [];
   wrapperAnswers = true;
   wrapperLoaded = true;
   duringStart = null;
@@ -276,6 +282,7 @@ it("keeps a lesson's last calls when the user terminates it or resets the attemp
   press("Terminate");
   await vi.waitFor(() => expect(document.querySelector("iframe")).toBeNull());
   expect(log).toEqual(["session 1", loadLesson1, ...savedAndFinished]);
+  await vi.waitFor(() => expect(closings).toEqual(["session 1 after 5"])); // after its last call
 
   lastCalls = [finish];
   log = [];
@@ -283,7 +290,10 @@ it("keeps a lesson's last calls when the user terminates it or resets the attemp
   await vi.waitFor(() => expect(log).toEqual(["session 2", loadLesson1]));
   press("Reset");
   await vi.waitFor(() => expect(document.querySelector("iframe")).toBeNull());
-  expect(log).toEqual(["session 2", loadLesson1, "session 2: LMSFinish ", "reset"]);
+  await vi.waitFor(() =>
+    expect(log).toEqual(["session 2", loadLesson1, "session 2: LMSFinish ", "reset"]),
+  );
+  expect(closings).toEqual(["session 1 after 5", "session 2 after 3"]); // before the reset
 });
 
 it("doesn't follow a navigation request that a lesson makes as the user closes it", async () => {
@@ -304,6 +314,7 @@ it("moves on from a lesson that won't close, and never counts its calls for the 
   press("Relaunch");
   await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1, "session 2", loadLesson1]), 8000);
   expect(document.body.textContent).toContain("did not close in time");
+  expect(closings).toEqual(["session 1 late after 2"]);
   lateFinish();
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(log).toHaveLength(4);
@@ -332,4 +343,5 @@ it("stops waiting for a lesson that the user kills", async () => {
   press("Relaunch");
   await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1, "session 2", loadLesson1]));
   expect(document.body.textContent).not.toContain("did not close in time");
+  expect(closings).toEqual([]); // the kill has its own marker
 });

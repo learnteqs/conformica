@@ -467,7 +467,10 @@ pub fn summarize_session(events: &[SessionEvent], session_id: u64) -> SessionSum
 
 fn summarize(session: &[&SessionEvent]) -> SessionSummary {
     let is = |e: &SessionEvent, names: [&str; 2]| {
-        e.kind == EventKind::ScormCall && (e.function == names[0] || e.function == names[1])
+        // One that the LMS refused opened or ended nothing.
+        e.kind == EventKind::ScormCall
+            && (e.function == names[0] || e.function == names[1])
+            && e.return_value.as_deref() != Some("false")
     };
     SessionSummary {
         call_count: session
@@ -1459,6 +1462,7 @@ mod tests {
             EventKind::SessionStart,
             EventKind::Reset,
             EventKind::ForceKill,
+            EventKind::Closed,
             EventKind::CaptureTruncated,
         ] {
             let expected = match kind {
@@ -1466,6 +1470,7 @@ mod tests {
                 EventKind::SessionStart => "session-start",
                 EventKind::Reset => "reset",
                 EventKind::ForceKill => "force-kill",
+                EventKind::Closed => "closed",
                 EventKind::CaptureTruncated => "capture-truncated",
             };
             assert_eq!(

@@ -179,7 +179,7 @@
         "seq": { "type": "integer", "minimum": 0 },
         "session_id": { "type": "integer", "minimum": 0 },
         "transport": { "type": "string" },
-        "kind": { "enum": ["scorm-call", "session-start", "reset", "force-kill", "capture-truncated"] },
+        "kind": { "enum": ["scorm-call", "session-start", "reset", "force-kill", "closed", "capture-truncated"] },
         "timestamp_ms": { "type": "integer", "minimum": 0 },
         "function": { "type": "string" },
         "args": { "type": "array", "items": { "type": "string" } },

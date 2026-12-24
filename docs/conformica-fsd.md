@@ -214,6 +214,7 @@ The user launches any launchable unit (SCO/Asset, AU) from the manifest tree; de
 The user can launch, terminate (graceful), force-kill (simulating browser close), and relaunch a unit; each launch is a new session in the store. cmi5 adds new-registration control (FR-CM5-02).
 *Acceptance:*
 - Force-kill produces a session marked abnormal-termination, and (SCORM) a finding if the content never called Terminate/LMSFinish.
+- Terminate and Reset close the unit and record its last calls, then the same finding applies at once.
 - Relaunch after a suspend (`cmi.exit=suspend` / cmi5 resume) restores state per the governing spec, and the report records the resume.
 
 **FR-LCH-05 — Learner identity configuration** (Phase 1, Must)
