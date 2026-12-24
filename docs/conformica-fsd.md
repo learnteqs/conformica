@@ -474,7 +474,7 @@ All verdicts are computed in Rust over the session store [ARCH]. Each rule is a 
 *Acceptance:* `--list-rules` (dev command) or equivalent UI surface enumerates all rules with citations; rule ids never change meaning across releases (retired ids are not reused).
 
 **FR-CNF-02 — Severity and verdict model** (Phase 1, Must)
-Findings: **error** (spec violation), **warning** (interoperability risk / SHOULD-violation), **info** (observation). Verdicts per scope (package-static, per-session, per-registration): **non-conformant** (≥1 error), **conformant with warnings**, **conformant**, always qualified by coverage (FR-CNF-03).
+Findings: **error** (spec violation), **warning** (interoperability risk / SHOULD-violation), **info** (observation). Verdicts per scope (package-static, per-session, per-registration): **non-conformant** (≥1 error), **not tested** (no error, but no SCO was launched or a launched one never called `Initialize` successfully), **conformant with warnings**, **conformant**, always qualified by coverage (FR-CNF-03).
 *Acceptance:* verdict computation is a pure function of findings+coverage, unit-tested over a truth table.
 
 **FR-CNF-03 — Coverage honesty** (Phase 1, Must)

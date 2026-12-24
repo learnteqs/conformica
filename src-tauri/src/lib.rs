@@ -393,7 +393,7 @@ struct Learner {
 }
 
 /// Begin a new SCORM session (the inspector calls this when a SCO launches) under
-/// the chosen learner identity. Records a session-start marker (FR-UI-06 audit) and
+/// the chosen learner identity. `item` is the launched manifest item. Records a session-start marker (FR-UI-06 audit) and
 /// streams it live so the launch — like reset and force-kill — is an explicit event
 /// in the log; returns the new session id.
 #[tauri::command]
@@ -401,11 +401,18 @@ fn start_scorm_session(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     learner: Learner,
+    item: String,
 ) -> Result<u64, String> {
+    let asset = state
+        .parsed_manifest
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|m| manifest::is_asset(m, &item));
     let marker = {
         let mut store = state.session.lock().unwrap();
         store.start_session();
-        store.record_session_start(learner.id, learner.name)
+        store.record_session_start(learner.id, learner.name, Some((item, asset)))
     };
     let id = marker.session_id;
     app.emit("session:events", [marker])
@@ -521,6 +528,12 @@ fn get_session_history(state: tauri::State<'_, AppState>) -> Vec<SessionHistoryE
         .iter()
         .any(|e| e.kind == session::EventKind::CaptureTruncated);
     let live = events.iter().map(|e| e.session_id).max();
+    // A session of an asset, or only a reset marker, tested nothing.
+    let launched: std::collections::BTreeSet<u64> = events
+        .iter()
+        .filter(|e| session::launched(std::slice::from_ref(e)))
+        .map(|e| e.session_id)
+        .collect();
     runtime::per_session(events, version, mastery)
         .into_iter()
         .map(|(session_id, runtime_findings)| {
@@ -546,7 +559,7 @@ fn get_session_history(state: tauri::State<'_, AppState>) -> Vec<SessionHistoryE
             SessionHistoryEntry {
                 session_id,
                 is_current: Some(session_id) == live,
-                tier: rules::verdict_tier(&all),
+                tier: rules::verdict_tier(&all, launched.contains(&session_id)),
                 summary: report::summarize_session(events, session_id),
                 errors,
                 warnings,
@@ -693,6 +706,7 @@ fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
             manifest,
             Vec::new(),
             coverage::not_evaluated(label.as_deref()),
+            false,
         );
     }
     let declares_sequencing = *state.declares_sequencing.lock().unwrap();
@@ -707,7 +721,7 @@ fn get_verdict(state: tauri::State<'_, AppState>) -> rules::Verdict {
     if declares_sequencing {
         coverage::note_sequencing(&mut coverage); // FR-S20-08
     }
-    verdict_for(load, manifest, runtime, coverage)
+    verdict_for(load, manifest, runtime, coverage, session::launched(scoped))
 }
 
 /// Assemble the coverage-qualified verdict. The tier is over every finding
@@ -720,12 +734,13 @@ fn verdict_for(
     manifest_findings: Vec<Finding>,
     runtime_findings: Vec<Finding>,
     coverage: coverage::Coverage,
+    launched: bool,
 ) -> rules::Verdict {
     let mut all = load_findings;
     all.extend(manifest_findings);
     all.extend(runtime_findings);
     rules::Verdict {
-        tier: rules::verdict_tier(&all),
+        tier: rules::verdict_tier(&all, launched),
         coverage,
     }
 }
@@ -1115,17 +1130,23 @@ mod tests {
             "corrupt zip",
         )];
         let coverage = coverage::compute_coverage(&[], "12");
-        let verdict = verdict_for(load, Vec::new(), Vec::new(), coverage);
+        let verdict = verdict_for(load, Vec::new(), Vec::new(), coverage, false);
         assert_eq!(verdict.tier, rules::VerdictTier::NonConformant);
 
-        // And with nothing wrong anywhere, it is conformant.
-        let clean = verdict_for(
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            coverage::compute_coverage(&[], "12"),
-        );
-        assert_eq!(clean.tier, rules::VerdictTier::Conformant);
+        // And with nothing wrong anywhere, it is conformant once a lesson has run, and not
+        // before.
+        let clean = |launched| {
+            verdict_for(
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                coverage::compute_coverage(&[], "12"),
+                launched,
+            )
+            .tier
+        };
+        assert_eq!(clean(true), rules::VerdictTier::Conformant);
+        assert_eq!(clean(false), rules::VerdictTier::NotTested);
     }
 
     #[test]
@@ -1141,7 +1162,7 @@ mod tests {
         let findings = rules::attributed(outcome.result.findings);
         assert!(findings.iter().any(|f| f.severity == Severity::Error));
         assert_eq!(
-            rules::verdict_tier(&findings),
+            rules::verdict_tier(&findings, false),
             rules::VerdictTier::NonConformant
         );
         let _ = std::fs::remove_dir_all(&dir);

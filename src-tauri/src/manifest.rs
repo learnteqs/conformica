@@ -527,6 +527,29 @@ fn first_launchable(items: &[Item]) -> Option<&Item> {
     None
 }
 
+/// Whether every item with this identifier launches a resource declared as an asset, which
+/// has no SCORM session. An unknown item or an undeclared type is not: it may be a SCO.
+pub fn is_asset(manifest: &Manifest, item: &str) -> bool {
+    fn refs<'a>(items: &'a [Item], id: &str, out: &mut Vec<Option<&'a str>>) {
+        for i in items {
+            if i.identifier == id && i.launch_url.is_some() {
+                out.push(i.identifierref.as_deref());
+            }
+            refs(&i.items, id, out);
+        }
+    }
+    let mut found = Vec::new();
+    for org in &manifest.organizations {
+        refs(&org.items, item, &mut found);
+    }
+    let asset = |r: &Option<&str>| {
+        manifest.resources.iter().any(|res| {
+            Some(res.identifier.as_str()) == *r && res.scorm_type == Some(ScormType::Asset)
+        })
+    };
+    !found.is_empty() && found.iter().all(asset)
+}
+
 /// Whether the package declares IMS Simple Sequencing on any item (FR-S20-08).
 /// Phase 1 does not *execute* sequencing, so a package that declares it earns an
 /// honest "not exercised" coverage notice rather than a sequencing verdict.
@@ -896,7 +919,7 @@ fn parse_resource(
     Resource {
         identifier: id_attr(el, "identifier").unwrap_or_default(),
         kind: attr_no_ns(el, "type"),
-        scorm_type: attr(el, "scormtype").as_deref().map(parse_scorm_type),
+        scorm_type: attr(el, "scormtype").as_deref().and_then(parse_scorm_type),
         href: attr_no_ns(el, "href"),
         xml_base,
         files: children(el, "file")
@@ -1088,11 +1111,15 @@ fn build_launch_url(base: Option<&str>, href: &str, parameters: Option<&str>) ->
     url
 }
 
-fn parse_scorm_type(value: &str) -> ScormType {
+/// `None` for any other value: a mistyped SCO must not pass for an asset, which isn't
+/// expected to make SCORM calls.
+fn parse_scorm_type(value: &str) -> Option<ScormType> {
     if value.eq_ignore_ascii_case("sco") {
-        ScormType::Sco
+        Some(ScormType::Sco)
+    } else if value.eq_ignore_ascii_case("asset") {
+        Some(ScormType::Asset)
     } else {
-        ScormType::Asset
+        None
     }
 }
 
@@ -1525,6 +1552,32 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].rule_id, RULE_MALFORMED_XML);
         assert_eq!(findings[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn only_items_that_launch_a_declared_asset_are_assets() {
+        let m = parse(
+            r#"<manifest identifier="m"><organizations><organization identifier="o">
+              <item identifier="sco" identifierref="s"><title>S</title></item>
+              <item identifier="part"><title>P</title>
+                <item identifier="asset" identifierref="a"><title>A</title></item></item>
+              <item identifier="undeclared" identifierref="u"><title>U</title></item>
+              <item identifier="mistyped" identifierref="x"><title>X</title></item>
+              <item identifier="twice" identifierref="a"><title>T</title></item>
+              <item identifier="twice" identifierref="s"><title>T</title></item>
+            </organization></organizations><resources>
+              <resource identifier="s" scormtype="sco" href="s.html"/>
+              <resource identifier="a" scormtype="asset" href="a.html"/>
+              <resource identifier="u" href="u.html"/>
+              <resource identifier="x" scormtype="sco " href="x.html"/>
+            </resources></manifest>"#,
+        )
+        .0
+        .unwrap();
+        assert!(is_asset(&m, "asset"));
+        for item in ["sco", "part", "undeclared", "mistyped", "twice", "missing"] {
+            assert!(!is_asset(&m, item), "{item}");
+        }
     }
 
     // XML allows each attribute once per tag, and `xmlns` is one: strict parsers refuse

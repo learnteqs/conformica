@@ -189,7 +189,8 @@ the prod CSP is a `tauri.conf.json` `csp` tweak.
 ### 🟡 Basic loads
 
 `scorm12-minimal.zip` and `scorm2004-minimal.zip` load → tree renders, format and
-version are shown, zero error findings.
+version are shown, zero error findings. Neither makes a SCORM call, so the verdict is
+**Not tested** with one warning, `RT-NO-SESSION`.
 
 ## Not yet covered
 

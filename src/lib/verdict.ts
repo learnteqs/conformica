@@ -4,6 +4,7 @@
 export type VerdictTier =
   | "non-conformant"
   | "indeterminate"
+  | "not-tested"
   | "conformant-with-warnings"
   | "conformant";
 
@@ -29,6 +30,8 @@ export function verdictLabel(tier: VerdictTier): string {
       return "Non-conformant";
     case "indeterminate":
       return "Indeterminate — not certified";
+    case "not-tested":
+      return "Not tested";
     case "conformant-with-warnings":
       return "Conformant with warnings";
     case "conformant":

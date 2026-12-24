@@ -315,6 +315,7 @@ body {
 .session-chip--non-conformant {
   border-bottom-color: #e06c6c;
 }
+.session-chip--not-tested,
 .session-chip--indeterminate {
   border-bottom-color: #8a8f9a;
 }
@@ -679,6 +680,7 @@ body {
   border-left-color: #e06c6c;
 }
 
+.verdict--not-tested,
 .verdict--indeterminate {
   border-left-color: #8a8f9a;
 }

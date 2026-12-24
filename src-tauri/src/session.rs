@@ -27,7 +27,7 @@ pub enum EventKind {
     /// A launch began (FR-UI-06 auditability): the session-control surface acted —
     /// a unit was launched with a chosen simulated-learner identity. Recorded so
     /// every state-changing control (launch-with-identity, reset, force-kill) leaves
-    /// an explicit, auditable mark; not a SCORM call (the runtime checkers ignore it).
+    /// an explicit, auditable mark. Not a SCORM call: only RT-NO-SESSION looks at it.
     SessionStart,
     /// The user reset to a fresh attempt (SES-05) — an attempt boundary.
     Reset,
@@ -136,14 +136,21 @@ impl SessionStore {
     /// with its simulated-learner identity, so the learner editor's effect — like
     /// reset and force-kill — leaves an explicit, auditable event. Call right after
     /// [`start_session`](Self::start_session) so it carries the new session id and
-    /// precedes the SCO's first call. Not a SCORM call, so the runtime checkers
-    /// ignore it; it just timestamps the launch and freezes the identity into the
-    /// record. Returns the stored marker for the live UI stream.
+    /// precedes the SCO's first call. It timestamps the launch and freezes the
+    /// identity into the record. `item` is the manifest item launched and whether it is an asset, which
+    /// makes no SCORM calls (`runtime::RULE_NO_SESSION`). Returns the stored marker for
+    /// the live UI stream.
     pub fn record_session_start(
         &mut self,
         learner_id: String,
         learner_name: String,
+        item: Option<(String, bool)>,
     ) -> SessionEvent {
+        let mut args = vec![learner_id, learner_name];
+        if let Some((identifier, asset)) = item {
+            args.push(cap_value(identifier));
+            args.push(if asset { "asset" } else { "sco" }.to_string());
+        }
         let event = SessionEvent {
             seq: self.next_seq,
             session_id: self.current_session,
@@ -151,7 +158,7 @@ impl SessionStore {
             kind: EventKind::SessionStart,
             timestamp_ms: 0,
             function: "(session start)".to_string(),
-            args: vec![learner_id, learner_name],
+            args,
             return_value: None,
             error_code: None,
         };
@@ -269,6 +276,15 @@ impl SessionStore {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+}
+
+/// Whether anything with runtime behaviour ran in these events: a call came in, or a unit
+/// that isn't a declared asset was launched.
+pub fn launched(events: &[SessionEvent]) -> bool {
+    events.iter().any(|e| match e.kind {
+        EventKind::SessionStart => e.args.get(3).is_none_or(|kind| kind != "asset"),
+        kind => kind == EventKind::ScormCall,
+    })
 }
 
 /// The slice of events belonging to the current attempt: everything after the
@@ -494,7 +510,7 @@ mod tests {
     fn session_start_marker_records_the_learner_for_audit() {
         let mut store = SessionStore::default();
         let id = store.start_session();
-        let marker = store.record_session_start("learner-7".to_string(), "Ada".to_string());
+        let marker = store.record_session_start("learner-7".to_string(), "Ada".to_string(), None);
         assert_eq!(marker.kind, EventKind::SessionStart);
         assert_eq!(marker.session_id, id);
         assert_eq!(marker.args, vec!["learner-7", "Ada"]); // FR-UI-06 audit payload

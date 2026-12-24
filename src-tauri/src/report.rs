@@ -26,7 +26,7 @@ use crate::findings::{Finding, Severity};
 use crate::ingest::Format;
 use crate::rules::{self, RuleMeta, VerdictTier};
 use crate::runtime;
-use crate::session::{current_attempt, EventKind, SessionEvent, Transport};
+use crate::session::{current_attempt, launched, EventKind, SessionEvent, Transport};
 use crate::LoadResult;
 
 /// The document SHAPE contract (FR-REP-01). Bumps only when a section/field is
@@ -262,13 +262,13 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
         coverage::note_sequencing(&mut coverage); // FR-S20-08
     }
 
-    // A truncation marker counts as "a session was attempted" — otherwise a
+    // A launch counts even if the lesson made no call: that finding has to reach the
+    // verdict. A truncation marker counts as "a session was attempted" — otherwise a
     // package whose in-scope attempt captured nothing (because the budget was
     // exhausted earlier) would be StaticOnly, and the runtime truncation finding
     // would never reach the verdict (it would read clean — Prime Directive 1).
-    let in_session = scoped
-        .iter()
-        .any(|e| e.kind == EventKind::ScormCall || e.kind == EventKind::CaptureTruncated);
+    let in_session =
+        launched(&scoped) || scoped.iter().any(|e| e.kind == EventKind::CaptureTruncated);
     let (mode, verdict_scope) = if in_session {
         (ReportMode::Session, VerdictScope::PackageSession)
     } else {
@@ -282,7 +282,7 @@ pub fn build_report(inp: &ReportInputs, generated_at: &str) -> Report {
     if matches!(verdict_scope, VerdictScope::PackageSession) {
         all.extend(runtime.iter().cloned());
     }
-    let tier = rules::verdict_tier(&all);
+    let tier = rules::verdict_tier(&all, in_session);
 
     Report {
         schema_version: SCHEMA_VERSION,
@@ -389,9 +389,15 @@ fn scoped_runtime(
                 .into_iter()
                 .filter(|(id, _)| in_scope.contains(id))
                 .flat_map(|(_, findings)| findings)
+                // Judged over the whole scope, as in a single attempt: a lesson counts as
+                // tested if any of its sessions here opened one.
+                .filter(|f| f.rule_id != runtime::RULE_NO_SESSION)
                 .collect();
             if truncated {
                 out.push(runtime::capture_truncated_finding());
+            } else {
+                let in_scope = scoped_events(events, scope);
+                out.extend(runtime::check_untested(&in_scope));
             }
             out
         }
@@ -751,6 +757,7 @@ fn tier_display(tier: &VerdictTier) -> (&'static str, &'static str) {
     match tier {
         VerdictTier::NonConformant => ("Non-conformant", "error"),
         VerdictTier::Indeterminate => ("Indeterminate — not certified", "indeterminate"),
+        VerdictTier::NotTested => ("Not tested", "indeterminate"),
         VerdictTier::ConformantWithWarnings => ("Conformant with warnings", "warning"),
         VerdictTier::Conformant => ("Conformant", "ok"),
     }
@@ -927,6 +934,7 @@ mod tests {
         ("clean", clean_inputs),
         ("rich", rich_inputs),
         ("markers", markers_inputs),
+        ("untested", untested_inputs),
     ];
 
     // APP-04 round-3 regression / Prime Directive 1: a scoped report must NOT
@@ -1018,7 +1026,7 @@ mod tests {
     fn markers_inputs() -> ReportInputs {
         let mut store = SessionStore::default();
         store.start_session();
-        store.record_session_start("learner-1".to_string(), "Pat Learner".to_string());
+        store.record_session_start("learner-1".to_string(), "Pat Learner".to_string(), None);
         store.record_scorm(vec![
             plain("LMSInitialize"),
             set("cmi.core.lesson_status", "completed", "0"),
@@ -1026,7 +1034,7 @@ mod tests {
         ]);
         store.record_reset();
         store.start_session();
-        store.record_session_start("learner-2".to_string(), "Sam Learner".to_string());
+        store.record_session_start("learner-2".to_string(), "Sam Learner".to_string(), None);
         store.record_scorm(vec![plain("LMSInitialize")]);
         store.record_force_kill();
         ReportInputs {
@@ -1054,6 +1062,60 @@ mod tests {
 
     fn session_ids(report: &Report) -> Vec<u64> {
         report.sessions.iter().map(|s| s.session_id).collect()
+    }
+
+    /// A two-lesson course: lesson `a` runs clean in session 1, lesson `b` makes no call in
+    /// session 2.
+    fn untested_inputs() -> ReportInputs {
+        let mut store = SessionStore::default();
+        for (item, calls) in [
+            ("a", vec![plain("LMSInitialize"), plain("LMSFinish")]),
+            ("b", vec![]),
+        ] {
+            store.start_session();
+            let item = Some((item.to_string(), false));
+            store.record_session_start("learner-1".to_string(), "Pat".to_string(), item);
+            store.record_scorm(calls);
+        }
+        ReportInputs {
+            events: store.events().to_vec(),
+            ..two_attempt_inputs(SessionScope::Current)
+        }
+    }
+
+    #[test]
+    fn a_report_over_an_untested_lesson_is_not_tested() {
+        let report = |sessions| {
+            let mut inputs = untested_inputs();
+            inputs.request.sessions = sessions;
+            build_report(&inputs, PINNED)
+        };
+        let ids = |ids: &[u64]| SessionScope::Ids { ids: ids.to_vec() };
+        for scope in [SessionScope::Current, SessionScope::All, ids(&[2])] {
+            let report = report(scope);
+            assert_eq!(report.verdict.tier, VerdictTier::NotTested);
+            assert_eq!(report.verdict.scope, VerdictScope::PackageSession);
+            assert_eq!(report.findings.runtime.len(), 1);
+            assert!(render_html(&report).contains("Not tested"));
+        }
+        assert_eq!(report(ids(&[1])).verdict.tier, VerdictTier::Conformant);
+
+        // Only an asset launched: the lessons beside it haven't been tested.
+        let mut store = SessionStore::default();
+        store.start_session();
+        let item = Some(("intro".to_string(), true));
+        store.record_session_start("learner-1".to_string(), "Pat".to_string(), item);
+        let mut inputs = untested_inputs();
+        inputs.events = store.events().to_vec();
+        let asset = build_report(&inputs, PINNED);
+        assert_eq!(asset.verdict.tier, VerdictTier::NotTested);
+
+        // Nothing launched at all.
+        let mut inputs = untested_inputs();
+        inputs.events.clear();
+        let report = build_report(&inputs, PINNED);
+        assert_eq!(report.verdict.tier, VerdictTier::NotTested);
+        assert_eq!(report.verdict.scope, VerdictScope::Package);
     }
 
     #[test]
@@ -1195,7 +1257,8 @@ mod tests {
             // The published recompute algorithm: union the finding groups named by
             // verdict.scope, then any ING-FORMAT-UNSUPPORTED/UNRECOGNIZED →
             // indeterminate (not evaluated against a supported spec); else any error →
-            // non-conformant; else RT-CAPTURE-TRUNCATED → indeterminate; else any
+            // non-conformant; else RT-CAPTURE-TRUNCATED → indeterminate; else scope
+            // "package" (nothing launched) or RT-NO-SESSION → not-tested; else any
             // warning → conformant-with-warnings; else conformant.
             let scope = v["verdict"]["scope"].as_str().unwrap();
             let take = |p: &serde_json::Value| -> Vec<Finding> {
@@ -1224,6 +1287,12 @@ mod tests {
                 "non-conformant"
             } else if indeterminate_post_error {
                 "indeterminate"
+            } else if scope == "package"
+                || union
+                    .iter()
+                    .any(|f| f.rule_id == crate::runtime::RULE_NO_SESSION)
+            {
+                "not-tested"
             } else if has(Severity::Warning) {
                 "conformant-with-warnings"
             } else {

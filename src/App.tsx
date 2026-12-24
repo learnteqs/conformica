@@ -457,7 +457,10 @@ function App() {
     setLastLaunch(target);
     setViewingSession(null); // a new launch returns the view to the live session
     // Pass the learner so Rust records the session-start audit marker (UI-06).
-    const session = await invoke<number>("start_scorm_session", { learner }).catch(() => null);
+    const session = await invoke<number>("start_scorm_session", {
+      learner,
+      item: target.identifier,
+    }).catch(() => null);
     if (!isLatest()) return;
     changeStage({
       target,
@@ -1089,7 +1092,11 @@ function App() {
                     ? `${event.args[1] || "—"} (${event.args[0] || "—"})`
                     : null;
                 return (
-                  <li key={event.seq} className={`call call--marker call--${event.kind}`}>
+                  <li
+                    key={event.seq}
+                    id={`call-${event.seq}`}
+                    className={`call call--marker call--${event.kind}`}
+                  >
                     <span className="call__fn">{event.function}</span>
                     {launchLearner && <span className="call__args">learner: {launchLearner}</span>}
                   </li>
