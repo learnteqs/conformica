@@ -433,7 +433,7 @@ pub fn detect_format(root: &Path) -> (Option<Format>, Vec<Finding>) {
                         RULE_FORMAT_MANIFEST_UNREADABLE,
                         Severity::Warning,
                         format!(
-                            "imsmanifest.xml is present but could not be read as text: {err}. Conformica reads manifests in UTF-8 and UTF-16, the two encodings XML requires every parser to read"
+                            "imsmanifest.xml is present but could not be read: {err}. Conformica reads manifests in UTF-8 and UTF-16, the two encodings XML requires every parser to read"
                         ),
                     )
                     .with_location(Location::file("imsmanifest.xml")),
@@ -835,8 +835,8 @@ mod tests {
             utf16.extend_from_slice(&unit.to_le_bytes());
         }
         utf16.resize(MAX_MANIFEST_BYTES as usize - 2, 0);
-        for pair in utf16[2 + head.len() * 2..].chunks_exact_mut(2) {
-            pair.copy_from_slice(&u16::from(b'x').to_le_bytes());
+        for pair in utf16[2 + head.len() * 2..].as_chunks_mut::<2>().0 {
+            *pair = u16::from(b'x').to_le_bytes();
         }
         for unit in "𝄞--></manifest>".encode_utf16() {
             utf16.extend_from_slice(&unit.to_le_bytes());

@@ -43,6 +43,15 @@ pub struct XmlText {
 /// dropped instead of failing the read. The error says why the bytes are not
 /// text in the encoding they were read in.
 pub fn decode(bytes: &[u8], complete: bool) -> Result<XmlText, String> {
+    // UTF-32 first: its little-endian byte order mark begins like UTF-16's.
+    // Appendix F lists these four-byte patterns; XML doesn't require UTF-32.
+    if let [0xFF, 0xFE, 0x00, 0x00, ..]
+    | [0x00, 0x00, 0xFE, 0xFF, ..]
+    | [0x3C, 0x00, 0x00, 0x00, ..]
+    | [0x00, 0x00, 0x00, 0x3C, ..] = bytes
+    {
+        return Err("it looks like UTF-32, which XML doesn't require parsers to read".to_string());
+    }
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return utf8(rest, complete, true);
     }
@@ -84,17 +93,18 @@ fn utf8(bytes: &[u8], complete: bool, bom: bool) -> Result<XmlText, String> {
 }
 
 fn utf16(bytes: &[u8], encoding: Encoding, complete: bool, bom: bool) -> Result<XmlText, String> {
-    let (pairs, odd) = (bytes.chunks_exact(2), bytes.len() % 2 == 1);
-    if odd && complete {
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    if !rest.is_empty() && complete {
         return Err(format!(
             "it looks like {} but has an odd number of bytes",
             encoding.label()
         ));
     }
     let mut units: Vec<u16> = pairs
+        .iter()
         .map(|p| match encoding {
-            Encoding::Utf16Be => u16::from_be_bytes([p[0], p[1]]),
-            _ => u16::from_le_bytes([p[0], p[1]]),
+            Encoding::Utf16Be => u16::from_be_bytes(*p),
+            _ => u16::from_le_bytes(*p),
         })
         .collect();
     // A capped read can stop between the two halves of a surrogate pair.
@@ -117,6 +127,8 @@ fn utf16(bytes: &[u8], encoding: Encoding, complete: bool, bom: bool) -> Result<
 /// The value of `encoding` in the XML declaration at the start of `text`, if
 /// there is a declaration and it names one.
 pub fn declared_encoding(text: &str) -> Option<&str> {
+    // A second byte order mark, which parsers skip too.
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let rest = text.strip_prefix("<?xml")?;
     if !rest.starts_with(|c: char| c.is_ascii_whitespace()) {
         return None;
@@ -142,22 +154,41 @@ pub fn declared_encoding(text: &str) -> Option<&str> {
 /// read in, or `None` when they agree. Each case is a fatal error under XML 1.0
 /// §4.3.3: a declaration naming an encoding other than the one used, or UTF-16
 /// with neither a byte order mark nor a declaration (an entity with neither must
-/// be UTF-8). A UTF-8 file that declares a single-byte encoding is not checked:
-/// its bytes can't tell the two apart.
+/// be UTF-8). A UTF-8 file that declares an ASCII-based single-byte encoding is
+/// not checked: its bytes can't tell the two apart.
 ///
 /// Missing byte order marks on a file that declares UTF-16 are let through:
-/// common parsers read such files, and only a contradiction is reported.
+/// common parsers read such files, and only a contradiction is reported. Names
+/// count as UTF-16 when IANA registers them for it (aliases included, as §4.3.3
+/// asks) or common parsers accept them (`UTF16`, `UCS2`).
 pub fn declaration_mismatch(xml: &XmlText) -> Option<String> {
     let declared = declared_encoding(&xml.text);
     let name = declared.map(|d| d.trim().to_ascii_uppercase());
     let utf16_family = |n: &str| {
         matches!(
             n,
-            "UTF-16" | "UTF-16LE" | "UTF-16BE" | "UCS-2" | "ISO-10646-UCS-2"
+            "UTF-16"
+                | "UTF-16LE"
+                | "UTF-16BE"
+                | "UTF16"
+                | "UCS-2"
+                | "UCS2"
+                | "ISO-10646-UCS-2"
+                | "CSUNICODE"
+                | "CSUTF16"
+                | "CSUTF16LE"
+                | "CSUTF16BE"
+        )
+    };
+    // Encodings whose `<?xml` doesn't look like UTF-8's `3C 3F 78 6D` either.
+    let utf32_family = |n: &str| {
+        matches!(
+            n,
+            "UTF-32" | "UTF-32LE" | "UTF-32BE" | "UCS-4" | "ISO-10646-UCS-4" | "CSUCS4" | "CSUTF32"
         )
     };
     match (xml.encoding, name.as_deref()) {
-        (Encoding::Utf8, Some(n)) if utf16_family(n) => Some(format!(
+        (Encoding::Utf8, Some(n)) if utf16_family(n) || utf32_family(n) => Some(format!(
             "its XML declaration says encoding=\"{}\", but the file is UTF-8",
             declared.unwrap_or_default()
         )),
@@ -168,13 +199,12 @@ pub fn declaration_mismatch(xml: &XmlText) -> Option<String> {
             xml.encoding.label()
         )),
         (_, None) => None,
-        (Encoding::Utf16Le, Some("UTF-16BE")) | (Encoding::Utf16Be, Some("UTF-16LE")) => {
-            Some(format!(
-                "its XML declaration says encoding=\"{}\", but the file is {}",
-                declared.unwrap_or_default(),
-                xml.encoding.label()
-            ))
-        }
+        (Encoding::Utf16Le, Some("UTF-16BE" | "CSUTF16BE"))
+        | (Encoding::Utf16Be, Some("UTF-16LE" | "CSUTF16LE")) => Some(format!(
+            "its XML declaration says encoding=\"{}\", but the file is {}",
+            declared.unwrap_or_default(),
+            xml.encoding.label()
+        )),
         (_, Some(n)) if utf16_family(n) => None,
         (_, Some(_)) => Some(format!(
             "its XML declaration says encoding=\"{}\", but the file is {}",
@@ -264,6 +294,27 @@ mod tests {
     }
 
     #[test]
+    fn utf32_is_refused_with_its_name_not_misread_as_utf16() {
+        let utf32 = |s: &str, bom: &[u8], be: bool| {
+            let mut out = bom.to_vec();
+            for c in s.chars() {
+                let c = c as u32;
+                out.extend_from_slice(&if be { c.to_be_bytes() } else { c.to_le_bytes() });
+            }
+            out
+        };
+        for bytes in [
+            utf32("<a/>", &[0xFF, 0xFE, 0, 0], false),
+            utf32("<a/>", &[], false),
+            utf32("<a/>", &[0, 0, 0xFE, 0xFF], true),
+            utf32("<a/>", &[], true),
+        ] {
+            let err = decode(&bytes, true).unwrap_err();
+            assert!(err.contains("UTF-32"), "{err}");
+        }
+    }
+
+    #[test]
     fn a_capped_read_drops_a_character_cut_off_at_the_end() {
         // UTF-8: "é" is two bytes; keep only its first.
         let cut = decode(b"<a>\xC3", false).unwrap();
@@ -329,6 +380,18 @@ mod tests {
         assert!(declaration_mismatch(&bare)
             .unwrap()
             .contains("without a byte order mark"));
+        // UTF-8 bytes that claim UTF-32, and a second byte order mark before the declaration.
+        for doc in [
+            "<?xml version='1.0' encoding='UTF-32'?><a/>",
+            "\u{FEFF}<?xml version='1.0' encoding='UTF-16'?><a/>",
+        ] {
+            assert!(
+                declaration_mismatch(&decode(doc.as_bytes(), true).unwrap()).is_some(),
+                "{doc}"
+            );
+        }
+        let doubled = utf16le("\u{FEFF}<?xml version='1.0' encoding='UTF-8'?><a/>", true);
+        assert!(declaration_mismatch(&decode(&doubled, true).unwrap()).is_some());
     }
 
     #[test]
@@ -352,6 +415,9 @@ mod tests {
             "<?xml version=\"1.0\"?><a/>",
             "<?xml version='1.0' encoding='utf-16'?><a/>",
             "<?xml version='1.0' encoding='UTF-16LE'?><a/>",
+            "<?xml version='1.0' encoding='csUnicode'?><a/>",
+            "<?xml version='1.0' encoding='csUTF16LE'?><a/>",
+            "<?xml version='1.0' encoding='UCS2'?><a/>",
         ] {
             let xml = decode(&utf16le(doc, true), true).unwrap();
             assert_eq!(declaration_mismatch(&xml), None, "{doc}");
