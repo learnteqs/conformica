@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica asks-to-leave self-test (1.2)</title>
+    <style>
+      body {
+        font: 14px/1.6 system-ui, sans-serif;
+        padding: 1rem;
+      }
+      li.ok {
+        color: #137333;
+      }
+      li.bad {
+        color: #c5221f;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Conformica asks-to-leave self-test (SCORM 1.2)</h1>
+    <p>Asks "Leave this page?" when it is closed, and calls <code>LMSFinish</code> only
+      once the page really goes. Click <strong>in this page first</strong>: on Windows a
+      page may only ask after that. Then use <strong>Terminate</strong>,
+      <strong>Reset</strong> or <strong>Relaunch</strong>. The macOS webview never asks.</p>
+    <ul id="log"></ul>
+    <script>
+      function findAPI(win) {
+        var n = 0;
+        while (win.API == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        li.className = ok ? "ok" : "bad";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 1.2 API not found via the parent walk", false);
+      } else {
+        var init = API.LMSInitialize("");
+        line("LMSInitialize → " + init, init === "true");
+        var set = API.LMSSetValue("cmi.core.lesson_status", "incomplete");
+        line("LMSSetValue(lesson_status, incomplete) → " + set, set === "true");
+        window.addEventListener("beforeunload", function (event) {
+          event.preventDefault();
+          event.returnValue = "Leave this page?"; // engines before preventDefault() counted
+        });
+        window.addEventListener("pagehide", function () {
+          API.LMSFinish("");
+        });
+        line("running: click in this page, then Terminate, Reset or Relaunch", true);
+      }
+    </script>
+  </body>
+</html>

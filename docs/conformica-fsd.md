@@ -215,6 +215,7 @@ The user can launch, terminate (graceful), force-kill (simulating browser close)
 *Acceptance:*
 - Force-kill produces a session marked abnormal-termination, and (SCORM) a finding if the content never called Terminate/LMSFinish.
 - Terminate and Reset close the unit and record its last calls, then the same finding applies at once.
+- If the unit asks "Leave this page?" as it is closed, Conformica waits for the answer. If the user stays, the unit keeps running and the action that would have closed it doesn't happen.
 - Relaunch after a suspend (`cmi.exit=suspend` / cmi5 resume) restores state per the governing spec, and the report records the resume.
 
 **FR-LCH-05 — Learner identity configuration** (Phase 1, Must)

@@ -5,6 +5,15 @@ All notable changes to Conformica are documented here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
+  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
+  was still open, and its last calls were lost. Choosing to stay removed it as well, and
+  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
+  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
+  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
+  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
 
 ## [1.0.2] — 2026-12-25
 
