@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["app"],
+    "category": "DeveloperTool",
+    "copyright": "© 2026 Learnteq Solutions"
+  }
+}

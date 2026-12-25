@@ -514,7 +514,7 @@ xAPI/cmi5/AICC reports use the same schema and HTML template — spec-specific c
 One main window (Tauri), native menus with standard items (open, export, quit, about incl. licenses), OS file-association/drag-drop integration. Windows, macOS, Linux.
 *Acceptance:* CI builds on all three platforms; webview-driven UI smoke (WebDriver) runs on Windows and Linux, while macOS coverage is build + headless unit/integration suites plus the manual multi-OS smoke checkpoints (Apple ships no official WebDriver for WKWebView).
 
-**FR-APP-02 — Loopback-only HTTP server** (Phases 1–3, Must)
+**FR-APP-02 — Loopback-only HTTP server** (Phases 1–3, Must; not started in the Mac App Store version until Phase 2, see the 2026-12-25 entry in `decisions.md`)
 The axum server binds `127.0.0.1` on an ephemeral port, chosen at startup and handed to the webview [ARCH]; it never binds non-loopback interfaces; CORS is configured for the per-platform custom-scheme origin(s) (incl. preflight) from Phase 2 — the custom-scheme origin differs by OS (`scheme://localhost` on macOS/Linux, `https://scheme.localhost` on Windows), so the allow-list must cover each build target's form.
 *Acceptance:* the server binds a loopback address only — asserted structurally (the configured bind address is `127.0.0.1`, and the listener is not reachable on the host's LAN address from within the same process), since a true cross-host connection test is environment-dependent in CI; `/health` responds in Phase 1; xAPI preflight (OPTIONS with auth/version headers) succeeds in Phase 2.
 

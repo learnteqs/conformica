@@ -1,0 +1,112 @@
+name: mac-app-store
+
+# Makes the .pkg for the Mac App Store. It never publishes or uploads anything: the
+# package is a workflow artifact that the maintainer sends to App Store Connect with
+# Apple's Transporter app. It is separate from release.yml and touches no release.
+#
+# Run it from the Actions tab. It reads three secrets of its own (MAC_APP_STORE_*) from
+# the `release` environment; the Developer ID ones that release.yml uses don't fit here.
+# A pull request that changes the packaging runs only the first job, which builds the app
+# and tries it in the App Sandbox.
+# See packaging/mac-app-store/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, three numbers, e.g. 1.0.2: the version you made in App Store Connect"
+        required: true
+  pull_request:
+    paths:
+      - "packaging/mac-app-store/**"
+      - "src-tauri/src/mac.rs"
+      - ".github/workflows/mac-app-store.yml"
+
+concurrency:
+  group: mac-app-store-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version || '1.0.0' }}
+      # App Store Connect refuses a build number that it has seen, so each run has the next one.
+      BUILD: ${{ github.run_number }}
+      BUNDLES: src-tauri/target/universal-apple-darwin/release/bundle/macos
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          rustflags: ""
+
+      - name: Add macOS universal targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Stamp the version
+        run: node scripts/release-version.mjs stamp "$VERSION" "$VERSION"
+
+      - name: Build the app
+        run: >
+          npm run tauri build --
+          --target universal-apple-darwin
+          --config packaging/mac-app-store/tauri.conf.json
+          --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$BUILD\"}}}"
+          --no-sign
+
+      - name: Try it in the App Sandbox
+        run: ./packaging/mac-app-store/test-sandbox.sh "$BUNDLES/Conformica.app"
+
+      # A .tar keeps the program's executable bit, which an artifact on its own loses.
+      - name: Pack the app for the next job
+        run: tar -cf Conformica.app.tar -C "$BUNDLES" Conformica.app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: conformica-app-unsigned
+          path: Conformica.app.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # A job of its own, so nothing but build-pkg.sh and Apple's tools runs with the secrets.
+  package:
+    if: github.event_name == 'workflow_dispatch'
+    needs: app
+    runs-on: macos-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: conformica-app-unsigned
+
+      - name: Sign the app and pack it
+        env:
+          VERSION: ${{ inputs.version }}
+          CERTIFICATE: ${{ secrets.MAC_APP_STORE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_APP_STORE_CERTIFICATE_PASSWORD }}
+          PROVISIONING_PROFILE: ${{ secrets.MAC_APP_STORE_PROVISIONING_PROFILE }}
+        run: |
+          tar -xf Conformica.app.tar
+          ./packaging/mac-app-store/build-pkg.sh Conformica.app "pkg-out/Conformica_${VERSION}_mac-app-store.pkg"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: conformica-mac-app-store
+          path: pkg-out/*.pkg
+          if-no-files-found: error
+          retention-days: 14
