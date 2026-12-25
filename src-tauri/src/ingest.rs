@@ -17,6 +17,7 @@ use tempfile::{Builder, TempDir};
 use zip::ZipArchive;
 
 use crate::findings::{Finding, Location, Severity};
+use crate::xmltext;
 
 /// A path-traversal ("zip-slip") entry escaping the package root — fatal.
 pub const RULE_ZIP_SLIP: &str = "ING-ZIP-SLIP";
@@ -32,7 +33,7 @@ pub const RULE_ENTRY_UNREADABLE: &str = "ING-ENTRY-UNREADABLE";
 pub const RULE_ARCHIVE_TOO_LARGE: &str = "ING-ARCHIVE-TOO-LARGE";
 /// The package file could not be hashed for its identity (FR-SES-03).
 pub const RULE_HASH_UNREADABLE: &str = "ING-HASH-UNREADABLE";
-/// `imsmanifest.xml` is present but could not be read as UTF-8 text.
+/// `imsmanifest.xml` is present but could not be read as UTF-8 or UTF-16 text.
 pub const RULE_FORMAT_MANIFEST_UNREADABLE: &str = "ING-FORMAT-MANIFEST-UNREADABLE";
 
 /// Output ceiling for one extraction. A declared `uncompressed_size` cannot be
@@ -274,13 +275,18 @@ fn extract_entries_bounded<R: Read + Seek>(
     Ok(findings)
 }
 
-/// Read up to `cap` bytes of a file as UTF-8 text. Fails on an I/O error or
-/// non-UTF-8 content (e.g. a UTF-16 manifest) so the caller can report it
-/// rather than silently treating the file as empty.
-fn read_text_capped(path: &Path, cap: u64) -> io::Result<String> {
-    let mut buf = String::new();
-    fs::File::open(path)?.take(cap).read_to_string(&mut buf)?;
-    Ok(buf)
+/// Read up to `cap` bytes of an XML file as text, in UTF-8 or UTF-16 (see
+/// `xmltext`). Fails on an I/O error or bytes that aren't text in the encoding
+/// they tell, so the caller can report it rather than silently treating the file
+/// as empty. A character cut off by the cap is dropped, not an error.
+fn read_xml_capped(path: &Path, cap: u64) -> Result<String, String> {
+    let mut buf = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(cap + 1).read_to_end(&mut buf))
+        .map_err(|err| err.to_string())?;
+    let complete = buf.len() as u64 <= cap;
+    buf.truncate(cap as usize);
+    xmltext::decode(&buf, complete).map(|xml| xml.text)
 }
 
 fn archive_finding(message: String) -> Finding {
@@ -417,7 +423,7 @@ pub fn detect_format(root: &Path) -> (Option<Format>, Vec<Finding>) {
     let mut findings = Vec::new();
 
     let format = if root.join("imsmanifest.xml").is_file() {
-        match read_text_capped(&root.join("imsmanifest.xml"), MAX_MANIFEST_BYTES) {
+        match read_xml_capped(&root.join("imsmanifest.xml"), MAX_MANIFEST_BYTES) {
             Ok(manifest) => Some(Format::Scorm {
                 version: detect_scorm_version(&manifest),
             }),
@@ -427,7 +433,7 @@ pub fn detect_format(root: &Path) -> (Option<Format>, Vec<Finding>) {
                         RULE_FORMAT_MANIFEST_UNREADABLE,
                         Severity::Warning,
                         format!(
-                            "imsmanifest.xml is present but could not be read as UTF-8 text (it may be UTF-16 or another encoding; Conformica currently reads UTF-8 manifests only): {err}"
+                            "imsmanifest.xml is present but could not be read: {err}. Conformica reads manifests in UTF-8 and UTF-16, the two encodings XML requires every parser to read"
                         ),
                     )
                     .with_location(Location::file("imsmanifest.xml")),
@@ -736,25 +742,114 @@ mod tests {
         assert_eq!(fs::read(dest.path().join("big.bin")).unwrap(), data);
     }
 
-    #[test]
-    fn utf16_manifest_is_flagged_not_silently_supported() {
-        // A UTF-16 manifest isn't valid UTF-8 → a finding, not a silent
-        // "supported SCORM" with zero findings.
-        let mut bytes = vec![0xFF, 0xFE]; // UTF-16 LE BOM
-        for unit in "<manifest/>".encode_utf16() {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("imsmanifest.xml"), &bytes).unwrap();
+    /// Extract the hand-rolled fixture `fixtures/<name>` through the real zip path.
+    fn extract_fixture(name: &str) -> Workspace {
+        let zip = crate::testsupport::build_fixture_zip(name);
+        let (ws, findings) = extract_zip(zip.path()).expect("fixture extracts");
+        assert!(findings.is_empty(), "{name}: {findings:?}");
+        ws
+    }
 
+    #[test]
+    fn utf16_manifests_are_detected_like_utf8_ones() {
+        // FR-ING-03 over real packages whose manifest is UTF-16, in both byte
+        // orders: the same format and version as UTF-8, and no finding.
+        let cases = [
+            (
+                "scorm2004/utf16",
+                ScormVersion::V2004 {
+                    edition: Some("4th Edition".to_string()),
+                },
+            ),
+            ("scorm12/utf16-be", ScormVersion::V12),
+            // The declaration is wrong, but the bytes still tell the encoding.
+            ("scorm12/encoding-mismatch", ScormVersion::V12),
+        ];
+        for (name, version) in cases {
+            let ws = extract_fixture(name);
+            let manifest = fs::read(ws.path().join("imsmanifest.xml")).unwrap();
+            assert!(manifest.starts_with(&[0xFF, 0xFE]) || manifest.starts_with(&[0xFE, 0xFF]));
+            let (format, findings) = detect_format(ws.path());
+            assert_eq!(format, Some(Format::Scorm { version }), "{name}");
+            assert!(findings.is_empty(), "{name}: {findings:?}");
+        }
+    }
+
+    #[test]
+    fn undecodable_manifest_is_still_flagged_not_silently_supported() {
+        // Bytes that are neither UTF-8 nor UTF-16 → a finding, not a silent
+        // "supported SCORM" with zero findings.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("imsmanifest.xml"),
+            b"<manifest>\xFF\xFE</manifest>",
+        )
+        .unwrap();
         let (format, findings) = detect_format(dir.path());
         assert!(matches!(format, Some(Format::Scorm { .. })));
+        let finding = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_FORMAT_MANIFEST_UNREADABLE)
+            .expect("an unreadable manifest must produce a finding");
         assert!(
-            findings
-                .iter()
-                .any(|f| f.rule_id == RULE_FORMAT_MANIFEST_UNREADABLE),
-            "an unreadable manifest must produce a finding"
+            finding.message.contains("UTF-8 and UTF-16"),
+            "{}",
+            finding.message
         );
+
+        // A UTF-16 byte order mark followed by a broken surrogate pair.
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in [0x3C, 0xDC00, 0x3E] {
+            bytes.extend_from_slice(&u16::to_le_bytes(unit));
+        }
+        fs::write(dir.path().join("imsmanifest.xml"), &bytes).unwrap();
+        let (_, findings) = detect_format(dir.path());
+        assert!(findings
+            .iter()
+            .any(|f| f.rule_id == RULE_FORMAT_MANIFEST_UNREADABLE));
+    }
+
+    #[test]
+    fn a_manifest_longer_than_the_detection_cap_is_cut_between_characters() {
+        // Detection reads the first MAX_MANIFEST_BYTES. A character split by that
+        // cap must not make the manifest "unreadable": in UTF-8 ("é" across the
+        // cap) and in UTF-16 (a surrogate pair across it).
+        let head = "<manifest><metadata><schemaversion>1.2</schemaversion></metadata><!--";
+        let dir = tempfile::tempdir().unwrap();
+
+        let mut utf8 = head.as_bytes().to_vec();
+        utf8.resize(MAX_MANIFEST_BYTES as usize - 1, b'x');
+        utf8.extend_from_slice("é--></manifest>".as_bytes());
+        fs::write(dir.path().join("imsmanifest.xml"), &utf8).unwrap();
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(
+            format,
+            Some(Format::Scorm {
+                version: ScormVersion::V12
+            })
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let mut utf16: Vec<u8> = vec![0xFF, 0xFE];
+        for unit in head.encode_utf16() {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        utf16.resize(MAX_MANIFEST_BYTES as usize - 2, 0);
+        for pair in utf16[2 + head.len() * 2..].as_chunks_mut::<2>().0 {
+            *pair = u16::from(b'x').to_le_bytes();
+        }
+        for unit in "𝄞--></manifest>".encode_utf16() {
+            utf16.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(dir.path().join("imsmanifest.xml"), &utf16).unwrap();
+        let (format, findings) = detect_format(dir.path());
+        assert_eq!(
+            format,
+            Some(Format::Scorm {
+                version: ScormVersion::V12
+            })
+        );
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     /// Build an in-memory zip from `(name, bytes)` entries, writing names

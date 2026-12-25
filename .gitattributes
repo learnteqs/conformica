@@ -11,3 +11,9 @@ src-tauri/runtime/scorm-again.LICENSE  -text
 # git autocrlf) can't make a golden "drift" from the LF the engine serializes.
 fixtures/sessions/*.json               text eol=lf
 fixtures/reports/*.json                text eol=lf
+
+# UTF-16 manifests (FR-VAL-01): their exact bytes are the fixture. Never EOL-convert
+# or diff them as text.
+fixtures/scorm2004/utf16/imsmanifest.xml          binary
+fixtures/scorm12/utf16-be/imsmanifest.xml         binary
+fixtures/scorm12/encoding-mismatch/imsmanifest.xml binary
