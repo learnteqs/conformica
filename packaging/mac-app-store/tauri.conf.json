@@ -3,6 +3,9 @@
   "bundle": {
     "targets": ["app"],
     "category": "DeveloperTool",
-    "copyright": "© 2026 Learnteq Solutions"
+    "copyright": "© 2026 Learnteq Solutions",
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
   }
 }

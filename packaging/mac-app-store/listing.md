@@ -40,6 +40,9 @@ The text for each field in App Store Connect. Keep it in step with the README wh
 > SUPPORTED STANDARDS
 > SCORM 1.2 and SCORM 2004. The app does not run SCORM 2004 sequencing rules, and says so when a package uses them. It does not support xAPI, cmi5 or AICC.
 >
+> REQUIREMENTS
+> A Mac with Apple silicon and macOS 12 or later.
+>
 > PRIVATE BY DESIGN
 > Everything runs on your Mac. There is no account, no upload and no telemetry, and the course runs with its internet access blocked.
 >

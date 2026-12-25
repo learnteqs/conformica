@@ -2,6 +2,8 @@
 
 The Mac App Store takes a `.pkg`, signed with two certificates of its own, with an app that runs in Apple's App Sandbox. The `.dmg` on the releases page is neither, so the Store version is made here from the same code. The normal release doesn't change.
 
+The Store version is for Macs with Apple silicon only, with macOS 12 or later. Apple allows that if the app requires at least macOS 12 and has never supported Intel Macs in the Store. The `.dmg` stays universal. Intel support could be added to the Store version later, but not taken away again.
+
 | File | What it is |
 |---|---|
 | `tauri.conf.json` | What the Store build adds to the app's normal configuration |
