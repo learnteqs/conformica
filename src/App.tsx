@@ -44,7 +44,8 @@ import type { CmiElement, ResumeState, TotalTime } from "./lib/cmi";
 import logoUrl from "./assets/logo-dark.svg";
 import "./App.css";
 
-/** How long a closing lesson gets to make its last calls (see `closeStage`). */
+/** How long the wrapper gets to answer that it is closing the lesson, and how long the
+ * lesson may then take before the user is told what to do (see `closeStage`). */
 const CLOSE_TIMEOUT_MS = 5000;
 
 /** One launch, as the stage runs it. */
@@ -147,8 +148,9 @@ function App() {
   const launchTokenRef = useRef(0);
   // A stage being closed: the wait for it, and what to call when the wrapper reports
   // that the lesson is gone. `callsRecorded` is the latest batch on its way to Rust.
-  const closing = useRef<Promise<void> | null>(null);
-  const onStageClosed = useRef<(end: "closed" | "gone") => void>(() => {});
+  const closing = useRef<Promise<boolean> | null>(null);
+  const wrapperIsClosing = useRef(false);
+  const onStageClosed = useRef<(end: "closed" | "stayed" | "gone") => void>(() => {});
   const callsRecorded = useRef<Promise<unknown>>(Promise.resolve());
   // Multi-SCO auto-advance (FR-S20-07): sessions already advanced-from (honor a
   // terminate once); the item ids visited in the current auto-walk (so a course that
@@ -257,7 +259,9 @@ function App() {
       const data = event.data as {
         conformicaScorm?: CapturedCall[];
         conformicaToken?: string;
+        conformicaClosing?: boolean;
         conformicaClosed?: boolean;
+        conformicaStayed?: boolean;
         conformicaResumeReady?: boolean;
         conformicaResumeToken?: string;
       };
@@ -280,7 +284,9 @@ function App() {
           calls: data.conformicaScorm,
         }).catch(() => {});
       }
+      if (data.conformicaClosing) wrapperIsClosing.current = true;
       if (data.conformicaClosed) onStageClosed.current("closed");
+      if (data.conformicaStayed) onStageClosed.current("stayed");
     };
     window.addEventListener("message", onMessage);
     return () => {
@@ -387,34 +393,64 @@ function App() {
   // Unload the running lesson, wait for its last calls and clear the stage. Many courses
   // save and finish only as their page closes; those calls belong to this session, so they
   // have to be in before anything ends it (Prime Directive 1). The wrapper stays until
-  // then, or its LMS API would go with the page. The wait is bounded, so a lesson can't
-  // block the stage (Prime Directive 2).
-  function closeStage(): Promise<void> {
+  // then, or its LMS API would go with the page. A wrapper that doesn't answer is given up
+  // on. One that does may be waiting for the user to answer the lesson's "Leave this
+  // page?", so that wait has no limit, but Force-kill always ends it (Prime Directive 2).
+  // Resolves to false if the user chose to stay: the lesson runs on, and whatever wanted
+  // the stage must not happen.
+  function closeStage(): Promise<boolean> {
     closing.current ??= (async () => {
       const running = stageRef.current;
       const frame = stageIframeRef.current;
       const origin = contentOriginRef.current;
-      if (!running || !frame || !origin) return changeStage(null);
+      if (!running || !frame || !origin) {
+        changeStage(null);
+        return true;
+      }
       setError(null); // a message about an earlier lesson isn't about this one
       // The user decided what comes next: a navigation request the lesson makes while it
       // closes must not launch another one.
-      if (running.session != null) autoAdvancedFrom.current.add(running.session);
+      const { session } = running;
+      const mayAdvance = session != null && !autoAdvancedFrom.current.has(session);
+      if (mayAdvance) autoAdvancedFrom.current.add(session);
+      wrapperIsClosing.current = false;
+      const close = () => frame.contentWindow?.postMessage({ conformicaClose: true }, origin);
+      let timer: ReturnType<typeof setTimeout> | undefined;
       // "gone": the user killed it or loaded another package meanwhile.
-      const end = await new Promise<"closed" | "late" | "gone">((resolve) => {
+      const end = await new Promise<"closed" | "stayed" | "late" | "gone">((resolve) => {
         onStageClosed.current = resolve;
-        setTimeout(() => resolve("late"), CLOSE_TIMEOUT_MS);
-        const close = () => frame.contentWindow?.postMessage({ conformicaClose: true }, origin);
+        timer = setTimeout(() => {
+          if (!wrapperIsClosing.current) return resolve("late");
+          setError(
+            "The lesson hasn't closed yet. If it asks whether to leave the page, answer that first. Force-kill closes it without waiting.",
+          );
+        }, CLOSE_TIMEOUT_MS);
         close();
         frame.addEventListener("load", close); // a wrapper still loading missed the first one
       });
+      clearTimeout(timer);
+      frame.removeEventListener("load", close);
+      if (end === "stayed") {
+        // As if nothing had been pressed: the lesson may still finish and move on.
+        if (mayAdvance) autoAdvancedFrom.current.delete(session);
+        autoAdvanceChain.current = new Set([running.target.identifier]);
+        setError(
+          "The lesson is still open: it asked whether to leave the page, and the answer was no. Force-kill closes it without asking.",
+        );
+        return false;
+      }
+      setError(
+        end === "late"
+          ? "The lesson did not close in time, so its last SCORM calls may be missing."
+          : null,
+      );
       // From here on nothing more is taken from this lesson: Rust would file it under
       // whichever session comes next.
       changeStage(null);
       await callsRecorded.current;
       if (end !== "gone")
         await invoke("session_closed", { timedOut: end === "late" }).catch(() => {});
-      if (end === "late")
-        setError("The lesson did not close in time, so its last SCORM calls may be missing.");
+      return true;
     })().finally(() => {
       closing.current = null;
     });
@@ -442,7 +478,7 @@ function App() {
       cancelAutoAdvance();
     }
     // Before the resume state is read: a lesson may save it only as it closes.
-    await closeStage();
+    if (!(await closeStage())) return;
     // Only the same unit launched again resumes. suspend_data is per-SCO, and another
     // lesson must never inherit it (a corrupt cross-SCO resume would be a content-facing
     // lie, PD1). An auto-advance launches a NEXT activity, so it is always ab-initio.
@@ -493,8 +529,8 @@ function App() {
     // deterministic SCO immediately re-write the model and mask the reset.
     cancelAutoAdvance(); // a reset supersedes any in-flight auto-advance
     const isLatest = supersedeLaunch();
-    await closeStage(); // its last calls belong to the attempt that ends here
-    if (!isLatest()) return;
+    // Its last calls belong to the attempt that ends here.
+    if (!(await closeStage()) || !isLatest()) return;
     await invoke("reset_session").catch(() => {});
   }
   async function terminate() {

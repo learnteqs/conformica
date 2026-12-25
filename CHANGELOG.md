@@ -18,9 +18,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   you left now shows the error in the session history and in reports that include it.
 - **A sign-off that the LMS refused doesn't count as one.** After `LMSFinish("x")`, which
   returns `"false"`, the lesson counted as signed off.
-- **A lesson isn't blamed for a sign-off that Conformica may have missed.** If it doesn't
-  close in time, or makes so many calls that Conformica stops recording them, the result
-  is **Indeterminate**. It used to be **Non-conformant** once you opened another lesson.
+- **A lesson isn't blamed for a sign-off that Conformica may have missed.** If Conformica
+  can't close it properly, or it makes so many calls that Conformica stops recording them,
+  the result is **Indeterminate**. It used to be **Non-conformant** once you opened another
+  lesson.
+- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
+  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
+  was still open, and its last calls were lost. Choosing to stay removed it as well, and
+  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
+  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
+  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
+  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
 - **Linux: the text in the dropdowns is readable on a light desktop theme.** The
   log filters and the export scope were light text on a white background.
 
