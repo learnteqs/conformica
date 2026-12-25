@@ -107,7 +107,7 @@ npm run tauri build         # release bundle (strict prod CSP), used for on-devi
 ./scripts/smoke-fixtures.sh # zips the smoke fixtures to $TMPDIR
 ```
 
-CI: `.github/workflows/verify.yml` runs `npm run verify` on ubuntu/macos/windows for every PR. `build.yml` runs the unsigned 3-OS bundle build when packaging config or lockfiles change. `release.yml` is the signed, gated release (maintainer only). `windows-store.yml` makes the Microsoft Store package (`packaging/windows-store/`) and publishes nothing.
+CI: `.github/workflows/verify.yml` runs `npm run verify` on ubuntu/macos/windows for every PR. `build.yml` runs the unsigned 3-OS bundle build when packaging config or lockfiles change. `release.yml` is the signed, gated release (maintainer only). `windows-store.yml` and `mac-app-store.yml` make the store packages (`packaging/windows-store/`, `packaging/mac-app-store/`) and publish nothing.
 
 ## Conventions and gotchas
 

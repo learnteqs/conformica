@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The Mac App Store requires the sandbox. -->
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <!-- Read the package that the user picks, and save a report where the user chooses. -->
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+  <!-- Open a recent package again after a restart (src-tauri/src/mac.rs). -->
+  <key>com.apple.security.files.bookmarks.app-scope</key>
+  <true/>
+  <!-- WKWebView shows nothing at all without this, not even the app's own files. -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+</dict>
+</plist>

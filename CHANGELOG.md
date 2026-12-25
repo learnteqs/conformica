@@ -22,6 +22,21 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
+  falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
+  cut in two there failed the read.
+
+### Changed
+
+- **The rule set is now version 7**, with `VAL-ENCODING-MISMATCH`.
+
+## [1.0.2] — 2026-12-25
+
+Fixes for verdicts when a lesson is closed without signing off. If you test packages with
+1.0.1, please update: the first entry below says which results need another look.
+
+### Fixed
+
 - **A lesson that never signs off no longer reads "Conformant" when you close it with
   Terminate.** If nothing was opened after it, the missing `Terminate`/`LMSFinish` went
   unnoticed. It now gets `RT-NEVER-TERMINATED` and reads **Non-conformant** as soon as it
@@ -30,6 +45,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   single lesson, or for the last one you opened.**
 - **The same goes for Reset.** The new attempt starts clean, as before, but the session
   you left now shows the error in the session history and in reports that include it.
+- **macOS: quitting with Cmd+Q deletes the unpacked course.** It stayed in the temporary
+  folder until the next start.
 - **A sign-off that the LMS refused doesn't count as one.** After `LMSFinish("x")`, which
   returns `"false"`, the lesson counted as signed off.
 - **A lesson isn't blamed for a sign-off that Conformica may have missed.** If it doesn't
@@ -37,15 +54,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is **Indeterminate**. It used to be **Non-conformant** once you opened another lesson.
 - **Linux: the text in the dropdowns is readable on a light desktop theme.** The
   log filters and the export scope were light text on a white background.
-- **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
-  falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
-  cut in two there failed the read.
 
 ### Changed
 
+- **macOS: "Privacy Policy" is in the Conformica menu.** It opens the policy in your browser.
 - **The API-call log has a `(closed)` line** where a lesson was closed, after the last
   calls it made. JSON reports with full logs have it as event `kind` `"closed"`. The rule
-  set is now version 6, which also adds `VAL-ENCODING-MISMATCH`.
+  set is now version 6.
 
 ## [1.0.1] — 2026-12-24
 
@@ -268,7 +283,8 @@ tried without building from source. It is **not** the signed-off `0.1.0`: the on
 release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
 installers and every report it exports identify themselves as `0.1.0-alpha.1`.
 
-[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.1...main
+[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.2...main
+[1.0.2]: https://github.com/learnteqs/conformica/releases/tag/v1.0.2
 [1.0.1]: https://github.com/learnteqs/conformica/releases/tag/v1.0.1
 [1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
 [0.1.0-alpha.2]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.2
