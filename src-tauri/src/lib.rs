@@ -1127,7 +1127,8 @@ pub fn run() {
         }
         // Tauri exits via process::exit, which skips destructors — drop the live
         // workspace on exit so its extracted files are removed (FR-ING-02, NFR-01).
-        if let tauri::RunEvent::ExitRequested { .. } = event {
+        // Quit in the macOS menu (Cmd+Q) sends only `Exit`.
+        if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = event {
             if let Some(state) = handle.try_state::<AppState>() {
                 let _ = state.current.lock().unwrap().take();
             }
