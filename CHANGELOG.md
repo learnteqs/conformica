@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.2] — 2026-12-25
+
+Fixes for verdicts when a lesson is closed without signing off. If you test packages with
+1.0.1, please update: the first entry below says which results need another look.
+
 ### Fixed
 
 - **A lesson that never signs off no longer reads "Conformant" when you close it with
@@ -254,7 +259,8 @@ tried without building from source. It is **not** the signed-off `0.1.0`: the on
 release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
 installers and every report it exports identify themselves as `0.1.0-alpha.1`.
 
-[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.1...main
+[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.2...main
+[1.0.2]: https://github.com/learnteqs/conformica/releases/tag/v1.0.2
 [1.0.1]: https://github.com/learnteqs/conformica/releases/tag/v1.0.1
 [1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
 [0.1.0-alpha.2]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.2
