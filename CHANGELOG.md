@@ -6,6 +6,20 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Courses whose `imsmanifest.xml` is saved as UTF-16 now open.** XML requires every
+  parser to read UTF-8 and UTF-16, and some editors and tools save manifests as UTF-16.
+  Conformica used to show only "could not be read as UTF-8 text" and no course tree. Such
+  a course now opens, is checked and runs like the same course in UTF-8, in either byte
+  order, with or without a byte order mark.
+- **New error `VAL-ENCODING-MISMATCH`: the manifest isn't in the encoding it declares.**
+  The usual cause is a manifest re-saved as "Unicode" in a text editor, which leaves
+  `encoding="UTF-8"` in a UTF-16 file. XML treats that as a fatal error, so strict LMSs may
+  reject the course. Conformica reads the file anyway, checks the rest and reads
+  **Non-conformant**. It also flags a UTF-8 file that declares UTF-16. A manifest that is
+  neither UTF-8 nor UTF-16 is still reported as unreadable, now with the reason.
+
 ### Fixed
 
 - **A lesson that never signs off no longer reads "Conformant" when you close it with
@@ -23,12 +37,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is **Indeterminate**. It used to be **Non-conformant** once you opened another lesson.
 - **Linux: the text in the dropdowns is readable on a light desktop theme.** The
   log filters and the export scope were light text on a white background.
+- **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
+  falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
+  cut in two there failed the read.
 
 ### Changed
 
 - **The API-call log has a `(closed)` line** where a lesson was closed, after the last
   calls it made. JSON reports with full logs have it as event `kind` `"closed"`. The rule
-  set is now version 6.
+  set is now version 6, which also adds `VAL-ENCODING-MISMATCH`.
 
 ## [1.0.1] — 2026-12-24
 

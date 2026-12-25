@@ -43,6 +43,7 @@ pub struct RuleMeta {
 const CAM: &str = "[SCORM12]/[SCORM2004] CAM";
 const RTE: &str = "[SCORM12]/[SCORM2004] RTE";
 const PKG: &str = "[IMSCP] Content Packaging";
+const XML_ENCODING: &str = "[XML] 1.0 §4.3.3";
 
 /// Const constructor for a [`RuleMeta`] — keeps the `RULES` table terse.
 const fn m(
@@ -266,6 +267,14 @@ pub const RULES: &[RuleMeta] = &[
         "imsmanifest.xml could not be read",
         Severity::Error,
         CAM,
+        RuleArea::Manifest,
+        Attribution::Package,
+    ),
+    m(
+        manifest::RULE_ENCODING_MISMATCH,
+        "imsmanifest.xml is not in the encoding it declares",
+        Severity::Error,
+        XML_ENCODING,
         RuleArea::Manifest,
         Attribution::Package,
     ),
@@ -682,7 +691,8 @@ mod tests {
     fn registry_covers_every_area_and_is_the_expected_size() {
         // Phase-1 rules: 10 ING + 15 VAL + 15 RT (5 lifecycle + 10 data-model). VAL gained
         // VAL-UNDECLARED-NS-FOREIGN; RT gained RT-READONLY-WRITE (read-only write notice)
-        // and RT-NO-SESSION (a launched lesson that tested nothing).
+        // and RT-NO-SESSION (a launched lesson that tested nothing). VAL gained
+        // VAL-ENCODING-MISMATCH (encoding declaration contradicts the bytes).
         assert!(meta(ingest::RULE_ZIP_SLIP).is_some());
         assert!(meta(manifest::RULE_MALFORMED_XML).is_some());
         assert!(meta(manifest::RULE_UNDECLARED_NS_FOREIGN).is_some());
@@ -692,7 +702,8 @@ mod tests {
         assert!(meta(runtime::RULE_READONLY_WRITE).is_some());
         assert!(meta(runtime::RULE_MASTERY_SCORE).is_some());
         assert!(meta(runtime::RULE_NO_SESSION).is_some());
-        assert_eq!(RULES.len(), 41);
+        assert!(meta(manifest::RULE_ENCODING_MISMATCH).is_some());
+        assert_eq!(RULES.len(), 42);
     }
 
     #[test]

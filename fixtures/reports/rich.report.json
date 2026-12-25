@@ -226,6 +226,14 @@
         "attribution": "package"
       },
       {
+        "id": "VAL-ENCODING-MISMATCH",
+        "title": "imsmanifest.xml is not in the encoding it declares",
+        "severity": "error",
+        "citation": "[XML] 1.0 §4.3.3",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
         "id": "RT-CALL-BEFORE-INIT",
         "title": "API call before Initialize",
         "severity": "error",
