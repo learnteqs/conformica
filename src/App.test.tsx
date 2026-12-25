@@ -408,3 +408,9 @@ it("stops waiting for a lesson that the user kills", async () => {
   expect(document.body.textContent).not.toContain("did not close in time");
   expect(closings).toEqual([]); // the kill has its own marker
 });
+
+it("shows no server status in the Mac App Store version, which has no server", async () => {
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  expect(backend.invoke).toHaveBeenCalledWith("server_port");
+  expect(document.body.textContent).not.toContain("embedded server");
+});

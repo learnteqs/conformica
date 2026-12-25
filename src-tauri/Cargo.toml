@@ -35,6 +35,11 @@ time = { version = "0.3", features = ["formatting"] }
 # The inspector key's random bytes (inspector.rs). Already in the tree via tempfile.
 getrandom = "0.4"
 
+# Already in the tree via tauri. Used by mac.rs.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSString", "NSURL"] }
+
 [dev-dependencies]
 # Validates exported reports against the published JSON Schema in CI (FR-REP-01).
 # Dev-only — the app never validates its own output at runtime.

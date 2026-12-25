@@ -1,4 +1,4 @@
-export type ServerHealth = "checking" | "ok" | "unreachable";
+export type ServerHealth = "checking" | "ok" | "unreachable" | "off";
 
 /** Human-readable embedded-server status line for the inspector header. */
 export function formatServerStatus(

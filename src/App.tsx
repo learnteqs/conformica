@@ -177,8 +177,10 @@ function App() {
     let cancelled = false;
     (async () => {
       try {
-        const p = await invoke<number>("server_port");
+        const p = await invoke<number | null>("server_port");
         if (cancelled) return;
+        // The Mac App Store version has no server yet, so there is nothing to report.
+        if (p === null) return setHealth("off");
         setPort(p);
         const ok = await invoke<boolean>("server_health", { port: p });
         if (!cancelled) setHealth(ok ? "ok" : "unreachable");
@@ -843,7 +845,7 @@ function App() {
           />
         )}
         <span className={`app__health app__health--${health}`}>
-          {formatServerStatus(health, port)}
+          {health !== "off" && formatServerStatus(health, port)}
         </span>
         <button className="app__about" onClick={() => void openAbout()} aria-label="About Conformica">
           About

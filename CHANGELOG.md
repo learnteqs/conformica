@@ -5,6 +5,20 @@ All notable changes to Conformica are documented here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
+  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
+  was still open, and its last calls were lost. Choosing to stay removed it as well, and
+  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
+  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
+  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
+  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
+
+## [1.0.2] — 2026-12-25
+
+Fixes for verdicts when a lesson is closed without signing off. If you test packages with
+1.0.1, please update: the first entry below says which results need another look.
 
 ### Fixed
 
@@ -16,24 +30,19 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   single lesson, or for the last one you opened.**
 - **The same goes for Reset.** The new attempt starts clean, as before, but the session
   you left now shows the error in the session history and in reports that include it.
+- **macOS: quitting with Cmd+Q deletes the unpacked course.** It stayed in the temporary
+  folder until the next start.
 - **A sign-off that the LMS refused doesn't count as one.** After `LMSFinish("x")`, which
   returns `"false"`, the lesson counted as signed off.
-- **A lesson isn't blamed for a sign-off that Conformica may have missed.** If Conformica
-  can't close it properly, or it makes so many calls that Conformica stops recording them,
-  the result is **Indeterminate**. It used to be **Non-conformant** once you opened another
-  lesson.
-- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
-  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
-  was still open, and its last calls were lost. Choosing to stay removed it as well, and
-  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
-  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
-  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
-  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
+- **A lesson isn't blamed for a sign-off that Conformica may have missed.** If it doesn't
+  close in time, or makes so many calls that Conformica stops recording them, the result
+  is **Indeterminate**. It used to be **Non-conformant** once you opened another lesson.
 - **Linux: the text in the dropdowns is readable on a light desktop theme.** The
   log filters and the export scope were light text on a white background.
 
 ### Changed
 
+- **macOS: "Privacy Policy" is in the Conformica menu.** It opens the policy in your browser.
 - **The API-call log has a `(closed)` line** where a lesson was closed, after the last
   calls it made. JSON reports with full logs have it as event `kind` `"closed"`. The rule
   set is now version 6.
@@ -259,7 +268,8 @@ tried without building from source. It is **not** the signed-off `0.1.0`: the on
 release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
 installers and every report it exports identify themselves as `0.1.0-alpha.1`.
 
-[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.1...main
+[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.2...main
+[1.0.2]: https://github.com/learnteqs/conformica/releases/tag/v1.0.2
 [1.0.1]: https://github.com/learnteqs/conformica/releases/tag/v1.0.1
 [1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
 [0.1.0-alpha.2]: https://github.com/learnteqs/conformica/releases/tag/v0.1.0-alpha.2
