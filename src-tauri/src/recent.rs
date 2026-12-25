@@ -25,6 +25,10 @@ pub struct RecentPackage {
     /// The verdict tier when last opened (e.g. "conformant-with-warnings").
     #[serde(default)]
     pub verdict: Option<String>,
+    /// Mac App Store version only: what macOS needs to let the app read the file again
+    /// after a restart (see `mac`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark: Option<String>,
 }
 
 fn store_path(dir: &Path) -> PathBuf {
@@ -75,6 +79,7 @@ mod tests {
             name: path.rsplit('/').next().unwrap_or(path).to_string(),
             label: Some("SCORM 1.2".to_string()),
             verdict: Some("conformant".to_string()),
+            bookmark: None,
         }
     }
 

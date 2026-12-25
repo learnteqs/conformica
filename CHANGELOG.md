@@ -16,6 +16,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   single lesson, or for the last one you opened.**
 - **The same goes for Reset.** The new attempt starts clean, as before, but the session
   you left now shows the error in the session history and in reports that include it.
+- **macOS: quitting with Cmd+Q deletes the unpacked course.** It stayed in the temporary
+  folder until the next start.
 - **A sign-off that the LMS refused doesn't count as one.** After `LMSFinish("x")`, which
   returns `"false"`, the lesson counted as signed off.
 - **A lesson isn't blamed for a sign-off that Conformica may have missed.** If it doesn't
@@ -26,6 +28,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **macOS: "Privacy Policy" is in the Conformica menu.** It opens the policy in your browser.
 - **The API-call log has a `(closed)` line** where a lesson was closed, after the last
   calls it made. JSON reports with full logs have it as event `kind` `"closed"`. The rule
   set is now version 6.
