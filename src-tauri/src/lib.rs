@@ -13,6 +13,8 @@ pub mod findings;
 mod flow;
 pub mod ingest;
 mod inspector;
+#[cfg(target_os = "macos")]
+mod mac;
 pub mod manifest;
 mod nav;
 mod opened;
@@ -42,9 +44,10 @@ use opened::OpenedFile;
 
 /// State shared with the webview: the ephemeral port the embedded loopback HTTP
 /// server is listening on. SCORM (Phase 1) reaches Rust over IPC, not HTTP, so
-/// this is exercised lightly until the HTTP-based specs land in Phase 2.
+/// this is exercised lightly until the HTTP-based specs land in Phase 2. `None` in the
+/// Mac App Store version, which doesn't start it until then (see `setup`).
 struct ServerState {
-    port: u16,
+    port: Option<u16>,
 }
 
 /// The currently-open package's extracted workspace, if any. Replacing it drops
@@ -98,9 +101,9 @@ fn claim_inspector_key(key: tauri::State<'_, Arc<InspectorKey>>) -> Result<Strin
         .ok_or_else(|| "the inspector key is no longer handed out".to_string())
 }
 
-/// Returns the ephemeral port of the embedded loopback server.
+/// Returns the ephemeral port of the embedded loopback server, if it runs.
 #[tauri::command]
-fn server_port(state: tauri::State<'_, ServerState>) -> u16 {
+fn server_port(state: tauri::State<'_, ServerState>) -> Option<u16> {
     state.port
 }
 
@@ -875,6 +878,11 @@ fn record_recent(
     app: tauri::AppHandle,
     entry: recent::RecentPackage,
 ) -> Vec<recent::RecentPackage> {
+    #[cfg(target_os = "macos")]
+    let entry = recent::RecentPackage {
+        bookmark: mac::bookmark(&entry.path),
+        ..entry
+    };
     match app.path().app_config_dir() {
         Ok(dir) => recent::record(&dir, entry),
         Err(_) => Vec::new(),
@@ -993,12 +1001,24 @@ pub fn run() {
                 app.manage(in_use);
             }
             app.manage(AppState::default());
+            #[cfg(target_os = "macos")]
+            if let Ok(dir) = app.path().app_config_dir() {
+                mac::regain_recent_access(&dir);
+            }
 
             // Bind the loopback server up front so its port is known before the
             // webview loads, then serve it on Tauri's async runtime. It never
             // binds a non-loopback interface (FR-APP-02).
+            //
+            // Not in the App Sandbox: listening needs an entitlement there, and Apple's
+            // review refuses one that the app has no use for yet. Phase 2 brings the use.
+            #[cfg(target_os = "macos")]
+            if mac::sandboxed() {
+                app.manage(ServerState { port: None });
+                return Ok(());
+            }
             let listener = server::bind_loopback()?;
-            let port = listener.local_addr()?.port();
+            let port = Some(listener.local_addr()?.port());
             app.manage(ServerState { port });
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = server::serve(listener).await {
@@ -1044,6 +1064,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             let app_menu = SubmenuBuilder::new(app, "Conformica")
                 .text("menu-about", "About Conformica")
+                .text("menu-privacy", "Privacy Policy")
                 .separator()
                 .services()
                 .separator()
@@ -1066,6 +1087,10 @@ pub fn run() {
             MenuBuilder::new(app).items(&items).build()
         })
         .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            if event.id().as_ref() == "menu-privacy" {
+                return mac::open_privacy_policy();
+            }
             let action = match event.id().as_ref() {
                 "menu-open" => "open",
                 "menu-export" => "export",

@@ -28,6 +28,7 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **macOS: "Privacy Policy" is in the Conformica menu.** It opens the policy in your browser.
 - **The API-call log has a `(closed)` line** where a lesson was closed, after the last
   calls it made. JSON reports with full logs have it as event `kind` `"closed"`. The rule
   set is now version 6.
