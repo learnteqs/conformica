@@ -484,6 +484,47 @@ h3 {
   font-size: 13px;
 }
 
+.uninstall {
+  margin-top: 28px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.uninstall summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.uninstall > p {
+  margin-top: 14px;
+  color: var(--muted);
+}
+
+.uninstall__groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 18px;
+}
+
+.uninstall h3 {
+  font-size: 17px;
+}
+
+.uninstall li {
+  margin-top: 10px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .uninstall__groups {
+    grid-template-columns: 1fr;
+  }
+}
+
 .download-mobile {
   margin-top: 20px;
   padding: 14px 18px;
