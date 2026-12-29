@@ -274,32 +274,37 @@
           <p class="kicker">Get started</p>
           <h2>Download Conformica, or build it from source.</h2>
           <p class="section-lead">
-            Conformica 1.0 is a desktop app for Windows, macOS and Linux. Pick your system and the download
-            starts straight away. On-device testing of 1.0 is still under way, on Windows and Linux too, so
+            Conformica 1.0 is a desktop app for Windows, macOS and Linux. Pick your system: Windows installs
+            from the Microsoft Store, and the Mac and Linux downloads start straight away. On-device testing of 1.0 is still under way, on Windows and Linux too, so
             please report anything that misbehaves.
           </p>
           <p class="download-mobile" id="download-mobile" hidden>
             You're on a phone or tablet. Conformica runs on Windows, macOS and Linux computers, so open this
             page on one of those to download it.
           </p>
-          <!-- The three links name the 1.0.1 files. Update them with each release (see docs/decisions.md). -->
+          <!-- The Windows setup, Mac and Linux links name the 1.0.2 files. Update them with each release; the Store link stays (see docs/decisions.md). -->
           <div class="cards cards--3 downloads" id="download">
             <article class="card download" data-os="windows">
               <p class="download__suggested" hidden>Suggested for this computer</p>
               <h3>Windows</h3>
-              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.1/Conformica_1.0.1_x64-setup.exe">Download for Windows</a>
+              <a class="btn btn--primary download__btn" href="https://apps.microsoft.com/detail/9P6WH9TV1JSK">Get it from Microsoft Store</a>
               <p>
-                A setup file for 64-bit Windows. The installer isn't signed, so Windows may warn twice. If
-                Edge holds the file back, open the <strong>…</strong> menu next to it in Downloads and choose
-                <strong>Keep</strong>, <strong>Show more</strong>, then <strong>Keep anyway</strong> (in
-                Chrome, keep it from the Downloads list). When you open it, SmartScreen may warn too: choose
-                <strong>More info</strong>, then <strong>Run anyway</strong>.
+                For 64-bit Windows 10 (version 1809) or later. The Store signs it, so it installs without a
+                warning, and the Store keeps it up to date.
+              </p>
+              <a class="btn btn--ghost download__alt" href="https://github.com/learnteqs/conformica/releases/download/v1.0.2/Conformica_1.0.2_x64-setup.exe">Download the setup file</a>
+              <p>
+                Or use the setup file. It isn't signed, so Windows may warn twice. If Edge holds the file
+                back, open the <strong>…</strong> menu next to it in Downloads and choose <strong>Keep</strong>,
+                <strong>Show more</strong>, then <strong>Keep anyway</strong> (in Chrome, keep it from the
+                Downloads list). When you open it, SmartScreen may warn too: choose <strong>More info</strong>,
+                then <strong>Run anyway</strong>.
               </p>
             </article>
             <article class="card download" data-os="mac">
               <p class="download__suggested" hidden>Suggested for this computer</p>
               <h3>macOS</h3>
-              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.1/Conformica_1.0.1_universal.dmg">Download for Mac</a>
+              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.2/Conformica_1.0.2_universal.dmg">Download for Mac</a>
               <p>
                 One file for Apple-chip and Intel Macs, macOS 10.13 or later. Open it and drag Conformica to
                 Applications. It's signed and notarized by Apple, so macOS only asks you to confirm opening it.
@@ -308,7 +313,7 @@
             <article class="card download" data-os="linux">
               <p class="download__suggested" hidden>Suggested for this computer</p>
               <h3>Linux</h3>
-              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.1/Conformica_1.0.1_amd64.AppImage">Download for Linux</a>
+              <a class="btn btn--primary download__btn" href="https://github.com/learnteqs/conformica/releases/download/v1.0.2/Conformica_1.0.2_amd64.AppImage">Download for Linux</a>
               <p>
                 An AppImage for 64-bit Linux. Make it executable (in its file properties, or with
                 <code>chmod +x</code>), then open it. It's unsigned, as is usual on Linux.

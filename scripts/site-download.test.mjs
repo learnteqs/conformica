@@ -46,17 +46,20 @@ test("anything else suggests nothing", () => {
   assert.equal(detectOS(undefined), "unknown");
 });
 
-test("the three download links name one release's files", () => {
+test("the download links name the Store and one release's files", () => {
   const html = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
   const base = "https://github.com/learnteqs/conformica/releases/download/";
   const links = {};
   for (const m of html.matchAll(/data-os="(\w+)">[\s\S]*?class="btn btn--primary download__btn" href="([^"]+)"/g)) links[m[1]] = m[2];
   assert.deepEqual(Object.keys(links).sort(), ["linux", "mac", "windows"]);
-  const tag = links.windows.slice(base.length).split("/")[0];
+  // Windows installs from the Microsoft Store first; the setup file is the second button.
+  assert.equal(links.windows, "https://apps.microsoft.com/detail/9P6WH9TV1JSK");
+  const setup = html.match(/class="btn btn--ghost download__alt" href="([^"]+)"/)[1];
+  const tag = links.mac.slice(base.length).split("/")[0];
   const v = tag.slice(1);
   assert.match(tag, /^v\d+\.\d+\.\d+$/);
   // Asset names as tauri-action uploads them (see any published release).
-  assert.equal(links.windows, `${base}${tag}/Conformica_${v}_x64-setup.exe`);
+  assert.equal(setup, `${base}${tag}/Conformica_${v}_x64-setup.exe`);
   assert.equal(links.mac, `${base}${tag}/Conformica_${v}_universal.dmg`);
   assert.equal(links.linux, `${base}${tag}/Conformica_${v}_amd64.AppImage`);
   assert.ok(html.includes('<script src="download.js" defer></script>'));
