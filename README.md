@@ -7,7 +7,7 @@
 
 **A local-first, open-source conformance lab for e-learning content.**
 
-> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. **Version 1.0** is out, with installers for macOS, Windows, and Linux on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing is still under way, on Windows and Linux too, so please report anything that misbehaves. Stars, issues, and contributions are welcome.
+> **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. **Version 1.0** is out: on Windows from the [Microsoft Store](https://apps.microsoft.com/detail/9P6WH9TV1JSK), and with installers for macOS, Windows, and Linux on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing is still under way, on Windows and Linux too, so please report anything that misbehaves. Stars, issues, and contributions are welcome.
 
 Think Wireshark or Postman, but for learning packages — load any course, watch every conversation it has with the LMS, and get told exactly where it conforms and where it breaks.
 
@@ -65,11 +65,12 @@ Tauri (Rust) for the desktop shell and an in-process [axum](https://github.com/t
 
 ## Download
 
-Installers are attached to the latest release on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing of 1.0 is still under way, on Windows and Linux too, so please report anything that misbehaves. The macOS app is **signed and notarized** by Apple; the Windows and Linux installers are **not signed**.
+On Windows, the easiest way is the [Microsoft Store](https://apps.microsoft.com/detail/9P6WH9TV1JSK). Installers for all three systems are attached to the latest release on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing of 1.0 is still under way, on Windows and Linux too, so please report anything that misbehaves. The macOS app is **signed and notarized** by Apple, and the Store signs the Windows app it installs; the Windows and Linux installers on the Releases page are **not signed**.
 
 | System | File | On first open |
 |---|---|---|
 | macOS (Apple Silicon and Intel) | `.dmg` | Signed with a Developer ID certificate and notarized by Apple. macOS asks once to confirm you want to open an app downloaded from the internet. |
+| Windows 10 (version 1809) or later, 64-bit | [Microsoft Store](https://apps.microsoft.com/detail/9P6WH9TV1JSK) | Signed through the Store, so it installs without a warning. The Store keeps it up to date. |
 | Windows | `.msi` or setup `.exe` | Not signed, so Windows may warn twice. If Edge holds the download back, open the **…** menu next to it in Downloads and choose **Keep → Show more → Keep anyway** (in Chrome, keep it from the Downloads list). When you open it, SmartScreen may warn: choose **More info → Run anyway**. |
 | Linux | AppImage, `.deb`, or `.rpm` | Unsigned, as is usual for these formats. Make the AppImage executable before you run it. |
 
