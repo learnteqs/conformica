@@ -65,3 +65,13 @@ test("the download links name the Store and one release's files", () => {
   assert.ok(html.includes('<script src="download.js" defer></script>'));
   assert.ok(html.includes('id="hero-download" href="#download"'));
 });
+
+test("the uninstall steps cover every way to install and name no version", () => {
+  const html = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+  const section = html.match(/<details class="uninstall" id="uninstall">[\s\S]*?<\/details>/)[0];
+  for (const way of ["Microsoft Store", "Setup file", ".msi", ".dmg", "Homebrew", "AppImage", ".deb", ".rpm"]) {
+    assert.ok(section.includes(way), `uninstall steps for ${way}`);
+  }
+  // The steps must not need an edit at each release.
+  assert.doesNotMatch(section, /\d+\.\d+\.\d+/);
+});

@@ -80,6 +80,8 @@ On a Mac with [Homebrew](https://brew.sh), you can install it from [Learnteq's t
 brew install --cask learnteqs/tap/conformica
 ```
 
+To uninstall Conformica, follow the steps for your system in [How to uninstall Conformica](https://learnteqs.github.io/conformica/#uninstall) on the website.
+
 Found a package that misbehaves, or an installer that does? Please [open an issue](https://github.com/learnteqs/conformica/issues).
 
 ## Building from source

@@ -327,6 +327,60 @@
             <a href="https://github.com/learnteqs/homebrew-tap">Learnteq's tap</a> instead:
           </p>
           <pre class="code" aria-label="Command to install Conformica with Homebrew"><code>brew install --cask learnteqs/tap/conformica</code></pre>
+          <details class="uninstall" id="uninstall">
+            <summary>How to uninstall Conformica</summary>
+            <p>
+              Conformica keeps a short list of recent packages and the data of its window. Courses you open are
+              unpacked to a temporary folder and deleted when you close them or quit.
+            </p>
+            <div class="uninstall__groups">
+              <div>
+                <h3>Windows</h3>
+                <ul>
+                  <li><strong>Microsoft Store:</strong> in Settings, open <strong>Apps</strong>, then
+                    <strong>Installed apps</strong>, choose <strong>…</strong> next to Conformica, then
+                    <strong>Uninstall</strong>. Windows also removes the data the Store version saved.</li>
+                  <li><strong>Setup file:</strong> uninstall it from the same place. In Conformica's uninstaller,
+                    tick <strong>Delete the application data</strong> to remove its data too.</li>
+                  <li><strong>.msi:</strong> uninstall it from the same place, or with
+                    <strong>Uninstall Conformica</strong> in the Start menu. Its data stays: delete
+                    <code>%APPDATA%\com.learnteq.conformica</code> and
+                    <code>%LOCALAPPDATA%\com.learnteq.conformica</code>.</li>
+                  <li><strong>Two Conformica entries?</strong> The Store version's publisher is
+                    <em>Learnteq Solutions</em>; the setup file and .msi show <em>learnteq</em>.</li>
+                  <li><strong>Used Tools ▸ Register "Open With"?</strong> Uninstalling leaves Conformica in the
+                    Open With list. To remove it, run
+                    <code>reg delete HKCU\Software\Classes\Applications\conformica.exe /f</code> and
+                    <code>reg delete HKCU\Software\Classes\.zip\OpenWithList\conformica.exe /f</code>.</li>
+                </ul>
+              </div>
+              <div>
+                <h3>macOS</h3>
+                <ul>
+                  <li><strong>Downloaded .dmg:</strong> quit Conformica and drag it from Applications to the
+                    Trash. To remove its recent-packages list too, delete
+                    <code>~/Library/Application Support/com.learnteq.conformica</code>.</li>
+                  <li><strong>Homebrew:</strong> run <code>brew uninstall --cask conformica</code>. With
+                    <code>brew uninstall --zap --cask conformica</code>, Homebrew also removes the app's data
+                    folders, including its WebKit data and caches.</li>
+                </ul>
+              </div>
+              <div>
+                <h3>Linux</h3>
+                <ul>
+                  <li><strong>AppImage:</strong> delete the file. If you used Tools ▸ Register "Open With", also
+                    delete <code>~/.local/share/applications/conformica.desktop</code>.</li>
+                  <li><strong>.deb:</strong> run <code>sudo apt remove conformica</code>.</li>
+                  <li><strong>.rpm:</strong> run <code>sudo dnf remove conformica</code> (or
+                    <code>sudo zypper remove conformica</code> on openSUSE).</li>
+                  <li><strong>Data:</strong> every Linux install keeps it in
+                    <code>~/.config/com.learnteq.conformica</code> and
+                    <code>~/.local/share/com.learnteq.conformica</code>. Delete both to remove it.</li>
+                </ul>
+              </div>
+            </div>
+            <p class="fineprint">A build from source uses the same data folders as an install on the same system.</p>
+          </details>
         </div>
         <div class="wrap start">
           <div>
