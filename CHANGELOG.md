@@ -6,6 +6,30 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Courses whose `imsmanifest.xml` is saved as UTF-16 now open.** XML requires every
+  parser to read UTF-8 and UTF-16, and some editors and tools save manifests as UTF-16.
+  Conformica used to show only "could not be read as UTF-8 text" and no course tree. Such
+  a course now opens, is checked and runs like the same course in UTF-8, in either byte
+  order, with or without a byte order mark.
+- **New error `VAL-ENCODING-MISMATCH`: the manifest isn't in the encoding it declares.**
+  The usual cause is a manifest re-saved as "Unicode" in a text editor, which leaves
+  `encoding="UTF-8"` in a UTF-16 file. XML treats that as a fatal error, so strict LMSs may
+  reject the course. Conformica reads the file anyway, checks the rest and reads
+  **Non-conformant**. It also flags a UTF-8 file that declares UTF-16. A manifest that is
+  neither UTF-8 nor UTF-16 is still reported as unreadable, now with the reason.
+
+### Fixed
+
+- **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
+  falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
+  cut in two there failed the read.
+
+### Changed
+
+- **The rule set is now version 7**, with `VAL-ENCODING-MISMATCH`.
+
 ## [1.0.2] — 2026-12-25
 
 Fixes for verdicts when a lesson is closed without signing off. If you test packages with

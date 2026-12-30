@@ -12,8 +12,10 @@ use serde::Serialize;
 
 use crate::findings::{Finding, Location, Severity};
 use crate::ingest::ScormVersion;
+use crate::xmltext::XmlText;
 
 const CAM: &str = "[SCORM12]/[SCORM2004] CAM";
+const XML_ENCODING: &str = "[XML] 1.0 §4.3.3";
 
 /// `imsmanifest.xml` is not well-formed XML.
 pub const RULE_MALFORMED_XML: &str = "VAL-MALFORMED-XML";
@@ -54,6 +56,9 @@ pub const RULE_MANIFEST_TOO_DEEP: &str = "VAL-MANIFEST-TOO-DEEP";
 pub const RULE_MANIFEST_TOO_LARGE: &str = "VAL-MANIFEST-TOO-LARGE";
 /// `imsmanifest.xml` could not be read from the package.
 pub const RULE_MANIFEST_UNREADABLE: &str = "VAL-MANIFEST-UNREADABLE";
+/// The XML declaration of `imsmanifest.xml` names another encoding than the one
+/// its bytes are in (a fatal error under XML 1.0 §4.3.3).
+pub const RULE_ENCODING_MISMATCH: &str = "VAL-ENCODING-MISMATCH";
 
 /// Element nesting beyond this depth is treated as adversarial and rejected
 /// before parsing. Real SCORM trees are only a handful of levels deep; this keeps
@@ -284,6 +289,29 @@ fn root_manifest_tag_end(xml: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Check that the encoding declaration of a decoded `imsmanifest.xml` agrees with
+/// the encoding its bytes are in (see `xmltext::declaration_mismatch`). The
+/// manifest is still parsed and checked as read: Conformica reports the
+/// contradiction rather than refusing a package lenient parsers may run.
+pub(crate) fn check_encoding(xml: &XmlText) -> Option<Finding> {
+    let why = crate::xmltext::declaration_mismatch(xml)?;
+    Some(
+        Finding::new(
+            RULE_ENCODING_MISMATCH,
+            Severity::Error,
+            format!(
+                "imsmanifest.xml is not in the encoding it declares: {why}. XML 1.0 makes this a \
+                 fatal error, so strict XML parsers, and LMSs that use them, may reject the \
+                 manifest. Conformica read it as {}. Make the declaration match the file, or \
+                 save the file in the encoding the declaration names",
+                xml.encoding.label()
+            ),
+        )
+        .with_location(Location::file("imsmanifest.xml"))
+        .with_citation(XML_ENCODING),
+    )
 }
 
 /// Parse `imsmanifest.xml` into a [`Manifest`] tree plus parse-level findings.

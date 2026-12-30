@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lesson 1 of 3</title>
+    <style>
+      body { font: 14px/1.6 system-ui, sans-serif; padding: 1rem; }
+      li.ok { color: #137333; }
+    </style>
+  </head>
+  <body>
+    <h1>Lesson 1 of 3</h1>
+    <p>This SCO completes, requests <code>continue</code>, and terminates. Conformica
+      should auto-launch <strong>Lesson 2</strong> (FR-S20-07).</p>
+    <ul id="log"></ul>
+    <script>
+      // Find the SCORM 2004 API in the parent wrapper (host.html sets API_1484_11).
+      function findAPI(win) {
+        var n = 0;
+        while (win.API_1484_11 == null && win.parent != null && win.parent !== win && n < 10) {
+          n += 1;
+          win = win.parent;
+        }
+        return win.API_1484_11;
+      }
+      function line(text, ok) {
+        var li = document.createElement("li");
+        if (ok) li.className = "ok";
+        li.textContent = text;
+        document.getElementById("log").appendChild(li);
+      }
+      var API = findAPI(window);
+      if (!API) {
+        line("SCORM 2004 API not found via the parent walk", false);
+      } else {
+        API.Initialize("");
+        // FR-S20-06: with two SCOs after this one, continue is valid here, previous is not.
+        line("request_valid.continue = " + API.GetValue("adl.nav.request_valid.continue"), true);
+        line("request_valid.previous = " + API.GetValue("adl.nav.request_valid.previous"), true);
+        // Exercise the choice round-trip too (the most scorm-again-version-fragile
+        // seed): a launchable sibling reads "true"; an unlisted target reads "false"
+        // (the flow-only resolver would refuse it).
+        var choiceB = API.GetValue("adl.nav.request_valid.choice.{target=sco-2}");
+        line("request_valid.choice.{target=sco-2} = " + choiceB + " (expected true)", choiceB === "true");
+        var choiceX = API.GetValue("adl.nav.request_valid.choice.{target=nope}");
+        line("request_valid.choice.{target=nope} = " + choiceX + " (expected false)", choiceX === "false");
+        API.SetValue("cmi.completion_status", "completed");
+        API.SetValue("cmi.success_status", "passed");
+        line("requested continue → " + API.SetValue("adl.nav.request", "continue"), true);
+        API.Terminate("");
+        line("terminated — Conformica should now launch Lesson 2", true);
+      }
+    </script>
+  </body>
+</html>

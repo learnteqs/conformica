@@ -24,6 +24,7 @@ mod rules;
 mod runtime;
 mod server;
 mod session;
+mod xmltext;
 
 #[cfg(test)]
 mod replay;
@@ -318,8 +319,8 @@ async fn get_manifest(state: tauri::State<'_, AppState>) -> Result<ManifestResul
 }
 
 fn parse_manifest_at(root: &Path) -> ManifestResult {
-    let xml = match read_manifest_capped(&root.join("imsmanifest.xml")) {
-        Ok(xml) => xml,
+    let decoded = match read_manifest_capped(&root.join("imsmanifest.xml")) {
+        Ok(decoded) => decoded,
         Err(finding) => {
             return ManifestResult {
                 manifest: None,
@@ -328,7 +329,8 @@ fn parse_manifest_at(root: &Path) -> ManifestResult {
             };
         }
     };
-    let (parsed, mut findings) = manifest::parse(&xml);
+    let (parsed, mut findings) = manifest::parse(&decoded.text);
+    findings.extend(manifest::check_encoding(&decoded));
     let default_launch = parsed.as_ref().and_then(manifest::default_launch);
     if let Some(parsed_manifest) = &parsed {
         findings.extend(manifest::check_file_inventory(parsed_manifest, root));
@@ -919,11 +921,12 @@ fn get_resume_state(state: tauri::State<'_, AppState>) -> Option<cmi::ResumeStat
 }
 
 /// Read `imsmanifest.xml`, bounding the read so a pathological manifest can't
-/// exhaust memory. Read failure, over-size, and non-UTF-8 all become findings,
-/// never a panic (Prime Directive 2).
+/// exhaust memory, and decode it from UTF-8 or UTF-16 (`xmltext`). Read failure,
+/// over-size, and undecodable bytes all become findings, never a panic (Prime
+/// Directive 2).
 // A single Finding by value is fine on this cold error path (cf. ingest.rs).
 #[allow(clippy::result_large_err)]
-fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
+fn read_manifest_capped(path: &Path) -> Result<xmltext::XmlText, Finding> {
     use std::io::Read;
     // Generous vs. any real manifest (KBs–low MBs); bounds memory on bad input.
     const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
@@ -945,7 +948,12 @@ fn read_manifest_capped(path: &Path) -> Result<String, Finding> {
         )
         .with_location(Location::file("imsmanifest.xml")));
     }
-    String::from_utf8(buf).map_err(|_| unreadable("imsmanifest.xml is not valid UTF-8".to_string()))
+    xmltext::decode(&buf, true).map_err(|why| {
+        unreadable(format!(
+            "imsmanifest.xml could not be read as text: {why}. Conformica reads manifests in \
+             UTF-8 and UTF-16, the two encodings XML requires every parser to read"
+        ))
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1164,6 +1172,139 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Extract `fixtures/<name>` through the real zip path, as a load does.
+    fn extracted(name: &str) -> ingest::Workspace {
+        let zip = testsupport::build_fixture_zip(name);
+        let (ws, findings) = ingest::extract_zip(zip.path()).expect("fixture extracts");
+        assert!(findings.is_empty(), "{name}: {findings:?}");
+        ws
+    }
+
+    /// Re-save an extracted package's UTF-16 manifest as UTF-8, declaration included.
+    fn resave_manifest_as_utf8(root: &Path) {
+        let path = root.join("imsmanifest.xml");
+        let decoded = xmltext::decode(&std::fs::read(&path).unwrap(), true).unwrap();
+        assert_ne!(decoded.encoding, xmltext::Encoding::Utf8);
+        let text = decoded
+            .text
+            .replacen("encoding=\"UTF-16\"", "encoding=\"UTF-8\"", 1);
+        std::fs::write(&path, text).unwrap();
+    }
+
+    #[test]
+    fn a_utf16_manifest_is_checked_exactly_like_the_same_manifest_in_utf8() {
+        // FR-VAL-01: XML 1.0 §4.3.3 requires every parser to read UTF-16, so a
+        // UTF-16 manifest gives the same tree, launch target and findings as the
+        // same manifest in UTF-8. Both byte orders, from real packages.
+        for (name, title) in [
+            (
+                "scorm2004/utf16",
+                "Conformica UTF-16 Manifest Course (Café, Ü, 日本)",
+            ),
+            (
+                "scorm12/utf16-be",
+                "Conformica UTF-16 Big-Endian Manifest (Café)",
+            ),
+        ] {
+            let ws = extracted(name);
+            let utf16 = parse_manifest_at(ws.path());
+            let manifest = utf16.manifest.as_ref().expect("the UTF-16 manifest parses");
+            assert_eq!(manifest.organizations[0].title.as_deref(), Some(title));
+            assert!(utf16.default_launch.is_some(), "{name}");
+            assert!(
+                utf16.findings.iter().all(|f| f.severity != Severity::Error),
+                "{name}: {:?}",
+                utf16.findings
+            );
+
+            resave_manifest_as_utf8(ws.path());
+            let utf8 = parse_manifest_at(ws.path());
+            assert_eq!(
+                serde_json::to_value(&utf16).unwrap(),
+                serde_json::to_value(&utf8).unwrap(),
+                "{name}: UTF-16 and UTF-8 must check the same"
+            );
+        }
+        // The UTF-16 course is the three-lesson walk of scorm2004/multi-sco.
+        let ws = extracted("scorm2004/utf16");
+        let lessons: Vec<_> =
+            flow::flow_items(parse_manifest_at(ws.path()).manifest.as_ref().unwrap())
+                .into_iter()
+                .map(|item| item.identifier)
+                .collect();
+        assert_eq!(lessons, ["sco-1", "sco-2", "sco-3"]);
+    }
+
+    #[test]
+    fn a_declaration_that_contradicts_the_bytes_is_an_error_but_the_manifest_is_still_checked() {
+        // The editor case: saved as UTF-16 ("Unicode"), declaration still UTF-8. XML
+        // 1.0 §4.3.3 calls it a fatal error, so strict parsers reject it; Conformica
+        // says so, and still checks and launches what the bytes say.
+        let ws = extracted("scorm12/encoding-mismatch");
+        let result = parse_manifest_at(ws.path());
+        assert!(result.manifest.is_some());
+        assert!(result.default_launch.is_some());
+        let mismatch: Vec<_> = result
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == manifest::RULE_ENCODING_MISMATCH)
+            .collect();
+        assert_eq!(mismatch.len(), 1, "{:?}", result.findings);
+        assert_eq!(mismatch[0].severity, Severity::Error);
+        assert_eq!(mismatch[0].citation.as_deref(), Some("[XML] 1.0 §4.3.3"));
+        assert!(
+            mismatch[0].message.contains("encoding=\"UTF-8\""),
+            "{}",
+            mismatch[0].message
+        );
+        let others: Vec<_> = result
+            .findings
+            .iter()
+            .filter(|f| f.rule_id != manifest::RULE_ENCODING_MISMATCH)
+            .map(|f| f.rule_id.clone())
+            .collect();
+        let minimal = parse_manifest_at(extracted("scorm12/minimal").path());
+        let minimal: Vec<_> = minimal.findings.iter().map(|f| f.rule_id.clone()).collect();
+        assert_eq!(others, minimal, "only the encoding finding is new");
+
+        let coverage = coverage::compute_coverage(&[], "12");
+        let verdict = verdict_for(Vec::new(), result.findings, Vec::new(), coverage, true);
+        assert_eq!(verdict.tier, rules::VerdictTier::NonConformant);
+
+        // Saved as UTF-8, the encoding its declaration names, it is clean.
+        resave_manifest_as_utf8(ws.path());
+        let fixed = parse_manifest_at(ws.path());
+        assert!(fixed
+            .findings
+            .iter()
+            .all(|f| f.rule_id != manifest::RULE_ENCODING_MISMATCH));
+    }
+
+    #[test]
+    fn a_manifest_that_is_neither_utf8_nor_utf16_is_unreadable_with_a_clear_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("imsmanifest.xml"),
+            b"<manifest>\xE9</manifest>",
+        )
+        .unwrap();
+        let result = parse_manifest_at(dir.path());
+        assert!(result.manifest.is_none());
+        assert_eq!(result.findings.len(), 1);
+        let finding = &result.findings[0];
+        assert_eq!(finding.rule_id, manifest::RULE_MANIFEST_UNREADABLE);
+        assert!(
+            finding.message.contains("not valid UTF-8"),
+            "{}",
+            finding.message
+        );
+        assert!(
+            finding.message.contains("UTF-8 and UTF-16"),
+            "{}",
+            finding.message
+        );
+    }
 
     #[test]
     fn verdict_folds_load_findings_so_a_failed_extraction_is_non_conformant() {

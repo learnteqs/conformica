@@ -46,6 +46,7 @@ Contributors and maintainers; testers writing conformance fixtures; technically 
 | [XAPI] | xAPI Specification v1.0.3 (ADL) |
 | [CMI5] | cmi5 Specification, current edition (ADL) |
 | [AICC] | AICC CMI001 — CMI Guidelines for Interoperability (HACP binding) |
+| [XML] | W3C Extensible Markup Language (XML) 1.0, Fifth Edition |
 
 ### 1.6 Glossary
 
@@ -158,6 +159,7 @@ Static validation runs at ingestion, before launch, and produces findings (error
 - A valid 1.2 and a valid 2004 manifest each yield a complete tree (organizations, items, SCO/Asset typing via `adlcp:scormtype`/`scormType`, launch URLs built from resource `href` plus `xml:base` plus item `parameters`).
 - Malformed XML, missing `<organizations>`, dangling `identifierref`, and missing referenced files each produce a distinct finding with severity error, citing [SCORM12]/[SCORM2004] CAM.
 - Findings never abort parsing prematurely: the parser reports all detectable issues in one pass, not just the first.
+- A manifest in UTF-16 (either byte order) yields the same tree and findings as the same manifest in UTF-8, since [XML] §4.3.3 requires parsers to read both; an encoding declaration that contradicts the bytes is a distinct error citing [XML] §4.3.3, and the manifest is still checked as read.
 
 **FR-VAL-02 — SCORM file-inventory check** (Phase 1, Must)
 Every `<file href>` and every resource `href` referenced by the manifest is checked against the extracted package; missing files are errors, files present but unreferenced are info-level findings.
