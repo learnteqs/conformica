@@ -58,6 +58,14 @@ row means BLOCKED, and such a row means LEAKED.
 
 - [ ] `inspector-dom` — reading `window.top.document` throws
 - [ ] `top-location-read` — reading `window.top.location` throws
+- [ ] every line under **connections out** — the content policy refuses `fetch`,
+  `XMLHttpRequest`, `sendBeacon`, `EventSource`, `WebSocket` and this computer's own ports
+
+Then load `background-files.zip`: the lesson **Washing your hands** appears, with a picture
+and a glossary line, and the verdict is **Conformant**. If it stays on "Loading the lesson…",
+a course can't read its own files.
+
+- [ ] macOS &nbsp;&nbsp;[ ] Windows &nbsp;&nbsp;[ ] Linux — the lesson appears
 
 **Top-navigation buttons — click each; the inspector must NOT be replaced:**
 - [ ] `top.location.href =`  → app stays (not navigated to example.com)

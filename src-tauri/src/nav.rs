@@ -24,7 +24,7 @@
 //! that job (see `inspector`), whatever page or frame a request comes from.
 //!
 //! `data:`/`blob:` are deliberately NOT allowed: a navigated-to `data:` top document
-//! may not inherit the content CSP's `connect-src 'none'`, so allowing it could open
+//! may not inherit the content CSP's `connect-src`, so allowing it could open
 //! an egress path (Prime Directive 3). The cost is that a SCO embedding a
 //! `data:`/`blob:` *sub*-frame could render blank on WKWebView/WebKitGTK if the
 //! handler intercepts it — an open tension the 3-OS smoke resolves (does the engine
@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn refuses_data_blob_and_other_schemes() {
         // data:/blob: are refused deliberately: a navigated-to data: top document
-        // may escape the content CSP's connect-src 'none' (egress — Prime
+        // may escape the content CSP's connect-src (egress — Prime
         // Directive 3). This can over-block a data:/blob: SUB-frame on WKWebView /
         // WebKitGTK — an open tension the 3-OS smoke resolves (see module docs).
         assert!(!allowed(

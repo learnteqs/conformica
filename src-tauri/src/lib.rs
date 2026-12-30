@@ -376,15 +376,10 @@ fn nav_validity(state: tauri::State<'_, AppState>, current_id: String) -> flow::
 }
 
 /// The origin the `content` scheme resolves to in this platform's webview, so the
-/// inspector can build content-iframe URLs (FR-LCH-01/-02). Windows/Android serve
-/// custom schemes from `http://<scheme>.localhost`; elsewhere `<scheme>://localhost`.
+/// inspector can build content-iframe URLs (FR-LCH-01/-02).
 #[tauri::command]
 fn content_origin() -> String {
-    if cfg!(any(windows, target_os = "android")) {
-        "http://content.localhost".to_string()
-    } else {
-        "content://localhost".to_string()
-    }
+    content::ORIGIN.to_string()
 }
 
 /// The simulated-learner identity a launch runs under (FR-LCH-05). Frozen at launch

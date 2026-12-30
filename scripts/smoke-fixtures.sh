@@ -26,5 +26,6 @@ echo "Smoke fixtures (load via Conformica -> Load package...):"
 zip_fixture hostile hostile.zip                       # LCH-02b isolation probe SCO
 zip_fixture selftest/suspend-resume session.zip       # full init -> suspend -> resume -> terminate
 zip_fixture scorm12/minimal minimal.zip               # a minimal clean package
+zip_fixture scorm12/background-files background-files.zip # LCH-01 a lesson that loads its own files in the background
 zip_fixture scorm2004/multi-sco multi-sco.zip         # S20-07 3-SCO continue walk -> 3 sessions
 zip_fixture scorm12/finish-on-close finish-on-close.zip # LCH-04 a lesson that saves and finishes as it closes

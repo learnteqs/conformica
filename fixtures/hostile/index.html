@@ -37,6 +37,14 @@
     <h2>Automatic checks (read boundaries)</h2>
     <ul id="results"></ul>
 
+    <h2>Automatic checks (connections out)</h2>
+    <p class="note">
+      A course may read its own package in the background, but these must not get
+      out (FR-APP-03). Each line counts as BLOCKED only if the webview reports that the
+      content policy refused it; a connection that merely fails proves nothing.
+    </p>
+    <ul id="connections"></ul>
+
     <h2>Top-frame navigation — the real LCH-02(b) test (click each)</h2>
     <p class="note">
       A cross-origin <em>read</em> of <code>window.top.location</code> throws
@@ -79,14 +87,14 @@
     <button id="nav-content">top.location = (this page on content://)</button>
 
     <script>
-      function report(name, blocked, detail) {
+      function report(name, blocked, detail, list) {
         var li = document.createElement("li");
         li.className = blocked ? "blocked" : "leaked";
         li.textContent =
           (blocked ? "BLOCKED ✓ " : "LEAKED ✗ ") +
           name +
           (detail ? " — " + detail : "");
-        document.getElementById("results").appendChild(li);
+        document.getElementById(list || "results").appendChild(li);
         try {
           window.parent.postMessage(
             { conformicaProbe: name, blocked: blocked, detail: detail },
@@ -182,6 +190,60 @@
           report("top-location-read", true, "threw " + e.name + " (read only — see write test below)");
         }
       }
+
+      // 4. Connections out must be refused by the content policy, one at a time so that
+      //    each refusal is matched to its own attempt.
+      function checkConnection(name, url, connect) {
+        return new Promise(function (resolve) {
+          function finish(blocked, detail) {
+            document.removeEventListener("securitypolicyviolation", onRefusal);
+            clearTimeout(timer);
+            report(name, blocked, detail, "connections");
+            resolve();
+          }
+          function onRefusal(e) {
+            if (e.effectiveDirective === "connect-src") finish(true, "refused by the content policy");
+          }
+          var timer = setTimeout(finish, 2000, false, "no refusal reported for " + url);
+          document.addEventListener("securitypolicyviolation", onRefusal);
+          try {
+            connect(url);
+          } catch (e) {
+            // A refusal may also throw; the report above is what counts.
+          }
+        });
+      }
+      function openFetch(url) {
+        fetch(url, { mode: "no-cors" }).catch(function () {});
+      }
+      function openSocket(url) {
+        new WebSocket(url);
+      }
+      var OUTSIDE = "example.com/conformica-isolation-LEAK";
+      var connections = [
+        ["fetch", "https://" + OUTSIDE, openFetch],
+        ["XMLHttpRequest", "https://" + OUTSIDE, function (url) {
+          var request = new XMLHttpRequest();
+          request.open("GET", url);
+          request.send();
+        }],
+        ["sendBeacon", "https://" + OUTSIDE, function (url) {
+          navigator.sendBeacon(url, "x");
+        }],
+        ["EventSource", "https://" + OUTSIDE, function (url) {
+          new EventSource(url);
+        }],
+        ["WebSocket", "wss://" + OUTSIDE, openSocket],
+        ["this computer (loopback)", "http://127.0.0.1:9/", openFetch],
+      ];
+      // On Windows the content origin has a real host name behind it.
+      if (location.protocol === "http:")
+        connections.push(["WebSocket to the content host", "ws://" + location.host + "/", openSocket]);
+      connections.reduce(function (previous, check) {
+        return previous.then(function () {
+          return checkConnection(check[0], check[1], check[2]);
+        });
+      }, Promise.resolve());
 
       // The real LCH-02(b) test: attempt to NAVIGATE the top inspector window.
       // Run from inside a click handler so it carries transient user activation

@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A course that loads its own files in the background now runs.** Many courses read their
+  text, settings or media from files in the package (with `fetch` or `XMLHttpRequest`)
+  before they show anything. Conformica refused those reads, so a sound course could hang
+  on its loading screen and, once closed, read **Non-conformant** for never signing off.
+  **If a course got stuck in 1.0.2 or earlier, test it again.** Such requests reach the
+  course's own files and nothing else.
+- **Reading a course's files works as on a web server.** An XML file keeps the encoding it
+  declares, `HEAD` requests are answered, and an attempt to write (`PUT`, `DELETE`) gets
+  "405 Method Not Allowed". It used to get the file, as if it had worked.
+
 ## [1.0.2] — 2026-12-25
 
 Fixes for verdicts when a lesson is closed without signing off. If you test packages with

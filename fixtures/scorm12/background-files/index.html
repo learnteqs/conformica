@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Conformica Background-Files SCO</title>
+    <style>
+      body {
+        font: 16px/1.5 system-ui, sans-serif;
+        padding: 1.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="loading">Loading the lesson…</p>
+    <main id="lesson" hidden>
+      <h1></h1>
+      <img width="96" height="96" alt="" />
+      <ol></ol>
+      <p id="glossary"></p>
+    </main>
+    <script>
+      // Like many published courses, this one shows nothing until it has read its own
+      // data files in the background, and signs off only after that. Where those reads
+      // are refused it stays on "Loading the lesson…" and never calls LMSFinish.
+      var lms = window;
+      while (!lms.API && lms.parent !== lms) lms = lms.parent;
+      var api = lms.API;
+      api.LMSInitialize("");
+
+      function readXml(path) {
+        return new Promise(function (resolve, reject) {
+          var request = new XMLHttpRequest();
+          request.open("GET", path);
+          request.onload = function () {
+            if (request.status === 200 && request.responseXML) resolve(request.responseXML);
+            else reject(new Error(path + ": status " + request.status));
+          };
+          request.onerror = function () {
+            reject(new Error(path + ": refused"));
+          };
+          request.send();
+        });
+      }
+
+      function read(path) {
+        return fetch(path).then(function (response) {
+          if (!response.ok) throw new Error(path + ": status " + response.status);
+          return response;
+        });
+      }
+
+      Promise.all([
+        read("data/lesson.json?v=1").then(function (response) {
+          return response.json();
+        }),
+        read("data/picture.svg").then(function (response) {
+          return response.blob();
+        }),
+        readXml("data/glossary.xml"),
+      ]).then(function (parts) {
+        var lesson = parts[0];
+        var term = parts[2].querySelector("term");
+        document.querySelector("h1").textContent = lesson.title;
+        document.querySelector("img").src = URL.createObjectURL(parts[1]);
+        lesson.steps.forEach(function (step) {
+          var item = document.createElement("li");
+          item.textContent = step;
+          document.querySelector("ol").appendChild(item);
+        });
+        document.getElementById("glossary").textContent =
+          term.getAttribute("name") + ": " + term.textContent;
+        document.getElementById("loading").hidden = true;
+        document.getElementById("lesson").hidden = false;
+        api.LMSSetValue("cmi.core.lesson_status", "completed");
+        api.LMSCommit("");
+        api.LMSFinish("");
+      });
+    </script>
+  </body>
+</html>
