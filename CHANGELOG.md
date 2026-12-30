@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.3] — 2026-12-30
+
+Courses that read their own files in the background now run, manifests saved as UTF-16
+open, and a course is kept offline more strictly. If a course got stuck on its loading
+screen in 1.0.2, please test it again with this version.
+
 ### Added
 
 - **Courses whose `imsmanifest.xml` is saved as UTF-16 now open.** XML requires every
@@ -311,7 +317,8 @@ tried without building from source. It is **not** the signed-off `0.1.0`: the on
 release checks in `docs/release-signoff-v0.1.0.md` are still open. The app, its
 installers and every report it exports identify themselves as `0.1.0-alpha.1`.
 
-[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.2...main
+[Unreleased]: https://github.com/learnteqs/conformica/compare/v1.0.3...main
+[1.0.3]: https://github.com/learnteqs/conformica/releases/tag/v1.0.3
 [1.0.2]: https://github.com/learnteqs/conformica/releases/tag/v1.0.2
 [1.0.1]: https://github.com/learnteqs/conformica/releases/tag/v1.0.1
 [1.0.0]: https://github.com/learnteqs/conformica/releases/tag/v1.0.0
