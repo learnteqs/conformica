@@ -33,13 +33,19 @@ if (/Ipv4Addr::UNSPECIFIED|0\.0\.0\.0|Ipv6Addr::UNSPECIFIED/.test(server)) {
 }
 
 // ---- served content is egress-bounded by CSP ---------------------------------
+// A course may read its own package in the background, and connect nowhere else. Both
+// halves are pinned: the directive, and the two forms of the origin it is built from.
 const content = readFileSync("src-tauri/src/content.rs", "utf8");
-if (!content.includes("connect-src 'none'")) {
-  fail("src-tauri/src/content.rs: the content CSP no longer carries connect-src 'none' — untrusted content could phone home (APP-03)");
+if (!/"connect-src ",\s*content_origin!\(\),\s*" data: blob:; ",/.test(content)) {
+  fail("src-tauri/src/content.rs: the content CSP's connect-src is no longer exactly the content origin, data: and blob: — untrusted content could phone home (APP-03)");
+}
+const origins = [...content.matchAll(/macro_rules! content_origin \{\s*\(\) => \{\s*"([^"]*)"/g)].map((m) => m[1]);
+if (origins.join(" ") !== "http://content.localhost content://localhost") {
+  fail(`src-tauri/src/content.rs: the content origin is "${origins.join('", "')}" — connect-src may name only the app's own content scheme (APP-03)`);
 }
 
 if (failures.length) {
   console.error("Zero-egress guard FAILED (FR-APP-03):\n  - " + failures.join("\n  - "));
   process.exit(1);
 }
-console.log("Zero-egress guard OK: no outbound client dep; loopback-only bind; content connect-src 'none'.");
+console.log("Zero-egress guard OK: no outbound client dep; loopback-only bind; content connects to its own origin only.");

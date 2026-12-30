@@ -199,6 +199,7 @@ Extracted package files are served to the webview through a Tauri custom-scheme 
 *Acceptance:*
 - Only files under the active package's temp dir are servable; path-escape requests return 404-equivalent.
 - HTML, JS, CSS, JSON, XML, images, audio, video, and fonts load with correct `Content-Type`; SCO content with relative asset paths renders.
+- A SCO can read its own package's files with `fetch` and `XMLHttpRequest`; such requests reach nothing else (FR-APP-03).
 
 **FR-LCH-02 — Isolated content iframe** (Phase 1, Must)
 Content runs in an `<iframe>` inside the inspector UI with scripts enabled and both top-navigation and Tauri IPC access denied. To preserve synchronous SCORM-API fidelity — the API contract is synchronous, and `scorm-again`'s cross-frame proxy returns *optimistic* values synchronously (validating only later, over async `postMessage`), which would make the LMS-side error-code checks lie (see `docs/decisions.md`) — the iframe is **same-origin**, and the SCO discovers and calls the real `Scorm12API`/`API_1484_11` object directly in the parent frame. The isolation boundary is therefore enforced by **Tauri v2 capabilities + a strict Content-Security-Policy** (denying the content window the `invoke` bridge and top-level navigation), not by the iframe `sandbox` attribute.

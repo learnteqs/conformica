@@ -14,22 +14,52 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
-use tauri::http::{header, Request, Response, StatusCode};
+use tauri::http::{header, Method, Request, Response, StatusCode};
+
+// WebView2 (and Android) serve a custom scheme from `http://<scheme>.localhost`, the
+// other engines from `<scheme>://localhost`. A macro, because `concat!` needs a literal.
+#[cfg(any(windows, target_os = "android"))]
+macro_rules! content_origin {
+    () => {
+        "http://content.localhost"
+    };
+}
+#[cfg(not(any(windows, target_os = "android")))]
+macro_rules! content_origin {
+    () => {
+        "content://localhost"
+    };
+}
+
+/// The origin package files are served from in this platform's webview.
+pub const ORIGIN: &str = content_origin!();
 
 /// CSP applied to served content documents. Permissive on script (arbitrary
-/// authored SCOs need inline/eval) but bounds *egress* — `connect-src 'none'`,
-/// self-only form posts, no remote subresources — so untrusted content can't
-/// phone home. Isolation from the inspector is the cross-origin boundary, not
+/// authored SCOs need inline/eval) but bounds *egress* — connections to the content
+/// origin only, self-only form posts, no remote subresources — so untrusted content
+/// can't phone home. Isolation from the inspector is the cross-origin boundary, not
 /// this (see the 2026-06-08 SPIKE in docs/decisions.md). `frame-ancestors` is
 /// intentionally unset: the cross-origin inspector must be able to frame this.
-/// Phase 2 relaxes `connect-src` to the loopback LRS.
-const CONTENT_CSP: &str = "default-src 'self' content: http://content.localhost https://content.localhost data: blob:; \
-script-src 'self' content: http://content.localhost https://content.localhost 'unsafe-inline' 'unsafe-eval'; \
-style-src 'self' content: http://content.localhost https://content.localhost 'unsafe-inline'; \
-img-src 'self' content: http://content.localhost https://content.localhost data: blob:; \
-media-src 'self' content: http://content.localhost https://content.localhost data: blob:; \
-font-src 'self' content: http://content.localhost https://content.localhost data:; \
-connect-src 'none'; form-action 'self'; object-src 'none'; base-uri 'self'";
+///
+/// `connect-src` lets a course read its own package with `fetch` or `XMLHttpRequest`,
+/// which many do before they show anything. It names the exact [`ORIGIN`] rather than
+/// `'self'`, which on Windows would also cover `ws://content.localhost`: a WebSocket
+/// that no custom scheme answers, so it would reach a real local port. `data:` and
+/// `blob:` hold data the page already has and connect nowhere. Everything else stays
+/// refused, the embedded loopback server and Tauri's IPC endpoint included.
+/// Phase 2 adds the loopback LRS.
+const CONTENT_CSP: &str = concat!(
+    "default-src 'self' content: http://content.localhost https://content.localhost data: blob:; ",
+    "script-src 'self' content: http://content.localhost https://content.localhost 'unsafe-inline' 'unsafe-eval'; ",
+    "style-src 'self' content: http://content.localhost https://content.localhost 'unsafe-inline'; ",
+    "img-src 'self' content: http://content.localhost https://content.localhost data: blob:; ",
+    "media-src 'self' content: http://content.localhost https://content.localhost data: blob:; ",
+    "font-src 'self' content: http://content.localhost https://content.localhost data:; ",
+    "connect-src ",
+    content_origin!(),
+    " data: blob:; ",
+    "form-action 'self'; object-src 'none'; base-uri 'self'",
+);
 
 /// The Conformica content-frame runtime, embedded so a package can never reach
 /// or replace it: the wrapper host document and the vendored scorm-again bundle
@@ -41,6 +71,21 @@ const SCORM_AGAIN: &[u8] = include_bytes!("../runtime/scorm-again.min.js");
 /// package's extracted directory). Pure and synchronous so it is unit-testable
 /// without a webview; the Tauri handler calls it on a blocking thread.
 pub fn serve(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    match *request.method() {
+        // Some web servers answer a POST to a file like a GET, and a course may post a
+        // form to one of its own pages.
+        Method::GET | Method::POST => read(root, request),
+        Method::HEAD => {
+            let mut response = read(root, request);
+            response.body_mut().clear();
+            response
+        }
+        // Nothing is ever written, so a course must not read success from a PUT.
+        _ => method_not_allowed(),
+    }
+}
+
+fn read(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let uri_path = request.uri().path();
     // Conformica's own content-frame runtime (the wrapper + scorm-again), served
     // from a reserved prefix that no package file can shadow.
@@ -170,6 +215,15 @@ fn not_found() -> Response<Vec<u8>> {
         .unwrap()
 }
 
+fn method_not_allowed() -> Response<Vec<u8>> {
+    Response::builder()
+        .status(StatusCode::METHOD_NOT_ALLOWED)
+        .header(header::CONTENT_SECURITY_POLICY, CONTENT_CSP)
+        .header(header::ALLOW, "GET, HEAD, POST")
+        .body(Vec::new())
+        .unwrap()
+}
+
 /// Serve an embedded runtime asset by name (the wrapper host + scorm-again).
 fn serve_runtime(asset: &str) -> Response<Vec<u8>> {
     let (bytes, mime): (Vec<u8>, &str) = match asset {
@@ -271,7 +325,8 @@ fn content_type(path: &Path) -> &'static str {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "json" => "application/json; charset=utf-8",
-        "xml" => "application/xml; charset=utf-8",
+        // No charset: it would override the encoding the file itself declares.
+        "xml" | "xsd" | "xsl" | "xslt" => "application/xml",
         "txt" => "text/plain; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
@@ -294,6 +349,7 @@ fn content_type(path: &Path) -> &'static str {
         "otf" => "font/otf",
         "eot" => "application/vnd.ms-fontobject",
         "pdf" => "application/pdf",
+        "wasm" => "application/wasm",
         _ => "application/octet-stream",
     }
 }
@@ -304,6 +360,14 @@ mod tests {
 
     fn req(path: &str) -> Request<Vec<u8>> {
         Request::builder().uri(path).body(Vec::new()).unwrap()
+    }
+
+    fn req_method(method: Method, path: &str) -> Request<Vec<u8>> {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Vec::new())
+            .unwrap()
     }
 
     fn req_range(path: &str, range: &str) -> Request<Vec<u8>> {
@@ -348,8 +412,91 @@ mod tests {
         std::fs::write(dir.path().join("index.html"), "<html/>").unwrap();
         let resp = serve(dir.path(), &req("/index.html"));
         let csp = header_str(&resp, header::CONTENT_SECURITY_POLICY).unwrap_or_default();
-        assert!(csp.contains("connect-src 'none'"), "egress bound: {csp}");
+        assert_eq!(csp, CONTENT_CSP);
         assert!(csp.contains("object-src 'none'"));
+    }
+
+    #[test]
+    fn content_connects_to_its_own_origin_only() {
+        let connect: Vec<&str> = CONTENT_CSP
+            .split(';')
+            .map(str::trim)
+            .filter(|directive| directive.starts_with("connect-src"))
+            .collect();
+        assert_eq!(connect, [format!("connect-src {ORIGIN} data: blob:")]);
+        assert_eq!(
+            ORIGIN,
+            if cfg!(windows) {
+                "http://content.localhost"
+            } else {
+                "content://localhost"
+            }
+        );
+    }
+
+    #[test]
+    fn no_other_origin_is_allowed_to_read_a_response() {
+        // A data: page or the inspector must not get at package files through CORS.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.json"), "{}").unwrap();
+        for resp in [
+            serve(dir.path(), &req("/a.json")),
+            serve(dir.path(), &req("/missing.json")),
+            serve(dir.path(), &req("/__conformica__/host.html")),
+            serve(dir.path(), &req_method(Method::OPTIONS, "/a.json")),
+        ] {
+            assert_eq!(header_str(&resp, header::ACCESS_CONTROL_ALLOW_ORIGIN), None);
+        }
+    }
+
+    #[test]
+    fn a_course_reads_its_data_files_in_the_background() {
+        let root = crate::testsupport::fixtures_root().join("scorm12/background-files");
+        for (path, mime) in [
+            ("/data/lesson.json", "application/json; charset=utf-8"),
+            ("/data/lesson.json?v=2", "application/json; charset=utf-8"),
+            ("/data/glossary.xml", "application/xml"),
+            ("/data/picture.svg", "image/svg+xml"),
+        ] {
+            let resp = serve(&root, &req(path));
+            assert_eq!(resp.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                header_str(&resp, header::CONTENT_TYPE).as_deref(),
+                Some(mime),
+                "{path}"
+            );
+            assert!(!resp.body().is_empty(), "{path}");
+        }
+    }
+
+    #[test]
+    fn head_has_the_headers_of_get_and_no_body() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.json"), "{}").unwrap();
+        let get = serve(dir.path(), &req("/a.json"));
+        let head = serve(dir.path(), &req_method(Method::HEAD, "/a.json"));
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(head.headers(), get.headers());
+        assert!(head.body().is_empty());
+        let missing = serve(dir.path(), &req_method(Method::HEAD, "/nope.json"));
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_write_is_refused_and_a_posted_form_still_gets_its_page() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.html"), "page").unwrap();
+        for method in [Method::PUT, Method::DELETE, Method::PATCH] {
+            let resp = serve(dir.path(), &req_method(method, "/a.html"));
+            assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+            assert!(resp.body().is_empty());
+            assert_eq!(
+                header_str(&resp, header::CONTENT_SECURITY_POLICY).as_deref(),
+                Some(CONTENT_CSP)
+            );
+        }
+        let posted = serve(dir.path(), &req_method(Method::POST, "/a.html"));
+        assert_eq!(posted.body(), b"page");
     }
 
     #[test]
@@ -416,6 +563,8 @@ mod tests {
             ("a.svg", "image/svg+xml"),
             ("a.mp4", "video/mp4"),
             ("a.woff2", "font/woff2"),
+            ("a.xml", "application/xml"),
+            ("a.wasm", "application/wasm"),
             ("a.unknownext", "application/octet-stream"),
         ] {
             assert_eq!(content_type(Path::new(name)), expected, "{name}");
@@ -443,9 +592,10 @@ mod tests {
             header_str(&resp, header::X_CONTENT_TYPE_OPTIONS).as_deref(),
             Some("nosniff")
         );
-        assert!(header_str(&resp, header::CONTENT_SECURITY_POLICY)
-            .unwrap_or_default()
-            .contains("connect-src 'none'"));
+        assert_eq!(
+            header_str(&resp, header::CONTENT_SECURITY_POLICY).as_deref(),
+            Some(CONTENT_CSP)
+        );
     }
 
     #[test]
@@ -539,9 +689,10 @@ mod tests {
             header_str(&host, header::X_CONTENT_TYPE_OPTIONS).as_deref(),
             Some("nosniff")
         );
-        assert!(header_str(&host, header::CONTENT_SECURITY_POLICY)
-            .unwrap_or_default()
-            .contains("connect-src 'none'"));
+        assert_eq!(
+            header_str(&host, header::CONTENT_SECURITY_POLICY).as_deref(),
+            Some(CONTENT_CSP)
+        );
         let lib = serve(dir.path(), &req("/__conformica__/scorm-again.min.js"));
         assert_eq!(lib.status(), StatusCode::OK);
         assert!(header_str(&lib, header::CONTENT_TYPE)

@@ -73,7 +73,7 @@ sensible, and a JSON + HTML report exports and re-opens.
 
 ## 4. Zero-egress confirmation (APP-03)
 
-CI guards no-HTTP-client / loopback-only / `connect-src 'none'`. For the release, do the
+CI guards no-HTTP-client / loopback-only / content connects to its own origin only. For the release, do the
 literal check once: run a full SCORM session under a packet capture and confirm **no
 outbound traffic** (runbook in `SMOKE.md`).
 

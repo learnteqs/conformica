@@ -5,15 +5,6 @@ All notable changes to Conformica are documented here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Fixed
-
-- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
-  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
-  was still open, and its last calls were lost. Choosing to stay removed it as well, and
-  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
-  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
-  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
-  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
 
 ### Added
 
@@ -31,6 +22,22 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A course that loads its own files in the background now runs.** Many courses read their
+  text, settings or media from files in the package (with `fetch` or `XMLHttpRequest`)
+  before they show anything. Conformica refused those reads, so a sound course could hang
+  on its loading screen and, once closed, read **Non-conformant** for never signing off.
+  **If a course got stuck in 1.0.2 or earlier, test it again.** Such requests reach the
+  course's own files and nothing else.
+- **Reading a course's files works as on a web server.** An XML file keeps the encoding it
+  declares, `HEAD` requests are answered, and an attempt to write (`PUT`, `DELETE`) gets
+  "405 Method Not Allowed". It used to get the file, as if it had worked.
+- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
+  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
+  was still open, and its last calls were lost. Choosing to stay removed it as well, and
+  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
+  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
+  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
+  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
 - **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
   falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
   cut in two there failed the read.
