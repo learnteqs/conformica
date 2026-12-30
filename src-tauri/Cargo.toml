@@ -13,6 +13,10 @@ repository = "https://github.com/learnteqs/conformica"
 name = "conformica_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Set by packaging/mac-app-store/tauri.conf.json: leaves out what Apple's review refuses.
+mac-app-store = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -37,8 +41,9 @@ getrandom = "0.4"
 
 # Already in the tree via tauri. Used by mac.rs.
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSKeyValueCoding", "NSString", "NSURL", "NSValue"] }
 
 [dev-dependencies]
 # Validates exported reports against the published JSON Schema in CI (FR-REP-01).

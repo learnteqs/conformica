@@ -22,6 +22,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A course is kept offline more strictly.** WebRTC, the browser feature for video calls,
+  is now off for courses on Windows and macOS, as it already was on Linux. On Windows, a
+  link to another website is now stopped before anything is sent, not only before the page
+  opens. A lesson that needs a live call doesn't get one in Conformica.
 - **A course that loads its own files in the background now runs.** Many courses read their
   text, settings or media from files in the package (with `fetch` or `XMLHttpRequest`)
   before they show anything. Conformica refused those reads, so a sound course could hang

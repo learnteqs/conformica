@@ -1,5 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "features": ["mac-app-store"]
+  },
   "bundle": {
     "targets": ["app"],
     "category": "DeveloperTool",

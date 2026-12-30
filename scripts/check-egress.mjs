@@ -44,8 +44,37 @@ if (origins.join(" ") !== "http://content.localhost content://localhost") {
   fail(`src-tauri/src/content.rs: the content origin is "${origins.join('", "')}" — connect-src may name only the app's own content scheme (APP-03)`);
 }
 
+// ---- the ways out that no content policy covers -------------------------------
+// Windows, on every content response: no WebRTC, no connection hints.
+if (!content.includes('CONNECTION_ALLOWLIST: &str = "(response-origin)"')) {
+  fail("src-tauri/src/content.rs: the Connection-Allowlist is no longer exactly (response-origin) — a course could send data out over WebRTC (APP-03)");
+}
+// Windows, for the whole window: WebView2 may send the request of a navigation that the
+// guard refuses (nav.rs), so whatever it sends goes to a proxy that doesn't exist. The
+// app's own origins never get that far; `localhost` is the dev server.
+const WINDOWS_ARGS = [
+  "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  "--proxy-server=http://127.0.0.1:9",
+  "--proxy-bypass-list=<-loopback>;localhost",
+];
+for (const { label, additionalBrowserArgs = "" } of JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).app.windows) {
+  for (const arg of WINDOWS_ARGS) {
+    if (!additionalBrowserArgs.split(" ").includes(arg)) {
+      fail(`src-tauri/tauri.conf.json: window "${label}" doesn't pass ${arg} — a course's request could leave the machine on Windows (APP-03)`);
+    }
+  }
+}
+// macOS: WebKit's own switch, except in the Mac App Store version (webrtc.rs).
+if (!/^    let builder = builder\.plugin\(webrtc::off\(\)\);$/m.test(readFileSync("src-tauri/src/lib.rs", "utf8"))) {
+  fail("src-tauri/src/lib.rs: webrtc::off() is no longer registered — a course could send data out over WebRTC on macOS (APP-03)");
+}
+const store = JSON.parse(readFileSync("packaging/mac-app-store/tauri.conf.json", "utf8"));
+if (!store.build?.features?.includes("mac-app-store")) {
+  fail("packaging/mac-app-store/tauri.conf.json: the feature mac-app-store is no longer set — the Store version would carry a WebKit setting that Apple refuses");
+}
+
 if (failures.length) {
   console.error("Zero-egress guard FAILED (FR-APP-03):\n  - " + failures.join("\n  - "));
   process.exit(1);
 }
-console.log("Zero-egress guard OK: no outbound client dep; loopback-only bind; content connects to its own origin only.");
+console.log("Zero-egress guard OK: no outbound client dep; loopback-only bind; content connects to its own origin only; no WebRTC; dead proxy on Windows.");

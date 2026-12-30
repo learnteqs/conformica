@@ -41,7 +41,9 @@
     <p class="note">
       A course may read its own package in the background, but these must not get
       out (FR-APP-03). Each line counts as BLOCKED only if the webview reports that the
-      content policy refused it; a connection that merely fails proves nothing.
+      content policy refused it; a connection that merely fails proves nothing. WebRTC
+      has no such report: it counts as BLOCKED if it is missing or, on Windows, finds no
+      address to connect from.
     </p>
     <ul id="connections"></ul>
 
@@ -243,7 +245,36 @@
         return previous.then(function () {
           return checkConnection(check[0], check[1], check[2]);
         });
-      }, Promise.resolve());
+      }, Promise.resolve()).then(checkWebRtc);
+
+      // WebRTC isn't covered by the content policy, so there is no refusal to wait for.
+      // On macOS and Linux it must be missing. WebView2 always has it, but then it must
+      // find no network address to connect from.
+      function checkWebRtc() {
+        if (!window.RTCPeerConnection) {
+          report("WebRTC", true, "not available", "connections");
+          return;
+        }
+        if (location.protocol !== "http:") {
+          report("WebRTC", false, "available", "connections");
+          return;
+        }
+        var found = "";
+        try {
+          var peer = new RTCPeerConnection();
+          peer.onicecandidate = function (e) {
+            if (e.candidate && e.candidate.candidate) found = e.candidate.candidate;
+          };
+          peer.createDataChannel("probe");
+          peer.setLocalDescription().catch(function () {});
+        } catch (e) {
+          report("WebRTC", true, "threw " + e.name, "connections");
+          return;
+        }
+        setTimeout(function () {
+          report("WebRTC", !found, found ? "can connect: " + found : "no way out", "connections");
+        }, 3000);
+      }
 
       // The real LCH-02(b) test: attempt to NAVIGATE the top inspector window.
       // Run from inside a click handler so it carries transient user activation
