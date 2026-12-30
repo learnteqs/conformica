@@ -9,6 +9,8 @@
 
 > **Supports SCORM 1.2 and SCORM 2004 today.** xAPI, cmi5, and AICC are planned but **not supported yet**. **Version 1.0** is out: on Windows from the [Microsoft Store](https://apps.microsoft.com/detail/9P6WH9TV1JSK), and with installers for macOS, Windows, and Linux on the [Releases page](https://github.com/learnteqs/conformica/releases). On-device testing is still under way, on Windows and Linux too, so please report anything that misbehaves. Stars, issues, and contributions are welcome.
 
+**New here?** Read the [user guide](https://learnteqs.github.io/conformica/guide.html): from a course's zip file to a report you can share.
+
 Think Wireshark or Postman, but for learning packages — load any course, watch every conversation it has with the LMS, and get told exactly where it conforms and where it breaks.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -100,6 +102,8 @@ npm run tauri build    # produce a release binary
 The check suite (`npm run verify`) and release builds run on macOS, Windows, and Linux in CI.
 
 ## Quickstart
+
+New to SCORM testing? The [user guide](https://learnteqs.github.io/conformica/guide.html) explains it in plain language, with pictures and sample courses: open a course, play it, read the result and save the report.
 
 With the app running (an installed release, `npm run tauri dev`, or a binary from `npm run tauri build`):
 

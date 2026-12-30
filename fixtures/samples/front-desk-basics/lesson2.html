@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Quick check</title>
+    <link rel="stylesheet" href="course.css" />
+  </head>
+  <body>
+    <p class="step">Lesson 2 of 2</p>
+    <h1>Quick check</h1>
+    <p>A visitor arrives while you are on the phone. What do you do first?</p>
+    <form id="quiz">
+      <label><input type="radio" name="answer" value="wait" /> Finish the call, then look up</label>
+      <label><input type="radio" name="answer" value="greet" /> Look up, smile and say hello</label>
+      <button>Send my answer</button>
+    </form>
+    <p id="message" role="status"></p>
+    <script src="scorm.js"></script>
+    <script>
+      document.getElementById("quiz").addEventListener("submit", function (event) {
+        event.preventDefault();
+        var answer = this.elements.answer.value;
+        if (!answer) return say("Pick an answer first.");
+        this.querySelector("button").disabled = true;
+        var right = answer === "greet";
+        finish(right ? "passed" : "failed", right ? 100 : 0);
+        say(right ? "Correct. The course is finished." : "Not quite: greet them first. The course is finished.");
+      });
+    </script>
+  </body>
+</html>
