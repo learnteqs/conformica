@@ -41,10 +41,18 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
   falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
   cut in two there failed the read.
+- **On Linux, the Edit menu works.** Undo and Redo were greyed out, and Cut, Copy, Paste
+  and Select All did nothing when picked from the menu. A course on Linux that handles
+  Ctrl+Z or Ctrl+Y itself no longer sees those keys.
 
 ### Changed
 
 - **The rule set is now version 7**, with `VAL-ENCODING-MISMATCH`.
+- **Conformica is now built with Tauri 2.13**, the framework around its window. On Linux
+  this replaces the `glib` binding that has a known flaw (RUSTSEC-2024-0429); Conformica
+  never called the affected function. The systems it runs on stay the same.
+- **The Windows `.msi` records its installation for the whole computer**, not for the user
+  who ran it, so no registry entries are left behind when someone else uninstalls it.
 
 ## [1.0.2] — 2026-12-25
 

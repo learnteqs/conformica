@@ -115,7 +115,7 @@ CI: `.github/workflows/verify.yml` runs `npm run verify` on ubuntu/macos/windows
 - **Public repo hygiene:** no client names, client packages, credentials or internal links in code, commits, docs or PRs.
 - **`host.html` is on-device-only.** Anything it relies on from scorm-again must be mirrored and pinned in a vitest (`capture.ts`, `fidelity.scorm2004.test.ts` request_valid seeding) or it's untested until the smoke.
 - **scorm-again bump:** `npm run vendor:scorm-again` (the `verify:runtime` guard fails otherwise), then **diff a probe** of the error codes and seed read-backs the Rust rules and `host.html` depend on, old version vs new. A green fidelity suite only proves what it already asserts. Add pins for every change.
-- **Tauri:** the Rust `tauri` crate and `@tauri-apps/api` must share major.minor (the CLI rejects a mismatch). Held at 2.12 until `tauri-plugin-dialog` supports gtk 0.19 (see `decisions.md`).
+- **Tauri:** the Rust `tauri` crate and `@tauri-apps/api` must share major.minor (the CLI rejects a mismatch). A new minor is a pull request of its own that moves both sides, after reading the release notes: Dependabot holds it (see `decisions.md`).
 - **Seeds must pass scorm-again's own validators.** A value Rust accepts but scorm-again's setter rejects silently drops. Canonicalize in Rust.
 - **Report sections share one scope.** Every `build_report` section projects the report's scoped events, never the full log.
 - **On-device vs CI:** `npm run verify` never launches a webview. Isolation (LCH-02), zero egress (APP-03), menus/file-association (APP-01), the multi-SCO walk and perf p95 are proven only by the runbooks in `docs/SMOKE.md` and `docs/smoke-checklist.md`, recorded in `docs/release-signoff-v0.1.0.md`.
