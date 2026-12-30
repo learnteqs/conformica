@@ -31,6 +31,7 @@ reload reconstruction, and the inspector under the strict production CSP via a
 # macOS / Linux
 for d in selftest/scorm12 selftest/scorm2004 selftest/invalid-state selftest/init-reader \
          selftest/init-reader-2004 selftest/suspend-resume selftest/no-terminate \
+         selftest/asks-to-leave \
          hostile scorm12/relative-assets scorm12/minimal scorm2004/minimal; do
   (cd "fixtures/$d" && zip -qr "/tmp/$(echo "$d" | tr / -).zip" .)
 done

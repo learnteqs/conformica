@@ -4,7 +4,7 @@
   "tool": {
     "name": "conformica",
     "version": "1.0.0",
-    "ruleset_version": "6"
+    "ruleset_version": "7"
   },
   "generated_at": "1970-01-01T00:00:00Z",
   "mode": "session",
@@ -226,6 +226,14 @@
         "title": "imsmanifest.xml could not be read",
         "severity": "error",
         "citation": "[SCORM12]/[SCORM2004] CAM",
+        "area": "manifest",
+        "attribution": "package"
+      },
+      {
+        "id": "VAL-ENCODING-MISMATCH",
+        "title": "imsmanifest.xml is not in the encoding it declares",
+        "severity": "error",
+        "citation": "[XML] 1.0 §4.3.3",
         "area": "manifest",
         "attribution": "package"
       },

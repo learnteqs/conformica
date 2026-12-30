@@ -1,8 +1,9 @@
 name: pages
 
 # Publishes the project website (the static files in site/) to GitHub Pages.
-# There is no build step: the folder is uploaded as it is. The site is kept out
-# of docs/ on purpose, because docs/ holds the development documents.
+# The folder is uploaded as it is, plus the guide's sample courses, zipped from
+# fixtures/samples/. The site is kept out of docs/ on purpose, because docs/ holds
+# the development documents.
 #
 # Requires Settings > Pages > Source to be set to "GitHub Actions".
 on:
@@ -10,6 +11,7 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "fixtures/samples/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -35,6 +37,14 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+
+      # imsmanifest.xml has to be at the top of each zip, so zip from inside the folder.
+      - name: Zip the sample courses
+        run: |
+          mkdir site/samples
+          for course in fixtures/samples/*/; do
+            (cd "$course" && zip -qr "$GITHUB_WORKSPACE/site/samples/$(basename "$course").zip" .)
+          done
 
       - uses: actions/upload-pages-artifact@v5
         with:

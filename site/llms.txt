@@ -15,6 +15,7 @@ Status: version 1.0 is available. On-device testing is still under way, on Windo
 
 ## Docs
 
+- [User guide](https://learnteqs.github.io/conformica/guide.html): in plain language, how to open a course, play it, understand each result and save a report, with two sample courses
 - [README](https://github.com/learnteqs/conformica/blob/main/README.md): what Conformica does, supported formats, download and quickstart
 - [Quickstart](https://github.com/learnteqs/conformica#quickstart): load a SCORM package, launch it and export a report
 - [Changelog](https://github.com/learnteqs/conformica/blob/main/CHANGELOG.md): what each release contains

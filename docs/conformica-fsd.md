@@ -46,6 +46,7 @@ Contributors and maintainers; testers writing conformance fixtures; technically 
 | [XAPI] | xAPI Specification v1.0.3 (ADL) |
 | [CMI5] | cmi5 Specification, current edition (ADL) |
 | [AICC] | AICC CMI001 — CMI Guidelines for Interoperability (HACP binding) |
+| [XML] | W3C Extensible Markup Language (XML) 1.0, Fifth Edition |
 
 ### 1.6 Glossary
 
@@ -158,6 +159,7 @@ Static validation runs at ingestion, before launch, and produces findings (error
 - A valid 1.2 and a valid 2004 manifest each yield a complete tree (organizations, items, SCO/Asset typing via `adlcp:scormtype`/`scormType`, launch URLs built from resource `href` plus `xml:base` plus item `parameters`).
 - Malformed XML, missing `<organizations>`, dangling `identifierref`, and missing referenced files each produce a distinct finding with severity error, citing [SCORM12]/[SCORM2004] CAM.
 - Findings never abort parsing prematurely: the parser reports all detectable issues in one pass, not just the first.
+- A manifest in UTF-16 (either byte order) yields the same tree and findings as the same manifest in UTF-8, since [XML] §4.3.3 requires parsers to read both; an encoding declaration that contradicts the bytes is a distinct error citing [XML] §4.3.3, and the manifest is still checked as read.
 
 **FR-VAL-02 — SCORM file-inventory check** (Phase 1, Must)
 Every `<file href>` and every resource `href` referenced by the manifest is checked against the extracted package; missing files are errors, files present but unreferenced are info-level findings.
@@ -216,6 +218,7 @@ The user can launch, terminate (graceful), force-kill (simulating browser close)
 *Acceptance:*
 - Force-kill produces a session marked abnormal-termination, and (SCORM) a finding if the content never called Terminate/LMSFinish.
 - Terminate and Reset close the unit and record its last calls, then the same finding applies at once.
+- If the unit asks "Leave this page?" as it is closed, Conformica waits for the answer. If the user stays, the unit keeps running and the action that would have closed it doesn't happen.
 - Relaunch after a suspend (`cmi.exit=suspend` / cmi5 resume) restores state per the governing spec, and the report records the resume.
 
 **FR-LCH-05 — Learner identity configuration** (Phase 1, Must)

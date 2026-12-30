@@ -5,6 +5,39 @@ All notable changes to Conformica are documented here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- **A lesson that asks "Leave this page?" gets the time to be answered, and "Stay" means
+  stay.** Conformica removed the lesson after 5 seconds, on Windows even while the question
+  was still open, and its last calls were lost. Choosing to stay removed it as well, and
+  Reset, Relaunch or the next lesson went ahead. Now Conformica waits for the answer. If you
+  stay, the lesson runs on and nothing else happens. The same goes for a lesson that needs
+  more than 5 seconds to close: it is no longer cut off. **Force-kill** still closes a
+  lesson at once. (On macOS the webview never asks, and the lesson just closes.)
+
+### Added
+
+- **Courses whose `imsmanifest.xml` is saved as UTF-16 now open.** XML requires every
+  parser to read UTF-8 and UTF-16, and some editors and tools save manifests as UTF-16.
+  Conformica used to show only "could not be read as UTF-8 text" and no course tree. Such
+  a course now opens, is checked and runs like the same course in UTF-8, in either byte
+  order, with or without a byte order mark.
+- **New error `VAL-ENCODING-MISMATCH`: the manifest isn't in the encoding it declares.**
+  The usual cause is a manifest re-saved as "Unicode" in a text editor, which leaves
+  `encoding="UTF-8"` in a UTF-16 file. XML treats that as a fatal error, so strict LMSs may
+  reject the course. Conformica reads the file anyway, checks the rest and reads
+  **Non-conformant**. It also flags a UTF-8 file that declares UTF-16. A manifest that is
+  neither UTF-8 nor UTF-16 is still reported as unreadable, now with the reason.
+
+### Fixed
+
+- **A manifest over 1 MB is no longer reported as unreadable when a non-English letter
+  falls on the 1 MB mark.** Recognising the course reads the first megabyte, and a letter
+  cut in two there failed the read.
+
+### Changed
+
+- **The rule set is now version 7**, with `VAL-ENCODING-MISMATCH`.
 
 ### Fixed
 

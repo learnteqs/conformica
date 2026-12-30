@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>User guide: check a SCORM course with Conformica</title>
+    <meta
+      name="description"
+      content="A plain-language guide to checking a SCORM course with Conformica: open the zip file, play the course, understand the result and save a report to share."
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta property="og:type" content="article" />
+    <meta property="og:title" content="Check a SCORM course with Conformica" />
+    <meta
+      property="og:description"
+      content="From a course's zip file to a report you can share. No technical background needed."
+    />
+    <link rel="canonical" href="https://learnteqs.github.io/conformica/guide.html" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+
+  <!-- This guide describes the published version. Text in <b class="ui"> is what the app
+       shows, and scripts/site-guide.test.mjs checks it against the app's source. -->
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <div class="wrap top__row">
+        <a class="brand" href="./" aria-label="Conformica, home page">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="logo-light.svg" />
+            <img src="logo-dark.svg" alt="" width="143" height="28" />
+          </picture>
+        </a>
+        <nav class="top__nav" aria-label="Sections">
+          <a href="#open">Open</a>
+          <a href="#play">Play</a>
+          <a href="#results">Results</a>
+          <a href="#report">Report</a>
+          <a href="#samples">Samples</a>
+        </nav>
+        <a class="btn btn--ghost btn--small" href="./#download">Download</a>
+      </div>
+    </header>
+
+    <main id="main" class="guide">
+      <section class="hero">
+        <div class="wrap hero__grid guide__hero">
+          <div>
+            <p class="eyebrow">User guide</p>
+            <h1>Check a SCORM course before it goes into your LMS.</h1>
+            <p class="lead">
+              Someone has sent you a course as a zip file. This guide takes you from that file to a
+              report you can send back. You don't need a technical background, or an LMS.
+            </p>
+          </div>
+          <div class="card short">
+            <h2>The short version</h2>
+            <ol>
+              <li>Load the zip file in Conformica.</li>
+              <li>Play every lesson to the end, as a learner would.</li>
+              <li>Press <b class="ui">Terminate</b> to close the last lesson.</li>
+              <li>Read the result at the top right.</li>
+              <li>Press <b class="ui">Export HTML</b> to save the report.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="what">
+        <div class="wrap">
+          <p class="kicker">What it's for</p>
+          <h2>Conformica checks the course file. Your LMS runs it.</h2>
+          <p class="section-lead">
+            SCORM is the set of rules a course and an LMS use to talk to each other. When a course breaks
+            them, it may open fine and still never show as completed. Conformica plays the part of the
+            LMS on your own computer, listens to what the course says, and tells you whether it keeps to
+            the rules.
+          </p>
+          <div class="cards cards--2">
+            <article class="card">
+              <h3>The Conformica report</h3>
+              <p>
+                Tells you whether the <strong>course file</strong> follows SCORM. You save it in
+                Conformica, before the course goes into an LMS. It's the report this guide is about.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Your LMS's reports</h3>
+              <p>
+                Tell you how <strong>learners</strong> are doing: who finished, and with what score. They
+                come later, and they don't say whether the course file is sound.
+              </p>
+            </article>
+          </div>
+          <h3 class="subhead">Use it when</h3>
+          <ul class="dots">
+            <li>a new course arrives and you want to check it before you upload it</li>
+            <li>a course never shows as completed, or works in one LMS and not in another</li>
+            <li>you need to show the people who made a course what to fix</li>
+          </ul>
+          <p class="note">
+            Conformica checks SCORM 1.2 and SCORM 2004 courses. Spelling, design and whether the quiz
+            answers are right are still yours to check.
+          </p>
+        </div>
+      </section>
+
+      <section class="band band--alt" id="open">
+        <div class="wrap">
+          <p class="kicker">Step 1</p>
+          <h2>Open the course.</h2>
+          <ol class="tasks">
+            <li>
+              <a href="./#download">Install Conformica</a> if you haven't yet. On Windows, the Microsoft
+              Store is the easiest way.
+            </li>
+            <li>
+              Press <b class="ui">Load package…</b> and choose the zip file, or drag the file onto the
+              window. Leave it zipped, just as you received it.
+            </li>
+            <li>The first lesson opens by itself in the middle of the window.</li>
+          </ol>
+          <figure class="shot">
+            <div class="shot__frame">
+              <a href="guide/window.webp">
+                <img
+                  src="guide/window.webp"
+                  width="2160"
+                  height="1350"
+                  alt="The Conformica window with a sample course open: lessons on the left, the course in the middle, the result and the export buttons on the right."
+                />
+              </a>
+              <span class="pin" style="left: 19.9%; top: 2.7%" aria-hidden="true">1</span>
+              <span class="pin" style="left: 15%; top: 26.7%" aria-hidden="true">2</span>
+              <span class="pin" style="left: 62%; top: 48%" aria-hidden="true">3</span>
+              <span class="pin" style="left: 33.5%; top: 11%" aria-hidden="true">4</span>
+              <span class="pin" style="left: 89.8%; top: 11.3%" aria-hidden="true">5</span>
+              <span class="pin" style="left: 88.9%; top: 36.2%" aria-hidden="true">6</span>
+            </div>
+            <figcaption>
+              <ol class="legend">
+                <li><strong>Load a course.</strong></li>
+                <li><strong>The lessons.</strong> ▶ opens one.</li>
+                <li><strong>The course,</strong> as a learner sees it.</li>
+                <li><strong>Terminate</strong> closes the lesson.</li>
+                <li><strong>The result.</strong></li>
+                <li><strong>Export HTML</strong> saves the report.</li>
+              </ol>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="band" id="play">
+        <div class="wrap">
+          <p class="kicker">Step 2</p>
+          <h2>Play it like a learner.</h2>
+          <ol class="tasks">
+            <li>
+              Go through the lesson to the end and answer its questions. If it has its own Finish or Exit
+              button, use it.
+            </li>
+            <li>
+              If the course has more lessons, press <b>▶</b> next to the next one in the list on the left.
+            </li>
+            <li>
+              After the last lesson, press <b class="ui">Terminate</b>. A course should sign off when it
+              closes, and this is how Conformica finds out whether it does.
+            </li>
+          </ol>
+          <p class="callout">
+            <strong>Play every lesson before you trust the result.</strong> It can say Conformant as soon as
+            the first lesson opens. It covers only what you've played so far, and Conformica doesn't remind
+            you of lessons you skipped.
+          </p>
+          <p class="guide__text">
+            Is the course stuck on its loading screen? That can be a limit of Conformica and not a fault in
+            the course. <a href="#stuck">Read this first.</a>
+          </p>
+          <h3 class="subhead">Did the course say it was completed?</h3>
+          <p class="guide__text">
+            Look under <b class="ui">Data model</b> at the bottom right, where Conformica lists what the
+            course told the LMS. After you've finished a SCORM 1.2 course,
+            <code>cmi.core.lesson_status</code> normally says <em>completed</em> or <em>passed</em>. In
+            SCORM 2004, look for <em>completed</em> next to <code>cmi.completion_status</code>. If it
+            still says <em>incomplete</em>, or the line isn't there, an LMS may not show the course as
+            completed either.
+          </p>
+          <h3 class="subhead">The other buttons</h3>
+          <dl class="defs">
+            <div>
+              <dt><b class="ui">Relaunch</b></dt>
+              <dd>Opens the same lesson again.</dd>
+            </div>
+            <div>
+              <dt><b class="ui">Reset</b></dt>
+              <dd>Starts a new attempt with an empty result. Save your report first.</dd>
+            </div>
+            <div>
+              <dt><b class="ui">Force-kill</b></dt>
+              <dd>
+                Cuts the lesson off, as a crash would. Leave it alone in a normal check: a lesson that's
+                cut off before it signs off counts as an error.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="band band--alt" id="results">
+        <div class="wrap">
+          <p class="kicker">Step 3</p>
+          <h2>Read the result.</h2>
+          <p class="section-lead">
+            The box at the top right shows one of five results. Each one below comes with a line you can
+            send to the customer, or to whoever made the course, along with the report.
+          </p>
+          <div class="results">
+            <article class="result result--ok">
+              <h3><b class="ui">Conformant</b></h3>
+              <div class="result__body">
+                <div>
+                  <p>
+                    No errors and no warnings, in the file or in what the course did while you played it.
+                  </p>
+                  <p><strong>Do next:</strong> upload it to your LMS and try it there once.</p>
+                </div>
+                <blockquote>
+                  We checked the course with Conformica and found no SCORM problems in the lessons we
+                  played. The report is attached.
+                </blockquote>
+              </div>
+            </article>
+            <article class="result result--warn">
+              <h3><b class="ui">Conformant with warnings</b></h3>
+              <div class="result__body">
+                <div>
+                  <p>
+                    No errors, but something could cause trouble in some LMSs. For example, the course saves
+                    more progress data than every LMS has to keep.
+                  </p>
+                  <p><strong>Do next:</strong> read the warnings, then try the course in your LMS.</p>
+                </div>
+                <blockquote>
+                  The course has no SCORM errors in the lessons we played, but there are some warnings.
+                  They're in the attached report. Could you tell us whether they need a fix?
+                </blockquote>
+              </div>
+            </article>
+            <article class="result result--none">
+              <h3><b class="ui">Not tested</b></h3>
+              <div class="result__body">
+                <div>
+                  <p>
+                    There's nothing to judge yet, because a lesson hasn't made contact with Conformica. Some
+                    lessons do that only after you press Start.
+                  </p>
+                  <p>
+                    <strong>Do next:</strong> play every lesson you opened. If they all play normally and it
+                    still says this, a lesson isn't connecting to the LMS, so it can't report completion or
+                    a score. If a lesson got stuck, <a href="#stuck">read this first</a>.
+                  </p>
+                </div>
+                <blockquote>
+                  At least one lesson doesn't connect to the LMS when we play it, so it can't report
+                  completion or a score. Is that intended? The report is attached.
+                </blockquote>
+              </div>
+            </article>
+            <article class="result result--none">
+              <h3><b class="ui">Indeterminate — not certified</b></h3>
+              <div class="result__body">
+                <div>
+                  <p>
+                    Conformica couldn't judge the course. That isn't a fail. Usually the zip file isn't a
+                    SCORM course, or someone unpacked it and zipped it again inside an extra folder. It also
+                    happens when a lesson doesn't close in time.
+                  </p>
+                  <p><strong>Do next:</strong> read the message under the result, which gives the reason.</p>
+                </div>
+                <blockquote>
+                  We couldn't check this file as a SCORM course. Could you send us the original zip file,
+                  exported as SCORM 1.2 or SCORM 2004?
+                </blockquote>
+              </div>
+            </article>
+            <article class="result result--err">
+              <h3><b class="ui">Non-conformant</b></h3>
+              <div class="result__body">
+                <div>
+                  <p>
+                    The file, or something the course did, breaks a SCORM rule. The course may still play, but
+                    an LMS may not record it properly.
+                  </p>
+                  <p><strong>Do next:</strong> send the report, and check the corrected file the same way.</p>
+                </div>
+                <blockquote>
+                  The course breaks one or more SCORM rules, so an LMS may not record it properly. The
+                  attached report lists each error. Could you fix them and send us a new file?
+                </blockquote>
+              </div>
+            </article>
+          </div>
+          <h3 class="subhead">The list under the result</h3>
+          <p class="guide__text">
+            <b class="ui">Errors</b> are broken rules. <b class="ui">Warnings</b> are risks.
+            <b class="ui">Info</b> is good to know and never changes the result. You don't have to
+            understand every line, because the report carries them all to the people who can fix them.
+          </p>
+          <h3 class="subhead">What a good result doesn't promise</h3>
+          <p class="guide__text">
+            It isn't an official certificate, and it covers only the lessons and features you used.
+            <b class="ui">Coverage</b> shows how much that was. <b class="ui">Not exercised</b> there means
+            that the course didn't use a feature while you played, which is often fine. LMSs also differ,
+            so still try the course in yours.
+          </p>
+        </div>
+      </section>
+
+      <section class="band" id="report">
+        <div class="wrap">
+          <p class="kicker">Step 4</p>
+          <h2>Save the report and share it.</h2>
+          <div class="split">
+            <div>
+              <ol class="tasks">
+                <li>
+                  On the right, under <b class="ui">Coverage</b>, press <b class="ui">Export HTML</b>.
+                </li>
+                <li>
+                  Choose a folder and press Save. Conformica suggests a name, such as
+                  <em>front-desk-basics.report</em>. When the file is saved,
+                  <b class="ui">Saved HTML report</b> appears near the buttons.
+                </li>
+                <li>
+                  Attach the file to your email. It opens in any web browser, so nobody needs Conformica
+                  to read it.
+                </li>
+              </ol>
+              <p class="callout">
+                <strong>Save before you close.</strong> The result is gone once you quit Conformica or
+                load another course.
+              </p>
+            </div>
+            <figure class="shot shot--pane">
+              <div class="shot__frame">
+                <img
+                  src="guide/export.webp"
+                  width="638"
+                  height="768"
+                  alt="The right side of the window: the result Conformant, the coverage list, and under it the buttons Export JSON, Export HTML and Copy JSON."
+                />
+                <span class="ring" aria-hidden="true"></span>
+              </div>
+              <figcaption><strong>Export HTML</strong> is under the result.</figcaption>
+            </figure>
+          </div>
+          <figure class="shot shot--report">
+            <div class="shot__frame">
+              <img
+                src="guide/report.webp"
+                width="1600"
+                height="1173"
+                alt="The saved report: the name of the course file, the result Non-conformant, the error that was found and what was covered."
+              />
+            </div>
+            <figcaption>The report for the sample course with a mistake.</figcaption>
+          </figure>
+          <h3 class="subhead">The other choices</h3>
+          <dl class="defs">
+            <div>
+              <dt><b class="ui">Export JSON</b></dt>
+              <dd>
+                The same report in a form for software and developers.
+                <b class="ui">Export report...</b> in the File menu saves this kind too.
+              </dd>
+            </div>
+            <div>
+              <dt><b class="ui">full logs</b></dt>
+              <dd>
+                Adds every message between the course and the LMS. Tick it before you export if the people
+                who made the course ask for more detail.
+              </dd>
+            </div>
+            <div>
+              <dt><b class="ui">scope</b></dt>
+              <dd>
+                Shows once you've opened more than one lesson. Leave it on <em>current</em>, which covers
+                everything since you loaded the course or last pressed Reset.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="band band--alt" id="samples">
+        <div class="wrap">
+          <p class="kicker">Practice</p>
+          <h2>Try it with a sample course.</h2>
+          <p class="section-lead">
+            Two small courses to practise on. Play both, and you'll have seen a good result and a bad one.
+          </p>
+          <div class="cards cards--2">
+            <article class="card">
+              <h3>Front desk basics</h3>
+              <p>
+                Two short lessons. Play them both, press Terminate, and the result is
+                <strong>Conformant</strong>.
+              </p>
+              <a class="btn btn--primary download__btn" href="samples/front-desk-basics.zip" download>Download the good course</a>
+            </article>
+            <article class="card">
+              <h3>Front desk basics, with a mistake</h3>
+              <p>
+                One lesson. When you answer, it reports itself as "done", a word SCORM doesn't know. The
+                result turns to <strong>Non-conformant</strong>, with one error.
+              </p>
+              <a class="btn btn--ghost download__alt" href="samples/front-desk-basics-with-a-mistake.zip" download>Download the course with a mistake</a>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="questions">
+        <div class="wrap">
+          <p class="kicker">Questions</p>
+          <h2>If something isn't clear.</h2>
+          <div class="faq">
+            <details>
+              <summary>Does Conformica upload the course anywhere?</summary>
+              <p>
+                No. It unpacks the course on your computer, runs it there, and deletes the unpacked copy
+                when you close the course or quit.
+              </p>
+            </details>
+            <details>
+              <summary>Do I still have to test the course in my LMS?</summary>
+              <p>
+                Yes, once. Conformica tells you whether the course keeps to the rules. Only your LMS can
+                show how it handles that course.
+              </p>
+            </details>
+            <details id="stuck" open>
+              <summary>The course doesn't get past its loading screen, or a video won't play.</summary>
+              <p>
+                It may be Conformica. It keeps a course offline while it plays, so videos and pages from
+                the internet don't load. Version 1.0 also blocks a course that loads its own files in the
+                background, and one that opens in a new window. Some course tools build courses that way.
+              </p>
+              <p>
+                If that happens, don't send the result to the customer as a fault in the course. Test the
+                course in your LMS, and <a href="https://github.com/learnteqs/conformica/issues">tell us</a>
+                which tool made it.
+              </p>
+            </details>
+            <details>
+              <summary>It says "The lesson did not close in time".</summary>
+              <p>
+                The lesson was still busy when Conformica tried to close it, so its last messages may be
+                missing. Press <b class="ui">Relaunch</b>, play the lesson again and leave it with its own
+                Finish or Exit button before you press <b class="ui">Terminate</b>.
+              </p>
+            </details>
+            <details>
+              <summary>I think Conformica got it wrong. Where can I report that?</summary>
+              <p>
+                <a href="https://github.com/learnteqs/conformica/issues">Open an issue on GitHub</a>.
+                Everyone can read issues there, so leave out customer names and course files.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap foot__row">
+        <p>
+          An open-source initiative by <a href="https://learnteq.com">Learnteq Solutions</a>. Released under the
+          <a href="https://github.com/learnteqs/conformica/blob/main/LICENSE">MIT License</a>.
+        </p>
+        <p><a href="./">Back to the home page</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

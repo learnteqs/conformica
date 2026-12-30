@@ -112,22 +112,41 @@
       // page here, with this wrapper and its API still in place, lets the SCO make the
       // calls it saves for that moment (beforeunload, pagehide, unload), as in an LMS.
       // Once the frame is blank they have all been made and sent, so say so.
+      const STAYED_AFTER_TICKS = 30; // of 100 ms
       let closing = false;
       window.addEventListener("message", function (e) {
-        if (e.source !== parent || !e.data || !e.data.conformicaClose) return;
+        if (e.source !== parent || !e.data || !e.data.conformicaClose || closing) return;
         closing = true;
         const frame = document.getElementById("sco");
-        const closed = function () {
-          parent.postMessage({ conformicaClosed: true, conformicaToken: token }, "*");
+        const tell = function (what) {
+          parent.postMessage({ [what]: true, conformicaToken: token }, "*");
         };
-        if (!frame) return closed();
-        frame.addEventListener("load", function onLoad() {
-          // The lesson's own load can still arrive first; wait for the blank page.
-          if (frame.contentWindow.location.href !== "about:blank") return;
+        // Answer before the lesson is told to go. It may ask "Leave this page?", and
+        // nothing on this page runs, or is sent, until the user has answered that.
+        tell("conformicaClosing");
+        if (!frame) return tell("conformicaClosed");
+        const done = function (what) {
+          clearInterval(watch);
           frame.removeEventListener("load", onLoad);
-          closed();
-        });
-        frame.src = "about:blank";
+          tell(what);
+        };
+        const onLoad = function () {
+          // The lesson's own load can still arrive first; wait for the blank page.
+          if (frame.contentWindow.location.href === "about:blank") done("conformicaClosed");
+        };
+        frame.addEventListener("load", onLoad);
+        // No event says that the user chose to stay. But this page runs again then, with
+        // the lesson still in it. Counting ticks and not the clock leaves out the time that
+        // the question, or a slow handler of the lesson, held the page up.
+        let ticks = 0;
+        const watch = setInterval(function () {
+          if (++ticks < STAYED_AFTER_TICKS) return;
+          closing = false; // it can be closed again
+          done("conformicaStayed");
+        }, 100);
+        setTimeout(function () {
+          frame.src = "about:blank";
+        }, 50); // the answer above is on its way by then
       });
       function capture(api, methods, getLastError) {
         const originalGetLastError = api[getLastError].bind(api);
