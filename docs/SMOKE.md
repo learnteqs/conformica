@@ -205,6 +205,15 @@ for the right one. This runs in `host.html`, so only a real webview shows it.
 
 - [ ] macOS &nbsp;&nbsp;[ ] Windows &nbsp;&nbsp;[ ] Linux — the calls stay in session 1, no errors
 
+4. **Windows and Linux:** load `asks-to-leave.zip`, click in the lesson, press **Terminate**
+   and wait 10 seconds before you answer. The lesson stays in place under the question.
+   Answer **Cancel** / **Stay on Page**: it is still running, a message says so, and there is
+   no `(closed)` line. Press **Relaunch** and answer **Leave** / **Leave Page**: session 1
+   gains `LMSFinish` and `(closed)`, and session 2 starts. Verdict: **Conformant**.
+   **macOS:** the webview doesn't ask; Terminate closes the lesson, with `LMSFinish`.
+
+- [ ] macOS &nbsp;&nbsp;[ ] Windows &nbsp;&nbsp;[ ] Linux — the answer decides, however late
+
 ---
 
 ## If something fails

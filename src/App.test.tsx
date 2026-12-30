@@ -64,6 +64,9 @@ let closings: string[];
 let lastCalls: { function: string; args: string[]; error_code: string }[];
 /** Whether the wrapper answers when it is told to close the lesson. */
 let wrapperAnswers: boolean;
+/** Whether the lesson asks "Leave this page?", which `userLeaves` then answers. */
+let lessonAsks: boolean;
+let userLeaves: ((leave: boolean) => void) | null;
 /** Whether the wrapper page has loaded and hears what it is told. */
 let wrapperLoaded: boolean;
 /** Runs while Rust is starting the next session. */
@@ -166,16 +169,24 @@ function noteLoads(records: MutationRecord[]) {
 }
 
 /** The wrapper page (host.html): told to close the lesson, it sends that lesson's last
- * calls and then says that the lesson is gone. */
+ * calls and then says that the lesson is gone, or that it stayed. */
 const wrapper = {
   postMessage(message: { conformicaClose?: boolean }) {
     if (!message.conformicaClose || !wrapperLoaded) return;
     const conformicaToken = new URL(document.querySelector("iframe")!.src).searchParams.get("token");
-    const answer = () => {
+    const close = () => {
       if (lastCalls.length) fromWrapper({ conformicaScorm: lastCalls, conformicaToken });
       fromWrapper({ conformicaClosed: true, conformicaToken });
     };
-    if (wrapperAnswers) setTimeout(answer, 5);
+    if (!wrapperAnswers) return;
+    fromWrapper({ conformicaClosing: true, conformicaToken });
+    if (!lessonAsks) setTimeout(close, 5);
+    else
+      userLeaves = (leave) => {
+        userLeaves = null;
+        if (leave) close();
+        else fromWrapper({ conformicaStayed: true, conformicaToken });
+      };
   },
 };
 
@@ -204,6 +215,8 @@ beforeEach(async () => {
   closings = [];
   wrapperAnswers = true;
   wrapperLoaded = true;
+  lessonAsks = false;
+  userLeaves = null;
   duringStart = null;
   vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(
     wrapper as unknown as Window,
@@ -333,6 +346,56 @@ it("closes a lesson whose wrapper is still loading once it has loaded", async ()
     expect(log).toEqual(["session 1", loadLesson1, "session 1: LMSFinish ", "session 2", loadLesson1]),
   );
 });
+
+it("does nothing more when the user answers the lesson's question by staying", async () => {
+  lessonAsks = true;
+  lastCalls = [finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  for (const label of ["Terminate", "Reset", "Relaunch", "Terminate"]) {
+    press(label);
+    await vi.waitFor(() => expect(userLeaves).not.toBeNull());
+    userLeaves!(false);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("still open"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(log).toEqual(["session 1", loadLesson1]);
+    expect(document.querySelector("iframe")).not.toBeNull();
+    expect(closings).toEqual([]);
+  }
+  press("Terminate");
+  await vi.waitFor(() => expect(userLeaves).not.toBeNull());
+  userLeaves!(true);
+  await vi.waitFor(() => expect(closings).toEqual(["session 1 after 3"]));
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(document.body.textContent).not.toContain("still open");
+});
+
+it("still walks on from a lesson that the user stayed on", async () => {
+  lessonAsks = true;
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  document.querySelectorAll<HTMLButtonElement>('button[title="Launch"]')[1].click();
+  await vi.waitFor(() => expect(userLeaves).not.toBeNull());
+  userLeaves!(false);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("still open"));
+  lessonAsks = false;
+  lessonAsksToContinueAndEnds();
+  await vi.waitFor(() =>
+    expect(log).toEqual(["session 1", loadLesson1, "session 2", "load /sco2.html continue=true previous=true"]),
+  );
+});
+
+it("waits for as long as the lesson's question is open", async () => {
+  lessonAsks = true;
+  lastCalls = [finish];
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  press("Terminate");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("hasn't closed yet"), 8000);
+  expect(document.querySelector("iframe")).not.toBeNull();
+  expect(closings).toEqual([]);
+  userLeaves!(true);
+  await vi.waitFor(() => expect(closings).toEqual(["session 1 after 3"])); // in time
+  expect(log).toEqual(["session 1", loadLesson1, "session 1: LMSFinish "]);
+  expect(document.body.textContent).not.toContain("hasn't closed yet");
+}, 10_000);
 
 it("stops waiting for a lesson that the user kills", async () => {
   wrapperAnswers = false;
