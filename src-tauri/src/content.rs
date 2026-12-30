@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
-use tauri::http::{header, Method, Request, Response, StatusCode};
+use tauri::http::{header, HeaderValue, Method, Request, Response, StatusCode};
 
 // WebView2 (and Android) serve a custom scheme from `http://<scheme>.localhost`, the
 // other engines from `<scheme>://localhost`. A macro, because `concat!` needs a literal.
@@ -61,6 +61,11 @@ const CONTENT_CSP: &str = concat!(
     "form-action 'self'; object-src 'none'; base-uri 'self'",
 );
 
+/// For what the content CSP doesn't cover, WebRTC above all: WebView2 takes this header
+/// as the full list of where a page and its workers may connect, and WebRTC is off
+/// unless it says otherwise. WebKit ignores it; `webrtc.rs` has the other systems.
+const CONNECTION_ALLOWLIST: &str = "(response-origin)";
+
 /// The Conformica content-frame runtime, embedded so a package can never reach
 /// or replace it: the wrapper host document and the vendored scorm-again bundle
 /// (see src-tauri/runtime/README.md).
@@ -71,7 +76,7 @@ const SCORM_AGAIN: &[u8] = include_bytes!("../runtime/scorm-again.min.js");
 /// package's extracted directory). Pure and synchronous so it is unit-testable
 /// without a webview; the Tauri handler calls it on a blocking thread.
 pub fn serve(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    match *request.method() {
+    let mut response = match *request.method() {
         // Some web servers answer a POST to a file like a GET, and a course may post a
         // form to one of its own pages.
         Method::GET | Method::POST => read(root, request),
@@ -82,7 +87,13 @@ pub fn serve(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         }
         // Nothing is ever written, so a course must not read success from a PUT.
         _ => method_not_allowed(),
-    }
+    };
+    // On every response, errors included: a course can frame and script those too.
+    response.headers_mut().insert(
+        "connection-allowlist",
+        HeaderValue::from_static(CONNECTION_ALLOWLIST),
+    );
+    response
 }
 
 fn read(root: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -446,6 +457,30 @@ mod tests {
             serve(dir.path(), &req_method(Method::OPTIONS, "/a.json")),
         ] {
             assert_eq!(header_str(&resp, header::ACCESS_CONTROL_ALLOW_ORIGIN), None);
+        }
+    }
+
+    #[test]
+    fn every_response_carries_the_connection_allowlist() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.html"), "page").unwrap();
+        for request in [
+            req("/a.html"),
+            req_range("/a.html", "bytes=0-1"),
+            req_range("/a.html", "bytes=50-60"),
+            req("/missing.html"),
+            req("/__conformica__/host.html"),
+            req_method(Method::PUT, "/a.html"),
+        ] {
+            let resp = serve(dir.path(), &request);
+            assert_eq!(
+                resp.headers()
+                    .get("connection-allowlist")
+                    .map(|v| v.as_bytes()),
+                Some(CONNECTION_ALLOWLIST.as_bytes()),
+                "{}",
+                resp.status()
+            );
         }
     }
 

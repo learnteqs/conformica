@@ -19,6 +19,9 @@ fail() {
   exit 1
 }
 
+# Apple refuses undocumented settings, so this one is only in the other versions (webrtc.rs).
+! grep -q peerConnectionEnabled "$1/Contents/MacOS/conformica" || fail "The app was built without the feature mac-app-store."
+
 mkdir -p "$courses"
 rm -f "$courses"/selftest*
 (cd "$here/../../fixtures/selftest/scorm12" && zip -qr "$courses/selftest.zip" .)

@@ -13,6 +13,11 @@
 //!    (macOS) and WebKitGTK (Linux) also call it for child frames, so there the
 //!    content origin MUST be allowed or the inspector's own content iframe (the
 //!    wrapper, scorm-again, package files) could not load (Prime Directive 2).
+//!    Refusing is not enough on Windows to keep the request in: WebView2 may send a
+//!    `GET` while it waits for the answer (Microsoft documents this for
+//!    `NavigationStartingEventArgs.Cancel`). So the window also gets a proxy that
+//!    doesn't exist (`additionalBrowserArgs` in `tauri.conf.json`), and what WebView2
+//!    sends goes nowhere.
 //! 2. **`on_page_load` brings the inspector back.** It fires for the top document
 //!    only, on every engine. When that document is not the inspector, a course has
 //!    replaced it with its own page or a blank one, so the guard navigates back. This

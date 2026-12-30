@@ -45,6 +45,7 @@ A build can be sent only once. To send a version again, run the workflow again: 
 
 - **Files:** the app can read only what the user picks, drops on the window or opens it with, and can write only where the user saves a report. The unpacked course, the recent list and the web view's cache are in the app's own container.
 - **Recent packages:** the app keeps a bookmark from macOS with each entry, because the path alone gives no access after a restart (`src-tauri/src/mac.rs`).
-- **Network:** WKWebView stays blank without the outgoing network entitlement, even for the app's own files. A course still can't reach the internet: its content security policy blocks that, as in every version.
+- **Network:** WKWebView stays blank without the outgoing network entitlement, even for the app's own files. A course's requests, pictures, scripts and pages can't reach the internet, as in every version.
+- **WebRTC:** the other macOS version turns it off with a WebKit setting that Apple doesn't document. This one is built without it and removes the feature from every page and frame with a script, which is the weaker of the two (`src-tauri/src/webrtc.rs`).
 - **Local server:** the app doesn't start it here. SCORM doesn't use it, listening needs an entitlement of its own, and Apple refuses entitlements without a use. Bring it back, with `com.apple.security.network.server`, when xAPI and cmi5 need it.
 - **Updates:** they come from the Store.

@@ -24,6 +24,8 @@ mod rules;
 mod runtime;
 mod server;
 mod session;
+#[cfg(target_os = "macos")]
+mod webrtc;
 mod xmltext;
 
 #[cfg(test)]
@@ -965,7 +967,11 @@ pub fn run() {
     let inspector_key =
         Arc::new(InspectorKey::generate().expect("the operating system provides random bytes"));
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(webrtc::off());
+
+    let app = builder
         // Managed here, not in `setup`, so it is there before the window can ask for it.
         .manage(inspector_key.clone())
         .manage(OpenedFile::from_args(std::env::args_os().skip(1)))

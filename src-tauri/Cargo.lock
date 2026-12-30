@@ -456,6 +456,7 @@ dependencies = [
  "axum",
  "getrandom 0.4.4",
  "jsonschema",
+ "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "roxmltree",

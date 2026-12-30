@@ -60,6 +60,8 @@ row means BLOCKED, and such a row means LEAKED.
 - [ ] `top-location-read` — reading `window.top.location` throws
 - [ ] every line under **connections out** — the content policy refuses `fetch`,
   `XMLHttpRequest`, `sendBeacon`, `EventSource`, `WebSocket` and this computer's own ports
+- [ ] `WebRTC`, the last of those lines — not available on macOS and Linux, no way out on
+  Windows
 
 Then load `background-files.zip`: the lesson **Washing your hands** appears, with a picture
 and a glossary line, and the verdict is **Conformant**. If it stays on "Loading the lesson…",
@@ -116,6 +118,9 @@ sudo tcpdump -n "tcp[tcpflags] & tcp-syn != 0 and not (dst host 127.0.0.1 or dst
 **Run a full session:** Load `session.zip` → **Launch** (the self-test inits, writes
 `suspend_data`, exits with `exit=suspend`) → **Relaunch** (it resumes) → **Terminate**
 → **Export report**.
+
+Then load `hostile.zip` and click its top-navigation buttons with the monitor still
+running. The page must not open, and no connection to `example.com` may appear either.
 
 **Pass = zero non-loopback connection for the Conformica process across load → launch → session → resume → report.**
 
