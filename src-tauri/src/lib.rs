@@ -1415,19 +1415,30 @@ mod tests {
 }
 
 /// FR-LCH-02a end to end, over Tauri's own IPC dispatch and a mock window.
-///
-/// Not on Windows: a test that builds a Tauri `App` needs the Common Controls v6
-/// manifest there, which tauri-build embeds in the app but not in a test binary, so the
-/// whole test run would fail to start. The key check itself has no per-OS code and is
-/// unit-tested on every OS in `inspector`.
-#[cfg(all(test, not(windows)))]
+/// On Windows it needs tauri-build 2.8 or later, which gives test binaries the app's
+/// Windows manifest; without it they don't start.
+#[cfg(test)]
 mod ipc_tests {
     use super::*;
 
     use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 
-    const INSPECTOR_URL: &str = "tauri://localhost/";
-    const COURSE_URL: &str = "content://localhost/index.html";
+    // The two origins as each system's webview writes them (`content_origin`).
+    const INSPECTOR_URL: &str = if cfg!(windows) {
+        "http://tauri.localhost/"
+    } else {
+        "tauri://localhost/"
+    };
+    const COURSE_URL: &str = if cfg!(windows) {
+        "http://content.localhost/index.html"
+    } else {
+        "content://localhost/index.html"
+    };
+    const OPENED: &str = if cfg!(windows) {
+        r"C:\packages\opened.zip"
+    } else {
+        "/packages/opened.zip"
+    };
 
     /// The app's own handler and state behind the mock runtime, with the `content`
     /// scheme registered as `run` does. Commands that need the real runtime's
@@ -1439,7 +1450,7 @@ mod ipc_tests {
                 tauri::http::Response::new(Vec::<u8>::new())
             })
             .manage(AppState::default())
-            .manage(OpenedFile::from_args(["/packages/opened.zip".into()]))
+            .manage(OpenedFile::from_args([OPENED.into()]))
             .manage(key.clone());
         let commands: Box<dyn Fn(tauri::ipc::Invoke<MockRuntime>) -> bool + Send + Sync> =
             Box::new(tauri::generate_handler![
@@ -1558,10 +1569,7 @@ mod ipc_tests {
         assert_eq!(current["label"], "SCORM 1.2");
 
         // Only the inspector gets the path the system opened the app with, and only once.
-        for expected in [
-            serde_json::json!("/packages/opened.zip"),
-            serde_json::Value::Null,
-        ] {
+        for expected in [serde_json::json!(OPENED), serde_json::Value::Null] {
             let opened = call(
                 &window,
                 INSPECTOR_URL,
