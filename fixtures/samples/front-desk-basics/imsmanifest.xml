@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="conformica-sample-front-desk" version="1.0"
+          xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2"
+          xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>1.2</schemaversion>
+  </metadata>
+  <organizations default="course">
+    <organization identifier="course">
+      <title>Front desk basics</title>
+      <item identifier="lesson-1" identifierref="page-1">
+        <title>Greeting a visitor</title>
+      </item>
+      <item identifier="lesson-2" identifierref="page-2">
+        <title>Quick check</title>
+      </item>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="page-1" type="webcontent" adlcp:scormtype="sco" href="lesson1.html">
+      <file href="lesson1.html"/>
+      <file href="course.css"/>
+      <file href="scorm.js"/>
+    </resource>
+    <resource identifier="page-2" type="webcontent" adlcp:scormtype="sco" href="lesson2.html">
+      <file href="lesson2.html"/>
+      <file href="course.css"/>
+      <file href="scorm.js"/>
+    </resource>
+  </resources>
+</manifest>
