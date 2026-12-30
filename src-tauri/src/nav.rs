@@ -33,7 +33,8 @@
 //!
 //! New-window navigations (`window.open`, `target="_blank"`) do NOT pass through
 //! this handler; their safety rests on Tauri's default no-new-window behaviour
-//! (no `on_new_window` handler is registered). Tauri also fails *open* on a URL
+//! (no `on_new_window` handler is registered, and `scripts/check-config.mjs` refuses
+//! the window setting `onNewWindow`). Tauri also fails *open* on a URL
 //! it cannot parse — not a concern here, since an unparseable navigation reaches
 //! no attacker origin, but noted so the allow-list isn't mistaken for fail-closed.
 

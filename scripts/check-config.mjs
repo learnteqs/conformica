@@ -93,6 +93,11 @@ for (const win of app.windows ?? []) {
   if (win.useHttpsScheme === true) {
     fail(`tauri.conf.json: window "${win.label}" sets useHttpsScheme — would desync the content origin pin`);
   }
+  // Tauri opens no new window unless told to, and nav.rs relies on it: window.open
+  // and target="_blank" don't pass through the navigation guard.
+  if (((win.onNewWindow ?? win["on-new-window"])?.action ?? "deny") !== "deny") {
+    fail(`tauri.conf.json: window "${win.label}" sets onNewWindow — a course could open windows the navigation guard doesn't see`);
+  }
   if (win.remote !== undefined) fail(`tauri.conf.json: window "${win.label}" declares a remote allow-list`);
 }
 
