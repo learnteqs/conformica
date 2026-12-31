@@ -113,4 +113,4 @@ jobs:
             src-tauri/target/**/release/bundle/**/*.msi
             src-tauri/target/**/release/bundle/**/*.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 2
