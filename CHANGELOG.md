@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **The File menu saves the HTML report too.** It now has **Export report as HTML...**
+  and **Export report as JSON...**, the same two formats as the Export buttons in the
+  Conformance pane, and with the same choices. **Export report...** used to save only
+  JSON, and its name didn't say so.
+
 ## [1.0.3] — 2026-12-30
 
 Courses that read their own files in the background now run, manifests saved as UTF-16

@@ -414,3 +414,23 @@ it("shows no server status in the Mac App Store version, which has no server", a
   expect(backend.invoke).toHaveBeenCalledWith("server_port");
   expect(document.body.textContent).not.toContain("embedded server");
 });
+
+it("saves the report in the format that the File menu item names", async () => {
+  // FR-APP-01, FR-REP-01/02: the two File menu items save HTML and JSON, with the same
+  // scope as the Conformance pane's Export HTML and Export JSON buttons.
+  await vi.waitFor(() => expect(log).toEqual(["session 1", loadLesson1]));
+  const menu = backend.listeners.get("menu") as Handler;
+  const saves = () => backend.invoke.mock.calls.filter(([command]) => command === "save_report");
+  menu({ payload: "export-html" });
+  await vi.waitFor(() => expect(saves()).toHaveLength(1));
+  menu({ payload: "export-json" });
+  await vi.waitFor(() => expect(saves()).toHaveLength(2));
+  press("Export HTML");
+  press("Export JSON");
+  await vi.waitFor(() => expect(saves()).toHaveLength(4));
+  const [html, json, htmlButton, jsonButton] = saves().map(([, args]) => args);
+  expect(html).toMatchObject({ format: "html" });
+  expect(json).toMatchObject({ format: "json" });
+  expect(html).toEqual(htmlButton);
+  expect(json).toEqual(jsonButton);
+});
