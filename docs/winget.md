@@ -2,8 +2,8 @@
 
 winget is the package manager that comes with Windows. Its public list is the
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) repository: each
-version of an app is three small files there, added by pull request. Once Microsoft
-has merged ours, Conformica installs with:
+version of an app is three small files there, added by pull request. Conformica has been
+listed since January 2027 and installs with:
 
 ```
 winget install Learnteq.Conformica
@@ -24,12 +24,12 @@ checksum. Skip alphas and betas.
    `https://github.com/<your account>/winget-pkgs/upload/master/manifests/l` and drag
    `Learnteq` in. Update the fork first (**Sync fork**) if it isn't new.
 4. **Open the pull request** against `microsoft/winget-pkgs`, titled
-   `New package: Learnteq.Conformica version 1.0.0` the first time and
-   `New version: Learnteq.Conformica version <version>` after that. One version per pull
-   request, and nothing but the three files.
+   `New version: Learnteq.Conformica version <version>`. One version per pull request,
+   and nothing but the three files.
 
-Microsoft's checks report on the pull request. The first time, a bot also asks for
-Microsoft's contributor agreement. If a check fails, its label is explained in the
+Microsoft's checks report on the pull request, and then a moderator approves it. A bot asks
+anyone who hasn't yet accepted Microsoft's contributor agreement to do so. If a check
+fails, its label is explained in the
 [validation failure guide](https://github.com/microsoft/winget-pkgs/blob/master/doc/ValidationFailureGuide.md).
 
 ## Why it is set up this way

@@ -82,6 +82,14 @@ On a Mac with [Homebrew](https://brew.sh), you can install it from [Learnteq's t
 brew install --cask learnteqs/tap/conformica
 ```
 
+On Windows, you can also install it from a terminal with [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/), which comes with Windows 11 and up-to-date Windows 10:
+
+```powershell
+winget install Learnteq.Conformica
+```
+
+winget installs the setup `.exe`, without the browser and SmartScreen warnings. Microsoft reviews each version before winget offers it, so a new one can arrive there later than on the Releases page.
+
 To uninstall Conformica, follow the steps for your system in [How to uninstall Conformica](https://learnteqs.github.io/conformica/#uninstall) on the website.
 
 Found a package that misbehaves, or an installer that does? Please [open an issue](https://github.com/learnteqs/conformica/issues).

@@ -10,6 +10,7 @@ Status: version 1.0 is available. On-device testing is still under way, on Windo
 
 - [Microsoft Store](https://apps.microsoft.com/detail/9P6WH9TV1JSK): on Windows 10 (version 1809) or later, 64-bit; signed through the Store
 - [Releases](https://github.com/learnteqs/conformica/releases): installers for macOS (`.dmg`, Apple Silicon and Intel, signed and notarized), Windows (`.msi` or setup `.exe`, not signed) and Linux (AppImage, `.deb` or `.rpm`, unsigned)
+- [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/): on Windows, `winget install Learnteq.Conformica`; it installs the setup `.exe`, and a new version can arrive there later than on the Releases page
 - [Homebrew tap](https://github.com/learnteqs/homebrew-tap): on macOS, `brew install --cask learnteqs/tap/conformica`
 - [Build from source](https://github.com/learnteqs/conformica#building-from-source): needs Rust (via rustup), Node.js 24 and the Tauri prerequisites
 
