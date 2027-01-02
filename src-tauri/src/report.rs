@@ -1579,6 +1579,28 @@ mod tests {
         assert!(clean.contains("No findings."));
     }
 
+    /// A manifest finding's line reaches both reports: `file:line` in the HTML's
+    /// Where column, `location.line` in the JSON.
+    #[test]
+    fn manifest_finding_lines_show_in_both_reports() {
+        let xml = "<manifest>\n  <organizations default=\"o\"><organization identifier=\"o\">\n    <item identifier=\"i\" identifierref=\"nowhere\"/>\n  </organization></organizations>\n  <resources/>\n</manifest>";
+        let mut inputs = clean_inputs();
+        inputs.manifest_findings = crate::rules::attributed(crate::manifest::parse(xml).1);
+        let report = build_report(&inputs, PINNED);
+
+        let json = serde_json::to_value(&report).unwrap();
+        let manifest = &json["findings"]["static"]["manifest"];
+        assert_eq!(manifest[0]["rule_id"], "VAL-DANGLING-IDENTIFIERREF");
+        assert_eq!(manifest[0]["location"]["file"], "imsmanifest.xml");
+        assert_eq!(manifest[0]["location"]["line"], 3);
+
+        let html = render_html(&report);
+        assert!(
+            html.contains("<td class=\"mono\">imsmanifest.xml:3</td>"),
+            "the Where column names the line"
+        );
+    }
+
     /// Prime Directive 3: ALL untrusted content — package name, finding messages
     /// AND citations, and the embedded event log (SCORM call args are content-
     /// controlled) — must be HTML-escaped so it can never inject markup/script.

@@ -763,7 +763,8 @@ function App() {
   const onMenuRef = useRef<(action: string) => void>(() => {});
   onMenuRef.current = (action: string) => {
     if (action === "open") void pickPackage();
-    else if (action === "export") void exportReport("json");
+    else if (action === "export-html") void exportReport("html");
+    else if (action === "export-json") void exportReport("json");
     else if (action === "about") void openAbout();
     else if (action === "register-zip") void registerOpenWith();
   };
