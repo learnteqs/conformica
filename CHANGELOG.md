@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Findings about `imsmanifest.xml` now say which line they mean**, in the inspector and in
+  the HTML and JSON reports (for example `imsmanifest.xml:12`). A missing element points at
+  the element it belongs in, a duplicate identifier names every line that uses it, and a
+  missing file points at the manifest line that references it instead of at the file name.
+  Line numbers are the same whether the manifest is saved as UTF-8 or UTF-16 and whatever
+  line endings it uses.
+
 ## [1.0.3] — 2026-12-30
 
 Courses that read their own files in the background now run, manifests saved as UTF-16
