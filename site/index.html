@@ -336,6 +336,13 @@
             <a href="https://github.com/learnteqs/homebrew-tap">Learnteq's tap</a> instead:
           </p>
           <pre class="code" aria-label="Command to install Conformica with Homebrew"><code>brew install --cask learnteqs/tap/conformica</code></pre>
+          <p class="fineprint">
+            On Windows, you can also install the setup file from a terminal with
+            <a href="https://learn.microsoft.com/en-us/windows/package-manager/winget/">winget</a>, without
+            the browser and SmartScreen warnings. It comes with Windows 11 and up-to-date Windows 10.
+            Microsoft reviews each version first, so a new one can reach winget later than this page.
+          </p>
+          <pre class="code" aria-label="Command to install Conformica with winget"><code>winget install Learnteq.Conformica</code></pre>
           <details class="uninstall" id="uninstall">
             <summary>How to uninstall Conformica</summary>
             <p>
@@ -349,14 +356,14 @@
                   <li><strong>Microsoft Store:</strong> in Settings, open <strong>Apps</strong>, then
                     <strong>Installed apps</strong>, choose <strong>…</strong> next to Conformica, then
                     <strong>Uninstall</strong>. Windows also removes the data the Store version saved.</li>
-                  <li><strong>Setup file:</strong> uninstall it from the same place. In Conformica's uninstaller,
+                  <li><strong>Setup file or winget:</strong> uninstall it from the same place. In Conformica's uninstaller,
                     tick <strong>Delete the application data</strong> to remove its data too.</li>
                   <li><strong>.msi:</strong> uninstall it from the same place, or with
                     <strong>Uninstall Conformica</strong> in the Start menu. Its data stays: delete
                     <code>%APPDATA%\com.learnteq.conformica</code> and
                     <code>%LOCALAPPDATA%\com.learnteq.conformica</code>.</li>
                   <li><strong>Two Conformica entries?</strong> The Store version's publisher is
-                    <em>Learnteq Solutions</em>; the setup file and .msi show <em>learnteq</em>.</li>
+                    <em>Learnteq Solutions</em>; the setup file, winget and .msi show <em>learnteq</em>.</li>
                   <li><strong>Used Tools ▸ Register "Open With"?</strong> Uninstalling leaves Conformica in the
                     Open With list. To remove it, run
                     <code>reg delete HKCU\Software\Classes\Applications\conformica.exe /f</code> and

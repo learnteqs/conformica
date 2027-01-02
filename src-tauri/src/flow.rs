@@ -177,6 +177,7 @@ mod tests {
             completion_threshold: None,
             scaled_passing_score: None,
             items: Vec::new(),
+            line: None,
         }
     }
 
@@ -194,6 +195,7 @@ mod tests {
             completion_threshold: None,
             scaled_passing_score: None,
             items: children,
+            line: None,
         }
     }
 
@@ -206,8 +208,11 @@ mod tests {
                 identifier: "ORG".to_string(),
                 title: Some("Course".to_string()),
                 items,
+                line: None,
             }],
             resources: Vec::new(),
+            line: None,
+            organizations_line: None,
         }
     }
 
@@ -354,6 +359,7 @@ mod tests {
             identifier: "ORG2".to_string(),
             title: None,
             items: vec![sco("y"), sco("z")],
+            line: None,
         });
         m.default_organization = Some("ORG2".to_string());
         assert_eq!(ids(&flow_items(&m)), vec!["y", "z"]);
