@@ -73,6 +73,13 @@ pub struct Manifest {
     pub default_organization: Option<String>,
     pub organizations: Vec<Organization>,
     pub resources: Vec<Resource>,
+    /// Line of the `<manifest>` start tag in `imsmanifest.xml`, for findings about
+    /// something the manifest lacks. Internal: findings carry it, the tree doesn't.
+    #[serde(skip)]
+    pub line: Option<u32>,
+    /// Line of the `<organizations>` start tag, when present.
+    #[serde(skip)]
+    pub organizations_line: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -80,6 +87,9 @@ pub struct Organization {
     pub identifier: String,
     pub title: Option<String>,
     pub items: Vec<Item>,
+    /// Line of the `<organization>` start tag (for findings only).
+    #[serde(skip)]
+    pub line: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -114,6 +124,9 @@ pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scaled_passing_score: Option<String>,
     pub items: Vec<Item>,
+    /// Line of the `<item>` start tag (for findings only).
+    #[serde(skip)]
+    pub line: Option<u32>,
 }
 
 /// A parsed (not executed) `<imsss:sequencing>` summary for display (FR-VAL-03).
@@ -155,6 +168,12 @@ pub struct Resource {
     /// Effective xml:base for this resource (manifest + resources + resource).
     pub xml_base: Option<String>,
     pub files: Vec<String>,
+    /// Line of the `<resource>` start tag (for findings only).
+    #[serde(skip)]
+    pub line: Option<u32>,
+    /// Line of each `<file>` element, parallel to `files` (for findings only).
+    #[serde(skip)]
+    pub file_lines: Vec<Option<u32>>,
 }
 
 /// Cap on namespace-recovery iterations (each declares one missing prefix) — far
@@ -309,7 +328,8 @@ pub(crate) fn check_encoding(xml: &XmlText) -> Option<Finding> {
                 xml.encoding.label()
             ),
         )
-        .with_location(Location::file("imsmanifest.xml"))
+        // The declaration, present or missing, belongs on the first line.
+        .with_location(manifest_line(Some(1)))
         .with_citation(XML_ENCODING),
     )
 }
@@ -326,6 +346,7 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         findings.push(structural(
             RULE_MANIFEST_TOO_DEEP,
             format!("element nesting exceeds the supported depth of {MAX_ELEMENT_DEPTH}"),
+            None,
         ));
         return (None, findings);
     }
@@ -349,7 +370,11 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         None
     };
 
-    let doc = match parse_xml(repaired.as_deref().unwrap_or(xml)) {
+    // Recovery only adds attributes inside the root start tag, never a line break,
+    // so lines in the parsed text are the lines of the file.
+    let text = repaired.as_deref().unwrap_or(xml);
+    let lines = Lines::new(text);
+    let doc = match parse_xml(text) {
         Ok(doc) => doc,
         Err(err) => {
             findings.push(
@@ -358,12 +383,14 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
                     Severity::Error,
                     format!("imsmanifest.xml is not well-formed XML: {err}"),
                 )
-                .with_location(Location::file("imsmanifest.xml"))
+                .with_location(manifest_line(Some(lines.of_pos(text, err.pos()))))
                 .with_citation(CAM),
             );
             return (None, findings);
         }
     };
+    let manifest_el = doc.root_element();
+    let root_line = lines.of(manifest_el);
     if !undeclared.is_empty() {
         let list = |ps: &[String]| {
             ps.iter()
@@ -437,14 +464,14 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
                 ),
             )
         };
+        // The fix goes in the declarations on the root start tag.
         findings.push(
             finding
-                .with_location(Location::file("imsmanifest.xml"))
+                .with_location(manifest_line(root_line))
                 .with_citation(CAM),
         );
     }
 
-    let manifest_el = doc.root_element();
     if !local_eq(manifest_el.tag_name().name(), "manifest") {
         findings.push(
             Finding::new(
@@ -455,7 +482,7 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
                     manifest_el.tag_name().name()
                 ),
             )
-            .with_location(Location::file("imsmanifest.xml"))
+            .with_location(manifest_line(root_line))
             .with_citation(CAM),
         );
         return (None, findings);
@@ -472,17 +499,19 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
                 res_el,
                 manifest_base.as_deref(),
                 resources_base.as_deref(),
+                &lines,
             ));
         }
     }
 
-    let organizations_present = first_child(manifest_el, "organizations").is_some();
+    let organizations_el = first_child(manifest_el, "organizations");
+    let organizations_present = organizations_el.is_some();
     let mut organizations = Vec::new();
     let mut default_organization = None;
-    if let Some(orgs_el) = first_child(manifest_el, "organizations") {
+    if let Some(orgs_el) = organizations_el {
         default_organization = id_attr(orgs_el, "default");
         for org_el in children(orgs_el, "organization") {
-            organizations.push(parse_organization(org_el, &resources));
+            organizations.push(parse_organization(org_el, &resources, &lines));
         }
     }
 
@@ -492,6 +521,8 @@ pub fn parse(xml: &str) -> (Option<Manifest>, Vec<Finding>) {
         default_organization,
         organizations,
         resources,
+        line: root_line,
+        organizations_line: organizations_el.and_then(|el| lines.of(el)),
     };
     findings.extend(validate(&manifest, organizations_present));
     (Some(manifest), findings)
@@ -596,9 +627,12 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
 
     if !organizations_present {
+        // Something missing has no line of its own: point at the element it
+        // belongs in, where the author adds it.
         findings.push(structural(
             RULE_MISSING_ORGANIZATIONS,
             "manifest has no <organizations> element".to_string(),
+            manifest.line,
         ));
     }
 
@@ -609,6 +643,7 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
             findings.push(structural(
                 RULE_MISSING_IDENTIFIER,
                 "an <organization> is missing its required identifier".to_string(),
+                org.line,
             ));
         }
         missing_item_identifiers(&org.items, &mut findings);
@@ -623,6 +658,7 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
             findings.push(structural(
                 RULE_MISSING_IDENTIFIER,
                 format!("a <resource>{detail} is missing its required identifier"),
+                res.line,
             ));
         }
     }
@@ -641,32 +677,46 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
             findings.push(structural(
                 RULE_DANGLING_DEFAULT_ORG,
                 format!("organizations default=\"{default}\" names no <organization>"),
+                manifest.organizations_line,
             ));
         }
     }
 
     // Duplicate identifiers — organizations, items, and resources share one
     // identifier namespace. BTreeMap keeps the reported order stable.
-    let mut ids: Vec<&str> = Vec::new();
+    let mut ids: Vec<(&str, Option<u32>)> = Vec::new();
     for org in &manifest.organizations {
-        ids.push(&org.identifier);
+        ids.push((&org.identifier, org.line));
         collect_item_ids(&org.items, &mut ids);
     }
     for res in &manifest.resources {
-        ids.push(&res.identifier);
+        ids.push((&res.identifier, res.line));
     }
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for id in ids {
+    let mut uses: BTreeMap<&str, Vec<Option<u32>>> = BTreeMap::new();
+    for (id, line) in ids {
         if !id.is_empty() {
-            *counts.entry(id).or_insert(0) += 1;
+            uses.entry(id).or_default().push(line);
         }
     }
-    for (id, count) in counts {
+    for (id, mut lines) in uses {
+        let count = lines.len();
         if count > 1 {
+            // Lines in file order; the finding points at the second use, the first
+            // one that breaks uniqueness, and the message names every use.
+            lines.sort();
+            let known: Vec<String> = lines.iter().flatten().map(u32::to_string).collect();
+            let on = if known.len() == count {
+                format!(" (lines {})", known.join(", "))
+            } else {
+                String::new()
+            };
             findings.push(
                 structural(
                     RULE_DUPLICATE_IDENTIFIER,
-                    format!("identifier '{id}' is used {count} times; identifiers must be unique"),
+                    format!(
+                        "identifier '{id}' is used {count} times{on}; identifiers must be unique"
+                    ),
+                    lines[1],
                 )
                 .with_node(id),
             );
@@ -681,15 +731,23 @@ fn validate(manifest: &Manifest, organizations_present: bool) -> Vec<Finding> {
     findings
 }
 
-fn structural(rule: &str, message: String) -> Finding {
+fn structural(rule: &str, message: String, line: Option<u32>) -> Finding {
     Finding::new(rule, Severity::Error, message)
-        .with_location(Location::file("imsmanifest.xml"))
+        .with_location(manifest_line(line))
         .with_citation(CAM)
 }
 
-fn collect_item_ids<'a>(items: &'a [Item], out: &mut Vec<&'a str>) {
+/// A location in `imsmanifest.xml`: at `line` when known, else the whole file.
+fn manifest_line(line: Option<u32>) -> Location {
+    match line {
+        Some(line) => Location::line("imsmanifest.xml", line),
+        None => Location::file("imsmanifest.xml"),
+    }
+}
+
+fn collect_item_ids<'a>(items: &'a [Item], out: &mut Vec<(&'a str, Option<u32>)>) {
     for item in items {
-        out.push(&item.identifier);
+        out.push((&item.identifier, item.line));
         collect_item_ids(&item.items, out);
     }
 }
@@ -705,6 +763,7 @@ fn missing_item_identifiers(items: &[Item], findings: &mut Vec<Finding>) {
             findings.push(structural(
                 RULE_MISSING_IDENTIFIER,
                 format!("an <item>{detail} is missing its required identifier"),
+                item.line,
             ));
         }
         missing_item_identifiers(&item.items, findings);
@@ -722,6 +781,7 @@ fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Fin
                             "item '{}' references resource '{ref_id}', which does not exist",
                             item.identifier
                         ),
+                        item.line,
                     )
                     .with_node(item.identifier.as_str()),
                 ),
@@ -732,6 +792,8 @@ fn validate_items(items: &[Item], resources: &[Resource], findings: &mut Vec<Fin
                             "item '{}' is launchable but resource '{ref_id}' has no href",
                             item.identifier
                         ),
+                        // The href belongs on the resource.
+                        res.line,
                     )
                     .with_node(item.identifier.as_str()),
                 ),
@@ -762,24 +824,26 @@ pub fn check_file_inventory(manifest: &Manifest, root: &Path) -> Vec<Finding> {
 
     let mut referenced: BTreeSet<String> = BTreeSet::new();
     for res in &manifest.resources {
-        let mut paths: Vec<&str> = Vec::new();
+        // Each reference with the manifest line it is written on: the resource's
+        // own href on the <resource> line, each <file href> on its own line.
+        let mut paths: Vec<(&str, Option<u32>)> = Vec::new();
         if let Some(href) = res.href.as_deref() {
-            paths.push(href);
+            paths.push((href, res.line));
         }
-        for file in &res.files {
-            paths.push(file);
+        for (i, file) in res.files.iter().enumerate() {
+            paths.push((file, res.file_lines.get(i).copied().flatten()));
         }
-        for path in paths {
+        for (path, line) in paths {
             match classify_ref(res.xml_base.as_deref(), path) {
                 // Empty, or a remote/external URL — neither names a package file.
                 RefKind::Empty | RefKind::External => {}
                 RefKind::Outside(shown) => {
                     // Points outside the package — reported missing, never statted.
-                    findings.push(missing_file(&res.identifier, &shown));
+                    findings.push(missing_file(&res.identifier, &shown, line));
                 }
                 RefKind::Local(rel) => {
                     if !on_disk.contains(&rel) {
-                        findings.push(missing_file(&res.identifier, &rel));
+                        findings.push(missing_file(&res.identifier, &rel, line));
                     }
                     referenced.insert(rel);
                 }
@@ -804,13 +868,15 @@ pub fn check_file_inventory(manifest: &Manifest, root: &Path) -> Vec<Finding> {
     findings
 }
 
-fn missing_file(resource_id: &str, shown: &str) -> Finding {
+/// A missing file has no place of its own in the package, so the finding points at
+/// the manifest line that references it; the message names the missing path.
+fn missing_file(resource_id: &str, shown: &str, line: Option<u32>) -> Finding {
     Finding::new(
         RULE_MISSING_FILE,
         Severity::Error,
         format!("resource '{resource_id}' references '{shown}', which is not in the package"),
     )
-    .with_location(Location::file(shown.to_string()))
+    .with_location(manifest_line(line))
     .with_citation(CAM)
     .with_node(resource_id)
 }
@@ -941,34 +1007,39 @@ fn parse_resource(
     el: Node<'_, '_>,
     manifest_base: Option<&str>,
     resources_base: Option<&str>,
+    lines: &Lines,
 ) -> Resource {
     let resource_base = xml_base(el);
     let xml_base = join_bases(&[manifest_base, resources_base, resource_base.as_deref()]);
+    let (files, file_lines) = children(el, "file")
+        .into_iter()
+        .filter_map(|f| attr_no_ns(f, "href").map(|href| (href, lines.of(f))))
+        .unzip();
     Resource {
         identifier: id_attr(el, "identifier").unwrap_or_default(),
         kind: attr_no_ns(el, "type"),
         scorm_type: attr(el, "scormtype").as_deref().and_then(parse_scorm_type),
         href: attr_no_ns(el, "href"),
         xml_base,
-        files: children(el, "file")
-            .into_iter()
-            .filter_map(|f| attr_no_ns(f, "href"))
-            .collect(),
+        files,
+        line: lines.of(el),
+        file_lines,
     }
 }
 
-fn parse_organization(el: Node<'_, '_>, resources: &[Resource]) -> Organization {
+fn parse_organization(el: Node<'_, '_>, resources: &[Resource], lines: &Lines) -> Organization {
     Organization {
         identifier: id_attr(el, "identifier").unwrap_or_default(),
         title: child_text(el, "title"),
         items: children(el, "item")
             .into_iter()
-            .map(|i| parse_item(i, resources))
+            .map(|i| parse_item(i, resources, lines))
             .collect(),
+        line: lines.of(el),
     }
 }
 
-fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
+fn parse_item(el: Node<'_, '_>, resources: &[Resource], lines: &Lines) -> Item {
     let identifierref = id_attr(el, "identifierref");
     let parameters = attr_no_ns(el, "parameters");
     let launch_url = identifierref.as_deref().and_then(|ref_id| {
@@ -995,8 +1066,9 @@ fn parse_item(el: Node<'_, '_>, resources: &[Resource]) -> Item {
         scaled_passing_score: parse_scaled_passing_score(el),
         items: children(el, "item")
             .into_iter()
-            .map(|i| parse_item(i, resources))
+            .map(|i| parse_item(i, resources, lines))
             .collect(),
+        line: lines.of(el),
     }
 }
 
@@ -1169,6 +1241,67 @@ fn join_bases(bases: &[Option<&str>]) -> Option<String> {
         joined.push_str(part);
     }
     Some(joined)
+}
+
+/// Where each line of the parsed manifest text starts, so a byte offset maps to the
+/// 1-based line an editor shows. `\r\n`, `\r` and `\n` each end a line (XML 1.0
+/// §2.11 treats all three as one line break), so a manifest saved with any line
+/// ending gets the same numbers, and UTF-16 ones too, since they are decoded first.
+/// Built once per parse in one pass; each lookup is a binary search, so numbering
+/// every node of a huge manifest stays linear (Prime Directive 2).
+struct Lines {
+    starts: Vec<usize>,
+}
+
+impl Lines {
+    fn new(text: &str) -> Self {
+        let bytes = text.as_bytes();
+        let mut starts = vec![0];
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\n' => starts.push(i + 1),
+                b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
+                    i += 1;
+                    starts.push(i + 1);
+                }
+                b'\r' => starts.push(i + 1),
+                _ => {}
+            }
+            i += 1;
+        }
+        Self { starts }
+    }
+
+    /// The 1-based line holding byte `offset`.
+    fn at(&self, offset: usize) -> u32 {
+        let line = self.starts.partition_point(|&start| start <= offset);
+        u32::try_from(line).unwrap_or(u32::MAX)
+    }
+
+    /// The line of a node's start tag. Always known; `Option` for the structs.
+    fn of(&self, node: Node<'_, '_>) -> Option<u32> {
+        Some(self.at(node.range().start))
+    }
+
+    /// The line of a parse-error position. roxmltree counts rows by `\n` alone, so
+    /// turn its row and column back into a byte offset first; then a file with
+    /// `\r` line endings still gets the line an editor shows.
+    fn of_pos(&self, text: &str, pos: roxmltree::TextPos) -> u32 {
+        let mut row_start = 0;
+        for _ in 1..pos.row {
+            match text[row_start..].find('\n') {
+                Some(i) => row_start += i + 1,
+                None => break,
+            }
+        }
+        let col: usize = text[row_start..]
+            .chars()
+            .take(pos.col.saturating_sub(1) as usize)
+            .map(char::len_utf8)
+            .sum();
+        self.at(row_start + col)
+    }
 }
 
 /// Maximum element-nesting depth in the raw XML, computed in a single linear,
@@ -1357,7 +1490,13 @@ mod tests {
             .find(|f| f.rule_id == RULE_MISSING_FILE)
             .unwrap();
         assert!(finding.message.contains("lesson.js"));
-        assert_eq!(finding.location.as_ref().unwrap().file, "lesson.js");
+        // The missing file has no place in the package; the finding points at the
+        // manifest line that references it.
+        assert_eq!(
+            finding.location,
+            Some(Location::line("imsmanifest.xml", 6)),
+            "the <file href=\"lesson.js\"/> line"
+        );
         // present file is not flagged missing
         assert!(!findings
             .iter()
@@ -2550,5 +2689,249 @@ mod tests {
             manifest.unwrap().resources[0].xml_base.as_deref(),
             Some("content/")
         );
+    }
+
+    // ---- Line numbers on manifest findings -------------------------------------
+    // Each sample has defects on known lines, written with the line in a comment
+    // at the end of the line so a reader can check the expectation at a glance.
+
+    /// SCORM 1.2 manifest with a defect on known lines.
+    const LINES_12: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="m" version="1.2" xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2" xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2">
+  <organizations default="no-such-org"><!-- 3: dangling default -->
+    <organization identifier="org">
+      <title>Course</title>
+      <item identifier="one" identifierref="nowhere"><!-- 6: dangling identifierref -->
+        <title>One</title>
+      </item>
+      <item identifier="two" identifierref="nohref">
+        <title>Two</title>
+      </item>
+      <item identifier="one" identifierref="res"><!-- 12: duplicate of line 6 -->
+        <title>Three</title>
+      </item>
+      <item identifierref="res"><title>No id</title></item><!-- 15: missing identifier -->
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res" type="webcontent" adlcp:scormtype="sco" href="index.html">
+      <file href="index.html"/>
+      <file href="lesson.js"/><!-- 21: missing file -->
+    </resource>
+    <resource identifier="nohref" type="webcontent" adlcp:scormtype="sco"><!-- 23: no href -->
+    </resource>
+  </resources>
+</manifest>
+"#;
+
+    /// SCORM 2004 manifest with defects on known lines (other lines than 1.2's).
+    const LINES_2004: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="m" version="1.0"
+          xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
+          xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>2004 4th Edition</schemaversion>
+  </metadata>
+  <organizations default="org">
+    <organization identifier="org">
+      <title>Course</title>
+      <item identifier="lesson" identifierref="gone"><!-- 12: dangling identifierref -->
+        <title>Lesson</title>
+      </item>
+      <item identifier="quiz" identifierref="nohref">
+        <title>Quiz</title>
+      </item>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res" type="webcontent" adlcp:scormType="sco" href="missing.html"><!-- 21: missing href file -->
+      <file href="index.html"/>
+    </resource>
+    <resource identifier="nohref" type="webcontent" adlcp:scormType="sco"><!-- 24: no href -->
+    </resource>
+    <resource type="webcontent" adlcp:scormType="asset" href="index.html"/><!-- 26: missing identifier -->
+    <resource identifier="res" type="webcontent" adlcp:scormType="asset" href="index.html"/><!-- 27: duplicate of line 21 -->
+  </resources>
+</manifest>
+"#;
+
+    /// `(rule, line)` of every finding, in emission order.
+    fn rule_lines(findings: &[Finding]) -> Vec<(String, Option<u32>)> {
+        findings
+            .iter()
+            .map(|f| {
+                let loc = f
+                    .location
+                    .as_ref()
+                    .expect("manifest findings have a location");
+                assert_eq!(loc.file, "imsmanifest.xml", "{}", f.rule_id);
+                (f.rule_id.clone(), loc.line)
+            })
+            .collect()
+    }
+
+    /// Parse and inventory `xml` against a package holding only `index.html`.
+    fn all_findings(xml: &str) -> Vec<Finding> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html/>").unwrap();
+        let (manifest, mut findings) = parse(xml);
+        findings.extend(check_file_inventory(&manifest.unwrap(), dir.path()));
+        findings
+    }
+
+    fn expect(pairs: &[(&str, u32)]) -> Vec<(String, Option<u32>)> {
+        pairs
+            .iter()
+            .map(|(r, l)| (r.to_string(), Some(*l)))
+            .collect()
+    }
+
+    #[test]
+    fn scorm_12_findings_point_at_their_manifest_lines() {
+        let findings = all_findings(LINES_12);
+        assert_eq!(
+            rule_lines(&findings),
+            expect(&[
+                (RULE_MISSING_IDENTIFIER, 15),
+                (RULE_DANGLING_DEFAULT_ORG, 3),
+                (RULE_DUPLICATE_IDENTIFIER, 12),
+                (RULE_DANGLING_IDENTIFIERREF, 6),
+                (RULE_MISSING_HREF, 23),
+                (RULE_MISSING_FILE, 21),
+            ])
+        );
+        let dup = findings
+            .iter()
+            .find(|f| f.rule_id == RULE_DUPLICATE_IDENTIFIER)
+            .unwrap();
+        assert!(
+            dup.message.contains("used 2 times (lines 6, 12)"),
+            "{}",
+            dup.message
+        );
+    }
+
+    #[test]
+    fn scorm_2004_findings_point_at_their_manifest_lines() {
+        let findings = all_findings(LINES_2004);
+        assert_eq!(
+            rule_lines(&findings),
+            expect(&[
+                (RULE_MISSING_IDENTIFIER, 26),
+                (RULE_DUPLICATE_IDENTIFIER, 27),
+                (RULE_DANGLING_IDENTIFIERREF, 12),
+                (RULE_MISSING_HREF, 24),
+                (RULE_MISSING_FILE, 21),
+            ])
+        );
+        let dup = &findings[1];
+        assert!(
+            dup.message.contains("used 2 times (lines 21, 27)"),
+            "{}",
+            dup.message
+        );
+    }
+
+    /// Re-encode `xml` (declaring `label`) as UTF-16 bytes, with or without a BOM.
+    fn utf16_bytes(xml: &str, big_endian: bool, bom: bool) -> Vec<u8> {
+        let label = if big_endian { "UTF-16BE" } else { "UTF-16LE" };
+        let text = xml.replacen("encoding=\"UTF-8\"", &format!("encoding=\"{label}\""), 1);
+        let mut out = Vec::new();
+        if bom {
+            out.extend_from_slice(if big_endian {
+                &[0xFE, 0xFF]
+            } else {
+                &[0xFF, 0xFE]
+            });
+        }
+        for unit in text.encode_utf16() {
+            out.extend_from_slice(&if big_endian {
+                unit.to_be_bytes()
+            } else {
+                unit.to_le_bytes()
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn utf16_manifests_give_the_same_lines_as_utf8_ones() {
+        for xml in [LINES_12, LINES_2004] {
+            let want = rule_lines(&all_findings(xml));
+            for (big_endian, bom) in [(false, true), (true, true), (false, false), (true, false)] {
+                let decoded = crate::xmltext::decode(&utf16_bytes(xml, big_endian, bom), true)
+                    .expect("UTF-16 decodes");
+                assert_ne!(decoded.encoding, crate::xmltext::Encoding::Utf8);
+                assert_eq!(
+                    rule_lines(&all_findings(&decoded.text)),
+                    want,
+                    "big_endian={big_endian} bom={bom}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn crlf_and_cr_line_endings_give_the_same_lines() {
+        for xml in [LINES_12, LINES_2004] {
+            let want = rule_lines(&all_findings(xml));
+            for ending in ["\r\n", "\r"] {
+                let converted = xml.replace('\n', ending);
+                assert_eq!(rule_lines(&all_findings(&converted)), want, "{ending:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_xml_points_at_the_broken_line_with_any_line_ending() {
+        // Line 4 closes <organization> with </organizations>.
+        let xml = "<?xml version=\"1.0\"?>\n<manifest>\n  <organizations><organization identifier=\"o\">\n  </organizations>\n</manifest>\n";
+        for ending in ["\n", "\r\n", "\r"] {
+            let (_, findings) = parse(&xml.replace('\n', ending));
+            assert_eq!(
+                rule_lines(&findings),
+                expect(&[(RULE_MALFORMED_XML, 4)]),
+                "{ending:?}"
+            );
+        }
+        // A non-ASCII title before the break on the same line doesn't shift it.
+        let wide = "<manifest>\r<organizations>\r<organization identifier=\"o\"><title>Café ☕</title></organizations>\r</manifest>";
+        assert_eq!(
+            rule_lines(&parse(wide).1),
+            expect(&[(RULE_MALFORMED_XML, 3)])
+        );
+    }
+
+    #[test]
+    fn findings_about_something_missing_point_at_its_parent() {
+        // No <organizations>: the finding points at the <manifest> start tag (line 2).
+        let xml =
+            "<?xml version=\"1.0\"?>\n<manifest identifier=\"m\">\n  <resources/>\n</manifest>";
+        assert_eq!(
+            rule_lines(&parse(xml).1),
+            expect(&[(RULE_MISSING_ORGANIZATIONS, 2)])
+        );
+        // A root that isn't <manifest> points at that root.
+        let xml = "<?xml version=\"1.0\"?>\n\n<package/>";
+        assert_eq!(rule_lines(&parse(xml).1), expect(&[(RULE_NO_MANIFEST, 3)]));
+    }
+
+    #[test]
+    fn undeclared_namespace_points_at_the_manifest_tag_where_the_fix_goes() {
+        // Recovery injects declarations into the root tag; lines must not move.
+        let xml = "<?xml version=\"1.0\"?>\n<!-- a comment -->\n<manifest identifier=\"m\">\n  <organizations default=\"o\"><organization identifier=\"o\">\n    <item identifier=\"i\" identifierref=\"nowhere\"><adlcp:masteryscore>80</adlcp:masteryscore></item>\n  </organization></organizations>\n  <resources/>\n</manifest>";
+        assert_eq!(
+            rule_lines(&parse(xml).1),
+            expect(&[(RULE_UNDECLARED_NS, 3), (RULE_DANGLING_IDENTIFIERREF, 5)])
+        );
+    }
+
+    #[test]
+    fn encoding_mismatch_points_at_the_declaration_line() {
+        let bytes = b"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<manifest/>";
+        let decoded = crate::xmltext::decode(bytes, true).unwrap();
+        let finding = check_encoding(&decoded).expect("a mismatch");
+        assert_eq!(finding.location, Some(Location::line("imsmanifest.xml", 1)));
     }
 }
