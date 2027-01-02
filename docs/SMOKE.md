@@ -134,7 +134,8 @@ The menu wiring and the file-association *construction* are unit-tested; the men
 **rendering** and the **OS registration** are on-device. Run on each OS.
 
 - **Menus present + working** — `File ▸ Open package…` opens the picker; `File ▸
-  Export report…` exports (with a package loaded); `Help ▸ About Conformica` opens
+  Export report as HTML…` and `File ▸ Export report as JSON…` each save the report in
+  that format (with a package loaded); `Help ▸ About Conformica` opens
   the About dialog; `File ▸ Quit` exits; the `Edit` menu's Cut/Copy/Paste/Select-All
   work in the learner-id inputs.
   - [ ] macOS &nbsp; [ ] Windows &nbsp; [ ] Linux

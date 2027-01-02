@@ -861,6 +861,22 @@ fn report_file_name(package_name: &str, extension: &str) -> String {
     format!("{stem}.report.{extension}")
 }
 
+/// The action the inspector runs for a menu item (FR-APP-01): the menu emits it in a
+/// "menu" event, and the inspector runs the same handler as the matching button. The
+/// two export items save the report as HTML or JSON, like the Conformance pane's
+/// Export HTML and Export JSON buttons (FR-REP-01/02). `None` for items the inspector
+/// doesn't handle.
+fn menu_action(id: &str) -> Option<&'static str> {
+    match id {
+        "menu-open" => Some("open"),
+        "menu-export-html" => Some("export-html"),
+        "menu-export-json" => Some("export-json"),
+        "menu-about" => Some("about"),
+        "menu-register-zip" => Some("register-zip"),
+        _ => None,
+    }
+}
+
 /// The recent-packages list, newest first (FR-ING-07). Empty if none / unreadable.
 #[tauri::command]
 fn get_recent(app: tauri::AppHandle) -> Vec<recent::RecentPackage> {
@@ -1036,9 +1052,9 @@ pub fn run() {
             });
             Ok(())
         })
-        // Native menus (FR-APP-01): File (open/export[/quit]), Edit (text shortcuts),
-        // Tools (opt-in .zip file-association), Help (about). Items emit a single
-        // "menu" event the inspector dispatches to the same actions as the UI
+        // Native menus (FR-APP-01): File (open, export as HTML or JSON[, quit]), Edit
+        // (text shortcuts), Tools (opt-in .zip file-association), Help (about). Items
+        // emit a single "menu" event the inspector dispatches to the same actions as the UI
         // buttons. On macOS a proper application menu (with our About, Services,
         // Hide, and Quit) leads the bar — without it the first submenu would occupy
         // the app-menu slot and the menu would look non-native (the #23 gap).
@@ -1048,7 +1064,9 @@ pub fn run() {
             // File — on macOS Quit lives in the application menu, not here.
             let file = SubmenuBuilder::new(app, "File")
                 .text("menu-open", "Open package...")
-                .text("menu-export", "Export report...");
+                .separator()
+                .text("menu-export-html", "Export report as HTML...")
+                .text("menu-export-json", "Export report as JSON...");
             #[cfg(not(target_os = "macos"))]
             let file = file.separator().quit();
             let file = file.build()?;
@@ -1100,14 +1118,9 @@ pub fn run() {
             if event.id().as_ref() == "menu-privacy" {
                 return mac::open_privacy_policy();
             }
-            let action = match event.id().as_ref() {
-                "menu-open" => "open",
-                "menu-export" => "export",
-                "menu-about" => "about",
-                "menu-register-zip" => "register-zip",
-                _ => return,
-            };
-            let _ = app.emit("menu", action);
+            if let Some(action) = menu_action(event.id().as_ref()) {
+                let _ = app.emit("menu", action);
+            }
         })
         // Every command goes through the inspector-key check (FR-LCH-02a): a course
         // page that reaches Tauri's bridge gets a refusal, not a command.
@@ -1406,6 +1419,17 @@ mod tests {
         assert_eq!(first.result.findings, second.result.findings);
         assert_eq!(first.result.sha256, second.result.sha256);
         assert_eq!(first.result.label, second.result.label);
+    }
+
+    #[test]
+    fn the_file_menu_exports_the_report_as_html_or_as_json() {
+        // FR-APP-01, FR-REP-01/02: each export item asks the inspector for its own
+        // format; the inspector maps these actions to the pane's two export buttons.
+        assert_eq!(menu_action("menu-export-html"), Some("export-html"));
+        assert_eq!(menu_action("menu-export-json"), Some("export-json"));
+        assert_eq!(menu_action("menu-open"), Some("open"));
+        assert_eq!(menu_action("menu-export"), None); // the old item is gone
+        assert_eq!(menu_action("menu-privacy"), None); // macOS opens it in Rust
     }
 
     #[test]

@@ -98,7 +98,7 @@ Screenshots are PNG, at least 1366 × 768. One is required and four or more are 
 >
 > 1. Start Conformica and choose Load package, or drop the .zip on the window.
 > 2. The course runs in the middle of the window. Its calls appear in the log, and the result at the side.
-> 3. Choose File > Export report to save a report.
+> 3. Choose File > Export report as HTML... to save a report.
 >
 > The app requires the Microsoft Edge WebView2 Runtime.
 

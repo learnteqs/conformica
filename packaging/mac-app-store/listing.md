@@ -85,7 +85,7 @@ PNG without transparency, 1440 × 900 (1280 × 800, 2560 × 1600 and 2880 × 180
 > To test it, use the attached package:
 > 1. Open Conformica, choose File > Open package..., and choose the attached .zip (or drop it on the window).
 > 2. The course runs in the middle of the window. Its calls to the LMS appear in the log below it, and the result, "Conformant", at the right.
-> 3. Choose File > Export report... to save the report.
+> 3. Choose File > Export report as HTML... to save the report.
 >
 > Why the app needs its entitlements:
 > - com.apple.security.files.user-selected.read-write: to read the package that the user picks and to save the report where the user chooses.

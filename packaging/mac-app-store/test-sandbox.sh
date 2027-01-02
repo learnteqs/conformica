@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a built Conformica.app in the App Sandbox on a CI machine: opens a course with
-# the File menu, saves its report and quits. Usage: test-sandbox.sh <Conformica.app>
+# the File menu, saves its report as JSON and as HTML, and quits. Usage: test-sandbox.sh <Conformica.app>
 #
 # The copy it runs is signed for this machine only, with the Store version's sandbox
 # entitlements. It types and clicks through System Events, so don't run it on a Mac
@@ -53,16 +53,20 @@ pid="$(pgrep -f "$app/Contents/MacOS/conformica")" || fail "The app doesn't star
 menu "Open package..."
 go_to "$courses/selftest.zip"
 sleep 8
-menu "Export report..."
+menu "Export report as JSON..."
 go_to "$courses"
 sleep 3
 [ -s "$report" ] || fail "No report was saved."
 tier="$(plutil -extract verdict.tier raw "$report")"
 [ "$tier" = conformant ] || fail "The self-test course reads $tier, not conformant."
+menu "Export report as HTML..."
+go_to "$courses"
+sleep 3
+grep -q "<html" "$courses/selftest.report.html" || fail "No HTML report was saved."
 
 events 'keystroke "q" using command down'
 sleep 3
 ! kill -0 "$pid" 2>/dev/null || fail "The app didn't quit."
 [ -z "$(find "$data/tmp/conformica" -name 'pkg-*' 2>/dev/null)" ] || fail "The unpacked course is still there after quitting."
 rm -rf "$courses" "$work"
-echo "In the sandbox: started, ran a course ($tier), saved its report, quit and cleaned up."
+echo "In the sandbox: started, ran a course ($tier), saved its report as JSON and HTML, quit and cleaned up."
