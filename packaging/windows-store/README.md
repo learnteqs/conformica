@@ -9,15 +9,35 @@ The Store signs MSIX packages for free, so people can install Conformica on Wind
 | `test-msix.ps1` | Installs the package on a CI machine, starts the app, closes it and removes it |
 | `listing.md` | The text for the Store page and the submission form |
 
-`.github/workflows/windows-store.yml` runs the two scripts. It is separate from the release workflow, and it does not publish anything.
+`.github/workflows/windows-store.yml` runs the two scripts and then `scripts/windows-store-submit.mjs`, which sends the package to Microsoft. It is separate from the release workflow.
 
-## Making a package for the Store
+## Sending an update to the Store
 
-1. In Partner Center, open the app's **Product identity** page. It shows three values: `Package/Identity/Name`, `Package/Identity/Publisher` and `Package/Properties/PublisherDisplayName`.
-2. In GitHub, open **Actions → windows-store → Run workflow**. Enter the version and the three values exactly as shown, capitals and punctuation included.
-3. When the run is done, download **conformica-msix-store** from the run's page and unzip it. Upload the `.msix` on the submission's **Packages** page. It is not signed, and that is right: the Store signs it.
+Publishing a GitHub release that isn't a pre-release does it. The workflow builds the package from the release's tag and sends it through [Microsoft's Store submission API](https://learn.microsoft.com/windows/uwp/monetize/manage-app-submissions). Microsoft certifies it, signs it and puts it live. If the API refuses it, the run fails and says why; if certification fails, Microsoft writes to the account's contact.
 
-Use the version of the GitHub release with the same code. The Store accepts an update only if its version is higher than the last one.
+The update takes three things from this repository, and keeps everything else as it is in Partner Center:
+
+| In the Store | Where it comes from |
+|---|---|
+| Package | the release's tag |
+| "What's new in this version" | the opening paragraph of the version's section in `CHANGELOG.md`, so every section needs one |
+| Description | `listing.md` |
+
+To send a version by hand, open **Actions → windows-store → Run workflow** on `main` and enter a released version. With **Send it to Microsoft** unticked, the run only makes the package and checks the connection. The package is also on the run's page as **conformica-msix-store**.
+
+- A version that the Store already has, or an older one, is not sent.
+- **An update that is already open in Partner Center stops the run.** Submit or delete the draft there, or wait for certification, and run it again.
+- **Don't edit an update that the workflow sent.** Microsoft then no longer accepts changes to it through the API. Pictures and other fields can be changed in Partner Center after it is live.
+
+## Setting it up, once
+
+The workflow signs in with a Microsoft Entra application that belongs to the Store account.
+
+1. In Partner Center, under **Account settings → Tenants**, associate the organisation's Microsoft Entra ID.
+2. Under **Account settings → User management → Microsoft Entra applications**, create an application with the **Manager** role, and add a key to it.
+3. In GitHub, add three secrets to the `release` environment: `MICROSOFT_STORE_TENANT_ID`, `MICROSOFT_STORE_CLIENT_ID` and `MICROSOFT_STORE_CLIENT_SECRET` (the key). If the environment limits which branches and tags may use it, allow `main` and `v*` tags.
+
+Until they are there, the workflow makes the package and sends nothing. The key expires on the date that Partner Center shows beside it. Add a new one before then and replace `MICROSOFT_STORE_CLIENT_SECRET`.
 
 ## What is different in the packaged app
 

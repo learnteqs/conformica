@@ -1,36 +1,36 @@
 name: windows-store
 
-# Makes the MSIX package for the Microsoft Store. It never publishes anything: the
-# package is a workflow artifact that the maintainer uploads in Partner Center, where
-# Microsoft signs it. It is separate from release.yml and touches no release.
+# Makes the MSIX package for the Microsoft Store and sends it to Microsoft, who certify
+# it, sign it and publish it as an update. It is separate from release.yml and touches
+# no release.
 #
-# Run it from the Actions tab with the three identity values that Partner Center shows
-# under Product identity once the app name is reserved (they are public, not secrets).
-# A pull request that changes the packaging runs it too, with a test identity.
+# It runs when a release is published that isn't a pre-release, and builds that release's
+# tag. Run it by hand from the Actions tab for a version that is already released.
+# A pull request that changes the packaging runs only the first job, with a test identity.
+# Until the three MICROSOFT_STORE_* secrets are set up, nothing is sent.
 # See packaging/windows-store/README.md.
 on:
+  release:
+    types: [released]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version, three numbers, e.g. 1.0.0. Each Store update needs a higher one"
+        description: "Released version, three numbers, e.g. 1.0.3"
         required: true
-      identity_name:
-        description: "Package/Identity/Name, exactly as Partner Center shows it"
-        required: true
-      publisher:
-        description: "Package/Identity/Publisher, exactly as shown (starts with CN=)"
-        required: true
-      publisher_display_name:
-        description: "Package/Properties/PublisherDisplayName, exactly as shown"
-        required: true
+      submit:
+        description: "Send it to Microsoft. Unticked: only make the package and check the connection"
+        type: boolean
+        default: true
   pull_request:
     paths:
       - "packaging/windows-store/**"
+      - "scripts/windows-store-submit*"
       - ".github/workflows/windows-store.yml"
 
+# A run that has begun to send an update must not be cut off.
 concurrency:
-  group: windows-store-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-store-${{ github.event_name == 'pull_request' && github.ref || 'store' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -40,13 +40,28 @@ jobs:
     # Pinned, not windows-latest: build-msix.ps1 uses this image's Windows SDK.
     runs-on: windows-2025
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
-      VERSION: ${{ inputs.version || '1.0.0' }}
-      IDENTITY_NAME: ${{ inputs.identity_name || 'Test.Conformica' }}
-      PUBLISHER: ${{ inputs.publisher || 'CN=Conformica Test' }}
-      PUBLISHER_DISPLAY_NAME: ${{ inputs.publisher_display_name || 'Conformica Test' }}
+      # What Partner Center shows under Product identity. These are public: they are in
+      # every copy of the package.
+      IDENTITY_NAME: ${{ github.event_name == 'pull_request' && 'Test.Conformica' || 'LearnteqSolutions.Conformica' }}
+      PUBLISHER: ${{ github.event_name == 'pull_request' && 'CN=Conformica Test' || 'CN=F4A0F0DD-628B-4C6A-81D2-9F8F9149B7AF' }}
+      PUBLISHER_DISPLAY_NAME: ${{ github.event_name == 'pull_request' && 'Conformica Test' || 'Learnteq Solutions' }}
     steps:
+      - name: Read the version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name || format('v{0}', inputs.version || '1.0.0') }}
+        run: |
+          if ($env:TAG -notmatch '^v[1-9]\d*\.\d+\.\d+$') { throw "$env:TAG is not a full release like v1.0.3." }
+          "VERSION=$($env:TAG.Substring(1))" >> $env:GITHUB_ENV
+          "version=$($env:TAG.Substring(1))" >> $env:GITHUB_OUTPUT
+
+      # The released code, so the Store gets the same app as the download on GitHub.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name != 'pull_request' && format('refs/tags/v{0}', steps.version.outputs.version) || '' }}
 
       - uses: actions/setup-node@v7
         with:
@@ -80,7 +95,41 @@ jobs:
       - name: Upload the package
         uses: actions/upload-artifact@v7
         with:
-          name: conformica-msix-${{ github.event_name == 'workflow_dispatch' && 'store' || 'test-identity' }}
+          name: conformica-msix-${{ github.event_name == 'pull_request' && 'test-identity' || 'store' }}
           path: msix-out/*.msix
           if-no-files-found: error
           retention-days: 14
+
+  # A job of its own, so nothing but our script and GitHub's own actions runs with the
+  # secrets: no npm package, no build and no other action.
+  submit:
+    if: github.event_name != 'pull_request'
+    needs: msix
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    env:
+      PACKAGE: Conformica_${{ needs.msix.outputs.version }}_x64.msix
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: conformica-msix-store
+
+      - name: Zip the package, as Microsoft's API takes it
+        run: zip package.zip "$PACKAGE"
+
+      - name: Send it to the Microsoft Store
+        env:
+          VERSION: ${{ needs.msix.outputs.version }}
+          STORE_ID: 9P6WH9TV1JSK
+          CHECK_ONLY: ${{ github.event_name == 'workflow_dispatch' && !inputs.submit }}
+          MICROSOFT_STORE_TENANT_ID: ${{ secrets.MICROSOFT_STORE_TENANT_ID }}
+          MICROSOFT_STORE_CLIENT_ID: ${{ secrets.MICROSOFT_STORE_CLIENT_ID }}
+          MICROSOFT_STORE_CLIENT_SECRET: ${{ secrets.MICROSOFT_STORE_CLIENT_SECRET }}
+        run: node scripts/windows-store-submit.mjs "$VERSION" "$PACKAGE" package.zip

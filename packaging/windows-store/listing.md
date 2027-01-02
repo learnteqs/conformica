@@ -2,6 +2,8 @@
 
 The text for each field in Partner Center, in the order of its submission pages. Keep it in step with the README when what the app supports changes.
 
+The `windows-store` workflow sends the **Description** below with every update, so change it here and not in Partner Center. It takes "What's new in this version" from the changelog's opening paragraph for the version. The other fields stay as they are in Partner Center.
+
 ## Pricing and availability
 
 - **Markets:** all
@@ -86,9 +88,9 @@ Screenshots are PNG, at least 1366 × 768. One is required and four or more are 
 
 ## Submission options
 
-**Why the app needs `runFullTrust`**
+**Why the app needs `runFullTrust`** (at most 500 characters)
 
-> Conformica is an ordinary Win32 desktop app (Tauri: Rust with a WebView2 window), packaged as an MSIX. It needs runFullTrust because it runs at medium integrity like any desktop app. It uses this to open the course package that the user picks or drops on the window, to unpack it into a temporary folder, to show it in WebView2, and to save a report where the user chooses. It also runs a small local server on 127.0.0.1 that only the app itself uses. It does not ask for administrator rights, install drivers or services, or change system settings.
+> Conformica is an ordinary Win32 desktop app (Tauri: Rust with a WebView2 window), packaged as an MSIX. It needs runFullTrust to run as a normal desktop app: to open the course package that the user picks or drops on the window, unpack it into a temporary folder, show it in WebView2, and save a report where the user chooses. It also runs a small server on 127.0.0.1 for its own use. It asks for no administrator rights and installs no drivers or services.
 
 **Notes for certification**
 
